@@ -1399,8 +1399,10 @@ test('production release steps stay manual, main-only, exact-SHA gated and seque
     assert.ok(indexes.every((index, i) => i === 0 || index > indexes[i - 1]),
       'deploy must precede endpoints, account and signed-session smoke');
     const deploy = blocks[indexes[0]];
-    assert.match(deploy, /git ls-remote --heads origin main/,
+    assert.match(deploy, /git ls-remote --exit-code --heads origin refs\/heads\/main/,
       'deploy must recheck live origin/main before publication');
+    assert.match(deploy, /git rev-parse --verify HEAD/, 'deploy must recheck checkout HEAD');
+    assert.ok(deploy.includes('"$checkout_sha" != "$RELEASE_COMMIT_SHA"'), 'deploy must reject checkout drift');
     assert.match(deploy, /current_main.*RELEASE_COMMIT_SHA/,
       'deploy must reject drift from the approved SHA');
   };
