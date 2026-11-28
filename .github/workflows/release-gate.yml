@@ -399,12 +399,14 @@ jobs:
           PIVNIK_DISPATCH_JOURNAL_PATH: ${{ runner.temp }}/pivnik-dispatch-${{ github.run_id }}-${{ github.run_attempt }}.jsonl
         shell: bash
         run: |
+          set -euo pipefail
           umask 077
           (set -o noclobber; : > "$PIVNIK_DISPATCH_JOURNAL_PATH")
-          # Fail closed if main moved while a manually approved release waited.
-          current_main="$(git ls-remote --heads origin main | cut -f1)"
-          if [ -z "$current_main" ] || [ "$current_main" != "$RELEASE_COMMIT_SHA" ]; then
-            echo "::error title=Stale production release::origin/main changed or could not be verified; no deployment attempted."
+          # Recheck both the exact remote ref and the local checkout immediately before dispatch.
+          current_main="$(git ls-remote --exit-code --heads origin refs/heads/main | cut -f1)"
+          checkout_sha="$(git rev-parse --verify HEAD)"
+          if [ -z "$current_main" ] || [ "$current_main" != "$RELEASE_COMMIT_SHA" ] || [ "$checkout_sha" != "$RELEASE_COMMIT_SHA" ]; then
+            echo "::error title=Stale production release::origin/main or checkout HEAD does not match approved SHA; no deployment attempted."
             exit 1
           fi
           node scripts/railway-deploy-and-verify-production.mjs
