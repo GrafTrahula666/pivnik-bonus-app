@@ -118,19 +118,49 @@ export async function verifyRulesetBypasses(rules, token, fetchImpl = fetch) {
   return [...sources.keys()];
 }
 
+// Rule order and JSON object key order are not policy changes. Preserve all
+// other fields, including provenance and parameters, in the comparison.
+function canonicalRuleValue(value) {
+  if (Array.isArray(value)) return value.map(canonicalRuleValue);
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(Object.keys(value).sort()
+      .map(key => [key, canonicalRuleValue(value[key])]));
+  }
+  return value;
+}
+
+function rulesFingerprint(rules) {
+  return JSON.stringify(rules.map(rule =>
+    JSON.stringify(canonicalRuleValue(rule))).sort());
+}
+
+// Re-read effective rules after checking their contributing rulesets. This
+// catches observed policy drift during the separate bypass lookups, not an
+// atomic snapshot or a guarantee against changes after this check returns.
+export async function verifyLiveEffectiveRules(token, fetchImpl = fetch) {
+  const rules = await fetchEffectiveRules(token, fetchImpl);
+  const result = evaluateEffectiveRules(rules);
+  result.bypassEvidence = 'not-verified';
+  if (!result.ok) return result;
+  const before = rulesFingerprint(rules);
+  const ids = await verifyRulesetBypasses(rules, token, fetchImpl);
+  const current = await fetchEffectiveRules(token, fetchImpl);
+  if (rulesFingerprint(current) !== before) {
+    throw new Error('Effective main rules changed during bypass verification');
+  }
+  result.verifiedRulesetIds = ids;
+  result.bypassEvidence = 'verified-empty';
+  return result;
+}
+
 async function main() {
   const file = process.argv[2];
-  const rules = file && file !== '--live'
-    ? JSON.parse(await readFile(file, 'utf8'))
-    : await fetchEffectiveRules(process.env.GITHUB_TOKEN);
-  const result = evaluateEffectiveRules(rules);
   const live = !file || file === '--live';
   // A fixture only checks rule structure; it cannot prove live bypass policy.
-  result.bypassEvidence = 'not-verified';
-  if (live && result.ok) {
-    result.verifiedRulesetIds = await verifyRulesetBypasses(rules, process.env.GITHUB_TOKEN);
-    result.bypassEvidence = 'verified-empty';
-  }
+  const result = live
+    ? await verifyLiveEffectiveRules(process.env.GITHUB_TOKEN)
+    : { ...evaluateEffectiveRules(JSON.parse(await readFile(file, 'utf8'))),
+        bypassEvidence: 'not-verified' };
   process.stdout.write(JSON.stringify(result, null, 2) + '\n');
   if (!result.ok) process.exitCode = 1;
 }

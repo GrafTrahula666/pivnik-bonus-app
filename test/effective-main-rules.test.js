@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateEffectiveRules, fetchEffectiveRules, verifyRulesetBypasses } from '../scripts/check-effective-main-rules.mjs';
+import { evaluateEffectiveRules, fetchEffectiveRules, verifyRulesetBypasses, verifyLiveEffectiveRules } from '../scripts/check-effective-main-rules.mjs';
 
 const protectedMain = [
   { type: 'pull_request', parameters: {
@@ -274,4 +274,50 @@ test('live rules: malformed or endless pagination fails closed', async () => {
   await assert.rejects(fetchEffectiveRules('fixture-token', async () => response({})), /Malformed/);
   await assert.rejects(fetchEffectiveRules('fixture-token', async () =>
     response(Array(100).fill(provenance(42)))), /pagination exceeded/);
+});
+
+test('live rules: unchanged effective policies pass after bypass verification', async () => {
+  const rules = protectedMain.map(rule => ({ ...rule, ...provenance(42) }));
+  let reads = 0;
+  let detailReads = 0;
+  const result = await verifyLiveEffectiveRules('fixture-token', async url => {
+    if (url.includes('/rulesets/42?')) {
+      detailReads++;
+      return response(detailFor(rules[0]));
+    }
+    reads++;
+    return response(reads === 1 ? rules : [...rules].reverse().map(rule =>
+      Object.fromEntries(Object.entries(rule).reverse())));
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.bypassEvidence, 'verified-empty');
+  assert.deepEqual(result.verifiedRulesetIds, [42]);
+  assert.equal(reads, 2);
+  assert.equal(detailReads, 1);
+});
+
+test('live rules: policy drift after bypass lookup fails closed', async () => {
+  const rules = protectedMain.map(rule => ({ ...rule, ...provenance(42) }));
+  const changed = [
+    rules.filter(rule => rule.type !== 'non_fast_forward'),
+    rules.map(rule => ({ ...rule, ...provenance(43) })),
+    rules.map(rule => rule.type === 'pull_request'
+      ? { ...rule, parameters: { ...rule.parameters, required_approving_review_count: 2 } } : rule),
+  ];
+  for (const finalRules of changed) {
+    let reads = 0;
+    await assert.rejects(verifyLiveEffectiveRules('fixture-token', async url =>
+      url.includes('/rulesets/42?') ? response(detailFor(rules[0])) :
+        response(++reads === 1 ? rules : finalRules)), /rules changed during bypass verification/);
+    assert.equal(reads, 2);
+  }
+});
+
+test('live rules: unavailable final policy read cannot attest an earlier snapshot', async () => {
+  const rules = protectedMain.map(rule => ({ ...rule, ...provenance(42) }));
+  let reads = 0;
+  await assert.rejects(verifyLiveEffectiveRules('fixture-token', async url =>
+    url.includes('/rulesets/42?') ? response(detailFor(rules[0])) :
+      ++reads === 1 ? response(rules) : { ok: false, status: 403 }), /HTTP 403/);
+  assert.equal(reads, 2);
 });
