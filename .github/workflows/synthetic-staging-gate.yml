@@ -1,0 +1,216 @@
+name: Synthetic staging gate fixture
+
+# PR-only rehearsal. No Railway token, environment, checkout, or deploy.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/synthetic-staging-gate.yml'
+
+permissions:
+  contents: read
+  actions: read
+  checks: read
+  pull-requests: read
+
+jobs:
+  verify:
+    name: Verify live CI evidence and emit synthetic-only fixture
+    if: github.event.pull_request.number == 496 && github.event.pull_request.head.repo.full_name == github.repository && github.repository == 'GrafTrahula666/pivnik-bonus-app'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Verify exact PR SHA, release run, attempt, job and check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import copy, hashlib, json, os, re, time
+          from pathlib import Path
+          from urllib.parse import urlencode
+          from urllib.request import Request, build_opener, HTTPRedirectHandler
+
+          REPO = 'GrafTrahula666/pivnik-bonus-app'
+          BRANCH = 'ci/p0-release-gate-integration-20261115'
+          WORKFLOW = 326635394
+          TARGET = {
+              'projectId': '5efb3052-fd66-4a98-a779-cddca688151a',
+              'environmentId': 'c4f17805-4b95-4602-b119-75fa14190784',
+              'serviceId': '97569d66-6716-47fd-9a52-53a6b264d237',
+          }
+          REQUIRED = (
+              'Verify release materialization is idempotent',
+              'Check JavaScript syntax', 'Run automated tests',
+              'Run Business tests with Vitest', 'Audit Business dependencies',
+              'Audit production dependencies', 'Verify package contents',
+              'Build and verify static VK bundle',
+              'Upload VK fixture bundle verification evidence',
+              'Upload VK fixture bundle bytes (not for publication)',
+          )
+          SKIPPED = (
+              'Verify effective main branch rules before production release',
+              'Verify existing production secrets without changing them',
+              'Deploy exact commit and verify both production services',
+              'Upload production dispatch recovery journal',
+              'Probe production documents and public endpoints',
+              'Verify separate Telegram and VK production accounts',
+              'Verify signed Telegram and VK production sessions',
+          )
+          def require(condition, reason):
+              if not condition:
+                  raise ValueError(reason)
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+
+          opener = build_opener(NoRedirect())
+          def api(path):
+              req = Request('https://api.github.com/repos/' + REPO + '/' + path,
+                  headers={'Authorization': 'Bearer ' + os.environ['GH_TOKEN'],
+                           'Accept': 'application/vnd.github+json',
+                           'X-GitHub-Api-Version': '2022-11-28'})
+              with opener.open(req, timeout=20) as response:
+                  data = response.read(8 * 1024 * 1024 + 1)
+                  require(len(data) <= 8 * 1024 * 1024, 'API response exceeds bound')
+                  return json.loads(data)
+
+          def complete(data, key):
+              rows = data[key]
+              require(isinstance(rows, list) and data['total_count'] == len(rows),
+                      'incomplete API list: ' + key)
+              return rows
+
+          event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
+          p = event['pull_request']
+          head, base = p['head']['sha'], p['base']['sha']
+          merge = os.environ['GITHUB_SHA']
+          require(all(re.fullmatch(r'[0-9a-f]{40}', s) for s in (head, base, merge)),
+                  'invalid SHA')
+          require(os.environ['GITHUB_EVENT_NAME'] == 'pull_request' and
+                  os.environ['GITHUB_REPOSITORY'] == REPO and event['number'] == 496 and
+                  p['head']['repo']['full_name'] == REPO and p['head']['ref'] == BRANCH and
+                  p['base']['repo']['full_name'] == REPO and p['base']['ref'] == 'main',
+                  'unexpected event or source')
+
+          def current_tree():
+              current = api('pulls/496')
+              require(current['state'] == 'open' and current['draft'] is True and
+                      current['head']['sha'] == head and current['base']['sha'] == base and
+                      current['head']['repo']['full_name'] == REPO and
+                      current['head']['ref'] == BRANCH and
+                      current['merge_commit_sha'] == merge and
+                      api('git/ref/heads/main')['object']['sha'] == base,
+                      'PR or main changed')
+              h = api('git/commits/' + head)
+              m = api('git/commits/' + merge)
+              require(h['sha'] == head and m['sha'] == merge and
+                      [x['sha'] for x in m['parents']] == [base, head] and
+                      h['tree']['sha'] == m['tree']['sha'], 'merge tree differs from head')
+              return h['tree']['sha']
+
+          tree = current_tree()
+          query = urlencode({'event': 'pull_request', 'head_sha': head,
+                             'branch': BRANCH, 'per_page': 100})
+          deadline = time.monotonic() + 2100
+          while True:
+              runs = complete(api('actions/workflows/' + str(WORKFLOW) + '/runs?' + query),
+                              'workflow_runs')
+              require(len(runs) <= 1, 'ambiguous release runs')
+              if runs and runs[0]['status'] == 'completed':
+                  run = runs[0]
+                  break
+              require(time.monotonic() < deadline, 'release run absent or not completed')
+              time.sleep(20)
+
+          def validate(run, job, check, target):
+              require(target == TARGET, 'target not allowlisted')
+              require(run['workflow_id'] == WORKFLOW and
+                      run['path'] == '.github/workflows/release-gate.yml' and
+                      run['event'] == 'pull_request' and run['head_sha'] == head and
+                      run['head_branch'] == BRANCH and
+                      run['repository']['full_name'] == REPO and
+                      run['head_repository']['full_name'] == REPO and
+                      any(x['number'] == 496 for x in run['pull_requests']) and
+                      run['status'] == 'completed' and run['conclusion'] == 'success' and
+                      type(run['run_attempt']) is int and run['run_attempt'] > 0,
+                      'wrong or unsuccessful release run')
+              require(job['run_id'] == run['id'] and job['head_sha'] == head and
+                      job['name'] == 'Syntax, tests and dependency audit' and
+                      job['status'] == 'completed' and job['conclusion'] == 'success',
+                      'required job not successful')
+              require(job['check_run_url'] == 'https://api.github.com/repos/' + REPO +
+                      '/check-runs/' + str(check['id']) and check['id'] == job['id'] and
+                      check['head_sha'] == head and check['app']['id'] == 15368 and
+                      check['check_suite']['id'] == run['check_suite_id'] and
+                      check['status'] == 'completed' and check['conclusion'] == 'success',
+                      'required check not attested')
+              for name, conclusion in [(x, 'success') for x in REQUIRED] + [
+                      (x, 'skipped') for x in SKIPPED]:
+                  matches = [s for s in job['steps'] if s['name'] == name]
+                  require(len(matches) == 1 and matches[0]['status'] == 'completed' and
+                          matches[0]['conclusion'] == conclusion, 'unexpected step: ' + name)
+
+          require(run['status'] == 'completed' and run['conclusion'] == 'success',
+                  'release run did not succeed')
+          attempt = run['run_attempt']
+          run_id = run['id']
+          require(type(run_id) is int and run_id > 0 and type(attempt) is int and attempt > 0,
+                  'invalid run identity')
+          jobs = complete(api(f'actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100'), 'jobs')
+          matching = [j for j in jobs if j['name'] == 'Syntax, tests and dependency audit']
+          require(len(matching) == 1, 'required job missing or ambiguous')
+          job = matching[0]
+          require(type(job['id']) is int and job['id'] > 0, 'invalid job identity')
+          check = api('check-runs/' + str(job['id']))
+          validate(run, job, check, TARGET)
+
+          negatives = [
+              ('failed-run', {**run, 'conclusion': 'failure'}, job, check, TARGET),
+              ('wrong-sha', {**run, 'head_sha': '0' * 40}, job, check, TARGET),
+              ('wrong-workflow', {**run, 'workflow_id': 0}, job, check, TARGET),
+              ('wrong-check-app', run, job, {**check, 'app': {'id': 0}}, TARGET),
+              ('wrong-target', run, job, check, {**TARGET, 'projectId': 'not-staging'}),
+          ]
+          bad_job = copy.deepcopy(job)
+          next(s for s in bad_job['steps'] if s['name'] == REQUIRED[0])['conclusion'] = 'skipped'
+          negatives.append(('skipped-required-step', run, bad_job, check, TARGET))
+          for label, *args in negatives:
+              try:
+                  validate(*args)
+              except ValueError:
+                  print('BLOCK as expected: ' + label)
+              else:
+                  raise ValueError('negative control admitted: ' + label)
+
+          require(current_tree() == tree, 'tree changed')
+          fresh = api('actions/runs/' + str(run_id))
+          require(fresh['run_attempt'] == attempt, 'release run was retried')
+          validate(fresh, job, check, TARGET)
+          fixture = {
+              'fixtureOnly': True, 'deploymentAuthorized': False,
+              'liveRailwayVerified': False, 'repository': REPO, 'pr': 496,
+              'headSha': head, 'baseSha': base, 'mergeSha': merge, 'treeSha': tree,
+              'releaseRunId': run_id, 'releaseRunAttempt': attempt,
+              'releaseJobId': job['id'], 'checkRunId': check['id'],
+              'targetLabelOnly': TARGET, 'negativeControlsPassed': len(negatives),
+              'fixtureRunId': os.environ['GITHUB_RUN_ID'],
+              'fixtureRunAttempt': os.environ['GITHUB_RUN_ATTEMPT'],
+          }
+          out = Path(os.environ['RUNNER_TEMP']) / 'synthetic-staging-fixture'
+          out.mkdir(exist_ok=False)
+          raw = (json.dumps(fixture, sort_keys=True, indent=2) + '\n').encode()
+          (out / 'fixture.json').write_bytes(raw)
+          (out / 'SHA256SUMS').write_text(hashlib.sha256(raw).hexdigest() + '  fixture.json\n')
+          print('ELIGIBLE_SYNTHETIC_ARTIFACT_ONLY; no deployment permitted')
+          PY
+      - name: Upload harmless SHA-bound fixture
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-staging-fixture-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/synthetic-staging-fixture/
+          if-no-files-found: error
+          retention-days: 14
