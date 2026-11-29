@@ -41,13 +41,13 @@ test('GitHub transport blocks endpoint substitution before credentials or networ
     root.replace('https://','http://')+'pulls/496',
     root.replace('api.github.com','user@api.github.com')+'pulls/496',
     root+'actions/workflows/1/runs?event=pull_request',
-    root+'pulls/496#fragment'
+    root+'pulls/496#fragment',root+'pulls/496\n',root+'pulls/496\r'
   ]) await rejected(t.getJson(url));
   await rejected(t.downloadArchive(root+'pulls/496'));
   await rejected(t.downloadArchive(root+'actions/artifacts/1/zip?x=1'));
   assert.equal(calls,0);
-  assert.throws(()=>make(async()=>json(),{artifactHosts:['evil.test']}),err);
-  assert.throws(()=>make(async()=>json(),{token:''}),err);
+  assert.throws(()=>make(async()=>json(),{artifactHosts:['evil.test']}),{message:err});
+  assert.throws(()=>make(async()=>json(),{token:''}),{message:err});
 });
 
 test('GitHub transport accepts one approved artifact redirect without forwarding token',async()=>{

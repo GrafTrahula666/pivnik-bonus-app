@@ -61,7 +61,7 @@ export function createSyntheticGitHubTransport({
       /^productionresultssa[0-9]+\.blob\.core\.windows\.net$/.test(h)));
   const hosts=new Set(artifactHosts);
   function checkedApi(url, archive) {
-    requireTransport(typeof url==='string' && url.startsWith(ROOT));
+    requireTransport(typeof url==='string' && url.startsWith(ROOT) && !/[\x00-\x20\x7f\\]/.test(url));
     const tail=url.slice(ROOT.length);
     requireTransport(archive?archivePath.test(tail):jsonPaths.some(p=>p.test(tail)));
     return url;
