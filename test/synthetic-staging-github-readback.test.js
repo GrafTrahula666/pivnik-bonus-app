@@ -87,3 +87,123 @@ test('rejects changes during readback and sanitizes transport errors',async()=>{
   const y=fixture();y.readers.getJson=async()=>{throw new Error('private token');};
   await assert.rejects(acquireSyntheticGitHubReadback(y.readers,head),e=>/provider read failed/.test(e.message)&&!e.message.includes('private token'));
 });
+
+import {acquireSyntheticCombinedReadback} from '../scripts/synthetic-staging-combined-readback.mjs';
+
+// Reuse the exact existing Railway readback fixture shape in an isolated scope.
+function combinedRailwayFixture() {
+  const projectId='5efb3052-fd66-4a98-a779-cddca688151a';
+  const environmentId='c4f17805-4b95-4602-b119-75fa14190784';
+  const serviceId='97569d66-6716-47fd-9a52-53a6b264d237';
+  const id='11f068a1-ef4a-4af9-adf3-da0a6d2621bf';
+  const name='release-gate-synthetic-canary';
+  const image='docker.io/nginxinc/nginx-unprivileged@sha256:ce7786ca8aeaa99d6633bc65346b2dca33b098d41a1b670dcf78bb8f1489eded';
+  function setup() {
+    const env={id:environmentId,name:'staging'};
+    const deployment={id,status:'SUCCESS',url:null};
+    const data={
+      describeEnvironment:{project:{id:projectId},environment:{...env},region:null,staged:null,
+        volumes:[],buckets:[],sharedVariableNames:[],services:[{id:serviceId,name,state:'live',
+          stagedChangeCount:0,numReplicas:1,cronSchedule:null,volumeMounts:[],
+          source:{image,repo:null,branch:null},latestDeployment:{...deployment}}]},
+      describeService:{environment:{...env},service:{id:serviceId,name,state:'live'},staged:null,
+        stagedChanges:[],volumes:[],variableNames:['PORT'],domains:{serviceDomains:[],customDomains:[]},
+        tcpProxies:[],config:{source:{image},deploy:{healthcheckPath:'/',healthcheckTimeout:60}},
+        latestDeployment:{...deployment}},
+      environmentStatus:{environment:{...env},pendingWork:[],summary:{totalServices:1,servicesWithIssues:0},
+        services:[{serviceId,serviceName:name,state:'online',hasIssues:false,hasVolume:false,isCronJob:false,
+          activeDeployments:[{...deployment}],replicaStatus:{running:1,total:1,crashed:0},
+          issues:{warningCount:0,criticalCount:0}}]},
+      listDeployments:{deployments:[{...deployment,serviceId,environmentId,
+        snapshotId:'97cfac59-b736-4832-a0d4-d677f6256471',meta:{image}}]}
+    };
+    const calls=[];
+    const readers=Object.fromEntries(Object.keys(data).map(k=>[k,async args=>{
+      calls.push([k,args]); return structuredClone(data[k]);
+    }]));
+    return {data,readers,calls};
+  }
+  return { ...setup(), id };
+}
+function combinedInput(g=fixture(), r=combinedRailwayFixture()) {
+  return { githubReaders:g.readers, railwayReaders:r.readers, expectedHead:head, expectedDeploymentId:r.id };
+}
+test('combined readback independently reacquires both providers and validates a nonauthorizing claim',async()=>{
+  const g=fixture(),r=combinedRailwayFixture();
+  let downloads=0;
+  const download=g.readers.downloadArchive;
+  g.readers.downloadArchive=async url=>{downloads++;return download(url);};
+  const before=Date.now();
+  const result=await acquireSyntheticCombinedReadback(combinedInput(g,r));
+  assert.equal(downloads,2);
+  assert.equal(r.calls.length,8);
+  assert.deepEqual(result.raw,g.raw);
+  assert.equal(result.claim.headSha,head);
+  assert.equal(result.claim.priorDeploymentId,r.id);
+  assert.equal(result.claim.deploymentAuthorized,false);
+  assert.equal(result.deploymentAuthorized,false);
+  assert.equal(result.snapshotId,r.data.listDeployments.deployments[0].snapshotId);
+  assert.ok(result.evidence.observedAt>=before && result.evidence.observedAt<=result.verifiedAt);
+});
+test('combined readback rejects failed providers without leaking response contents',async()=>{
+  for(const provider of ['github','railway']){
+    const g=fixture(),r=combinedRailwayFixture();
+    if(provider==='github')g.readers.getJson=async()=>{throw new Error('private token marker');};
+    else r.readers.describeService=async()=>{throw new Error('private token marker');};
+    await assert.rejects(acquireSyntheticCombinedReadback(combinedInput(g,r)),
+      e=>/provider evidence rejected/.test(e.message)&&!e.message.includes('private token marker'));
+  }
+});
+test('combined readback rejects a reissued but individually valid artifact in the second round',async()=>{
+  const g=fixture(),r=combinedRailwayFixture();
+  let prReads=0;
+  const read=g.readers.getJson;
+  g.readers.getJson=async url=>{
+    if(url.endsWith('pulls/496')&&++prReads===3)g.a.id=32;
+    return read(url);
+  };
+  g.readers.downloadArchive=async url=>{
+    assert.ok(url===root+'actions/artifacts/31/zip'||url===root+'actions/artifacts/32/zip');
+    return g.archive;
+  };
+  await assert.rejects(acquireSyntheticCombinedReadback(combinedInput(g,r)),/GitHub evidence changed between rounds/);
+});
+test('combined readback rejects changed Railway snapshot even with unchanged deployment ID',async()=>{
+  const g=fixture(),r=combinedRailwayFixture();
+  let calls=0;
+  const read=r.readers.listDeployments;
+  r.readers.listDeployments=async args=>{
+    if(++calls===2)r.data.listDeployments.deployments[0].snapshotId='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+    return read(args);
+  };
+  await assert.rejects(acquireSyntheticCombinedReadback(combinedInput(g,r)),/Railway evidence changed between rounds/);
+});
+test('combined readback rejects a second-round deployment or isolation change',async()=>{
+  for(const change of [
+    r=>r.data.describeService.variableNames.push('UNEXPECTED'),
+    r=>r.data.listDeployments.deployments[0].id='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+  ]){
+    const g=fixture(),r=combinedRailwayFixture();
+    let calls=0;
+    const read=r.readers.describeService;
+    r.readers.describeService=async args=>{if(++calls===2)change(r);return read(args);};
+    await assert.rejects(acquireSyntheticCombinedReadback(combinedInput(g,r)),/provider evidence rejected/);
+  }
+});
+test('combined readback keeps the oldest observation and rejects a total window over 30 seconds',async t=>{
+  const g=fixture(),r=combinedRailwayFixture();
+  let clock=Date.now();
+  t.mock.method(Date,'now',()=>clock);
+  const download=g.readers.downloadArchive;
+  g.readers.downloadArchive=async url=>{clock+=16000;return download(url);};
+  await assert.rejects(acquireSyntheticCombinedReadback(combinedInput(g,r)),/combined read window exceeded/);
+});
+test('combined readback rejects invalid expected identities before any provider reads',async()=>{
+  const g=fixture(),r=combinedRailwayFixture();
+  const input=combinedInput(g,r);
+  let calls=0;
+  g.readers.getJson=async()=>{calls++;throw new Error('unexpected');};
+  await assert.rejects(acquireSyntheticCombinedReadback({...input,expectedHead:'main'}),/expected head and deployment ID/);
+  await assert.rejects(acquireSyntheticCombinedReadback({...input,expectedDeploymentId:'production'}),/expected head and deployment ID/);
+  assert.equal(calls,0);assert.equal(r.calls.length,0);
+});
