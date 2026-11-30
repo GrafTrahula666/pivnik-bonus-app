@@ -23,6 +23,18 @@ function imageOnly(source) {
     ['repo','branch','commitSha'].every(k => source[k] === undefined || source[k] === null);
 }
 
+
+// A pinned image is insufficient if Railway can override its build or entrypoint.
+// This allowlist is specific to the observed synthetic canary, not production.
+function commandFreeConfig(config) {
+  const keysOnly = (value, allowed) => value !== null && typeof value === 'object' &&
+    !Array.isArray(value) && Object.keys(value).every(key => allowed.includes(key));
+  return keysOnly(config, ['source','build','deploy']) &&
+    (config.build === undefined || keysOnly(config.build, ['builder','buildEnvironment'])) &&
+    keysOnly(config.deploy, ['healthcheckPath','healthcheckTimeout','useLegacyStacker',
+      'ipv6EgressEnabled','runtime','multiRegionConfig']);
+}
+
 /**
  * Railway half of the trusted acquisition adapter. The operator must supply
  * authenticated read-only connector callbacks, not caller-authored JSON or
@@ -75,7 +87,7 @@ export async function acquireSyntheticRailwayReadback(readers, expectedDeploymen
     empty(detail.stagedChanges) && empty(detail.volumes) &&
     one(detail.variableNames) && detail.variableNames[0] === 'PORT' &&
     empty(detail.domains?.serviceDomains) && empty(detail.domains?.customDomains) &&
-    empty(detail.tcpProxies) && imageOnly(detail.config?.source) &&
+    empty(detail.tcpProxies) && commandFreeConfig(detail.config) && imageOnly(detail.config?.source) &&
     detail.config.deploy?.healthcheckPath === '/' && detail.config.deploy.healthcheckTimeout === 60 &&
     deploymentMatches(detail.latestDeployment, expectedDeploymentId) && detail.latestDeployment.url === null,
     'service isolation or deployment');

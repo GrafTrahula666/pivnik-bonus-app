@@ -23,3 +23,14 @@ Test: node --test test/synthetic-staging-railway-readback.test.js.
 Fixtures reflect the observed connector response shapes; live invocation of
 the module still requires the trusted transport binding. Full exact-head CI
 and independent review remain mandatory.
+
+## Command override boundary
+
+The synthetic canary readback also allowlists the observed top-level, build
+and deploy configuration keys. A pinned image alone does not establish a
+harmless workload if a start, pre-deploy or build command can override it.
+Unexpected keys or malformed build/deploy objects block the readback; the
+existing minimal fixture and observed command-free configuration remain valid.
+This is a fixed synthetic-canary schema, not a general Railway configuration
+validator or a full image/runtime attestation. No provider settings are
+changed and no deployment authority is granted.

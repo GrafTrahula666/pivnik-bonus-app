@@ -102,3 +102,24 @@ test('rejects invalid expected ID before any read and sanitizes provider errors'
   await assert.rejects(acquireSyntheticRailwayReadback(readers,id),err=>
     /provider read failed/.test(err.message) && !err.message.includes('secret marker'));
 });
+
+test('accepts observed command-free canary config shape',async()=>{
+  const {data,readers}=setup();
+  data.describeService.config.build={builder:'RAILPACK',buildEnvironment:'V3'};
+  Object.assign(data.describeService.config.deploy,{useLegacyStacker:false,ipv6EgressEnabled:false,
+    runtime:'V2',multiRegionConfig:{sfo:{numReplicas:1}}});
+  assert.equal((await acquireSyntheticRailwayReadback(readers,id)).deploymentAuthorized,false);
+});
+for (const [label,change] of [
+  ['start command',c=>c.deploy.startCommand='echo fixture'],
+  ['pre-deploy command',c=>c.deploy.preDeployCommand=['echo fixture']],
+  ['build command',c=>c.build={buildCommand:'echo fixture'}],
+  ['config-as-code path',c=>c.source.configFile='/railway.toml'],
+  ['unknown deploy key',c=>c.deploy.futureHook='fixture'],
+  ['unknown build key',c=>c.build={futureHook:'fixture'}],
+  ['unknown config section',c=>c.futureHook={}],
+  ['invalid build shape',c=>c.build=[]]
+]) test('blocks canary config override: '+label,async()=>{
+  const {data,readers}=setup(); change(data.describeService.config);
+  await assert.rejects(acquireSyntheticRailwayReadback(readers,id),/blocked/);
+});
