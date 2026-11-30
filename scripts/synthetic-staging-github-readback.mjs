@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { inflateRawSync } from 'node:zlib';
 import { performance } from 'node:perf_hooks';
+import { parseSyntheticFixture } from './synthetic-staging-claim.mjs';
 
 const REPO = 'GrafTrahula666/pivnik-bonus-app';
 const ROOT = 'https://api.github.com/repos/' + REPO + '/';
@@ -181,7 +182,7 @@ export async function acquireSyntheticGitHubReadback(readers, expectedHead) {
     requireEvidence(Buffer.isBuffer(zip) && zip.length===a.size && 'sha256:'+hash(zip)===a.digest,'archive digest');
     const raw=decodeSyntheticFixtureZip(zip);
     let f;
-    try { f=JSON.parse(raw.toString('utf8')); } catch { throw new Error('Synthetic GitHub readback blocked: fixture JSON'); }
+    try { f=parseSyntheticFixture(raw); } catch { throw new Error('Synthetic GitHub readback blocked: fixture JSON'); }
     const expected={...git,fixtureOnly:true,deploymentAuthorized:false,liveRailwayVerified:false,repository:REPO,pr:496,
       releaseRunId:release.id,releaseRunAttempt:release.run_attempt,releaseJobId,checkRunId:releaseJobId,
       fixtureRunId:String(fixture.id),fixtureRunAttempt:String(fixture.run_attempt),negativeControlsPassed:6};

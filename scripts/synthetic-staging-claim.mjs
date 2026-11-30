@@ -19,6 +19,33 @@ function requireEvidence(ok, reason) {
   if (!ok) throw new Error('Synthetic claim blocked: ' + reason);
 }
 
+/** Strict UTF-8 and unambiguous JSON before interpreting any fixture fields. */
+export function parseSyntheticFixture(raw) {
+  requireEvidence(Buffer.isBuffer(raw) && raw.length > 0 && raw.length <= 16384, 'fixture bytes');
+  let source, value;
+  try {
+    source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(raw);
+    value = JSON.parse(source);
+  } catch { throw new Error('Synthetic claim blocked: fixture JSON'); }
+  // JSON.parse has validated grammar. Scan complete string tokens, counting
+  // member names only (including escaped names), then compare with surviving
+  // own keys. Duplicate members necessarily decrease the surviving count.
+  let members = 0;
+  for (const token of source.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?/g)) {
+    if (token[1]) members++;
+  }
+  let surviving = 0;
+  const pending = [value];
+  while (pending.length) {
+    const item = pending.pop();
+    if (item === null || typeof item !== 'object') continue;
+    if (!Array.isArray(item)) surviving += Object.keys(item).length;
+    for (const child of Object.values(item)) pending.push(child);
+  }
+  requireEvidence(members === surviving, 'fixture members');
+  return value;
+}
+
 /**
  * Offline policy for a trusted operator adapter. No network, tokens, deployment
  * or authorization. The caller must independently verify artifact archive,
@@ -29,7 +56,7 @@ export function validateSyntheticClaim(raw, evidence, now = Date.now()) {
   requireEvidence(Buffer.isBuffer(raw) && raw.length > 0 && raw.length <= 16384, 'fixture bytes');
   requireEvidence(evidence && digest(evidence.fixtureSha256) &&
     createHash('sha256').update(raw).digest('hex') === evidence.fixtureSha256, 'fixture digest');
-  const f = JSON.parse(raw.toString('utf8'));
+  const f = parseSyntheticFixture(raw);
   requireEvidence(f?.fixtureOnly === true && f.deploymentAuthorized === false &&
     f.liveRailwayVerified === false && f.repository === REPO && f.pr === 496 &&
     exactTarget(f.targetLabelOnly) && exactTarget(evidence.target), 'fixture scope');

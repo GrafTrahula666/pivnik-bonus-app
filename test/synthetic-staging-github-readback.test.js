@@ -288,3 +288,18 @@ test('in-process runner rejects invalid expected identities without sending requ
   assert.equal(x.calls.length,0);
   assert.equal(x.r.calls.length,0);
 });
+
+test('GitHub readback rejects duplicate fixture keys even with a matching ZIP digest and manifest',async()=>{
+  for(const mutate of [
+    s=>s.replace('"deploymentAuthorized":false','"deploymentAuthorized":true,"deploymentAuthorized":false'),
+    s=>s.replace('"deploymentAuthorized":false','"deployment\\u0041uthorized":true,"deploymentAuthorized":false'),
+    s=>s.replace('"projectId":','"projectId":"foreign","projectId":')
+  ]){
+    const x=fixture(),raw=Buffer.from(mutate(x.raw.toString('utf8')));
+    assert.notDeepEqual(raw,x.raw);
+    const archive=zipOf([['fixture.json',raw],['SHA256SUMS',Buffer.from(hash(raw)+'  fixture.json\n')]]);
+    x.a.size_in_bytes=archive.length;x.a.digest='sha256:'+hash(archive);
+    x.readers.downloadArchive=async()=>archive;
+    await assert.rejects(acquireSyntheticGitHubReadback(x.readers,head),/fixture JSON/);
+  }
+});

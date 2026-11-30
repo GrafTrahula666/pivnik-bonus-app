@@ -44,3 +44,11 @@ header to storage, unsafe Railway state, disallowed redirect, and no calls on
 invalid expected identity. These are fixture tests, not evidence that the
 connector runtime can supply native authenticated callbacks or actual ZIP
 bytes to Node. Live execution and proof of least privilege remain outstanding.
+
+## Unambiguous fixture decoding
+
+Both GitHub acquisition and offline claim validation share strict UTF-8 and
+JSON member decoding. Duplicate property names (including escaped equivalents
+and nested target names) are rejected even when the archive digest and inner
+manifest agree. No malformed fixture may consume a journal claim. This hardens
+synthetic evidence interpretation only; it confers no release authority.

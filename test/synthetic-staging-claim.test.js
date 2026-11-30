@@ -76,3 +76,22 @@ test('private journal is mandatory; rejected evidence creates no receipt',()=>wi
   await chmod(dir,0o755);
   await assert.rejects(consumeSyntheticClaim(raw,e,dir),/private owned journal/);
 }));
+
+test('strict fixture rejects ambiguous members and invalid UTF-8 before consuming a claim',()=>withJournal(async dir=>{
+  const {e,bytes}=setup();
+  const text=bytes().toString('utf8');
+  const evidence=raw=>({...e,fixtureSha256:createHash('sha256').update(raw).digest('hex')});
+  const valid=Buffer.from(text.replace('"deploymentAuthorized"','"deployment\\u0041uthorized"'));
+  assert.equal(validateSyntheticClaim(valid,evidence(valid)).deploymentAuthorized,false);
+  const ambiguous=[
+    Buffer.from(text.replace('"deploymentAuthorized":false','"deploymentAuthorized":true,"deploymentAuthorized":false')),
+    Buffer.from(text.replace('"deploymentAuthorized":false','"deployment\\u0041uthorized":true,"deploymentAuthorized":false')),
+    Buffer.from(text.replace('"projectId":','"projectId":"foreign", "projectId":')),
+    Buffer.concat([Buffer.from(text.slice(0,-1)+',"unknown":"'),Buffer.from([0xff]),Buffer.from('"}')])
+  ];
+  for(const raw of ambiguous){
+    assert.throws(()=>validateSyntheticClaim(raw,evidence(raw)),/fixture (JSON|members)/);
+    await assert.rejects(consumeSyntheticClaim(raw,evidence(raw),dir),/fixture (JSON|members)/);
+  }
+  assert.deepEqual(await readdir(dir),[]);
+}));
