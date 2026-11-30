@@ -1,3 +1,5 @@
+import { parseSyntheticJson } from './synthetic-staging-claim.mjs';
+
 // Read-only transport for synthetic-staging-github-readback.mjs.
 // Never use a production/write token here. No runtime or deployment entrypoint.
 const ROOT = 'https://api.github.com/repos/GrafTrahula666/pivnik-bonus-app/';
@@ -102,7 +104,7 @@ export function createSyntheticGitHubTransport({
       try {
         requireTransport(response.status===200 && !response.redirected &&
           /^application\/(?:json|vnd\.github\+json)(?:\s*;|$)/i.test(response.headers.get('content-type')||''));
-        return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await bytes(response,JSON_LIMIT,s)));
+        return parseSyntheticJson(await bytes(response,JSON_LIMIT,s), JSON_LIMIT);
       } finally { discard(response); }
     });
   }

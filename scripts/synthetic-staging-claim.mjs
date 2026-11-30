@@ -19,9 +19,10 @@ function requireEvidence(ok, reason) {
   if (!ok) throw new Error('Synthetic claim blocked: ' + reason);
 }
 
-/** Strict UTF-8 and unambiguous JSON before interpreting any fixture fields. */
-export function parseSyntheticFixture(raw) {
-  requireEvidence(Buffer.isBuffer(raw) && raw.length > 0 && raw.length <= 16384, 'fixture bytes');
+/** Strict UTF-8 and unambiguous JSON, with a caller-specific bounded byte budget. */
+export function parseSyntheticJson(raw, maxBytes) {
+  requireEvidence(Number.isSafeInteger(maxBytes) && maxBytes > 0 && maxBytes <= 8 * 1024 * 1024 &&
+    Buffer.isBuffer(raw) && raw.length > 0 && raw.length <= maxBytes, 'fixture bytes');
   let source, value;
   try {
     source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(raw);
@@ -44,6 +45,11 @@ export function parseSyntheticFixture(raw) {
   }
   requireEvidence(members === surviving, 'fixture members');
   return value;
+}
+
+/** The fixture budget stays fixed independently of the GitHub API budget. */
+export function parseSyntheticFixture(raw) {
+  return parseSyntheticJson(raw, 16384);
 }
 
 /**

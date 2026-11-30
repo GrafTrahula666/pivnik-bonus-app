@@ -22,12 +22,16 @@ before a separate review. Signed URLs are never logged or returned, and no
 GitHub token or referrer is sent to storage. Second redirects and partial
 responses fail. Streamed JSON/ZIP size limits are 8 MiB / 64 KiB, respectively;
 a per-call deadline (default 5 seconds) covers headers, redirect and body,
-and honors the adapter's parent abort signal. Native fetch honors cancellation;
+and honors the adapter's parent abort signal. API JSON now uses the same strict UTF-8 and
+unique-member decoder as the fixture, with the independent 8 MiB bound; the
+fixture limit remains 16 KiB. Duplicate names (including escaped equivalents,
+nested objects and overwritten subtrees), invalid UTF-8 and BOM are rejected
+before provider evidence is interpreted. Native fetch honors cancellation;
 a hostile injected transport is outside the trusted boundary. The existing
 adapter still validates archive digest, ZIP and all evidence identity.
 
-Six fixture test groups exercise exact paths, substitution, redirect credential
-isolation, second-hop rejection, size/status and deadlines. This is GitHub-side
+Seven fixture test groups exercise exact paths, substitution, redirect credential
+isolation, second-hop rejection, size/status, deadlines and ambiguous API JSON. This is GitHub-side
 transport only, not a live coordinator invocation, not the Railway transport,
 not production gate closure and never deployment authorization. No workflow or
 runtime mounting. Rollback: leave the draft unmerged or revert this transport and its paired readback/test changes after review.

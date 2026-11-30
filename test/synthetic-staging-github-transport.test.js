@@ -99,3 +99,20 @@ test('GitHub transport deadline and parent abort cover headers and body',async()
   const body=make(async()=>new Response(new ReadableStream({pull(){return new Promise(()=>{});}})),{timeoutMs:20});
   await rejected(body.downloadArchive(root+'actions/artifacts/123/zip'));
 });
+
+test('GitHub transport rejects ambiguous API JSON before interpreting evidence',async()=>{
+  for(const payload of [
+    '{"conclusion":"failure","conclusion":"success"}',
+    '{"head_sha":"bad","head_\\u0073ha":"good"}',
+    '{"jobs":[{"status":"queued","status":"completed"}]}',
+    '{"check_runs":[{"conclusion":"failure"}],"check_runs":[]}',
+    Uint8Array.of(0x22,0xff,0x22),
+    '\uFEFF{}'
+  ]) {
+    const t=make(async()=>new Response(payload,{headers:{'content-type':'application/json'}}));
+    await rejected(t.getJson(root+'pulls/496'));
+  }
+  const valid='{"\\u006fk":true,"message":"\\"conclusion\\": false","jobs":[{"id":1},{"id":2}],"padding":"'+ 'x'.repeat(20000)+'"}';
+  const t=make(async()=>new Response(valid,{headers:{'content-type':'application/json'}}));
+  assert.deepEqual(await t.getJson(root+'pulls/496'),JSON.parse(valid));
+});
