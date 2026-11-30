@@ -99,6 +99,20 @@ test('ZIP decoder verifies stored and deflated entries and rejects unexpected la
     assert.throws(()=>decodeSyntheticFixtureZip(z),/blocked/);
   }
 });
+
+test('ZIP decoder rejects high-bit name aliases in matching local and central headers',()=>{
+  const x=fixture(),sum=Buffer.from(hash(x.raw)+'  fixture.json\n');
+  const alias=name=>{const bytes=Buffer.from(name);bytes[0]|=0x80;return bytes;};
+  for(const entries of [
+    [[alias('fixture.json'),x.raw],['SHA256SUMS',sum]],
+    [['fixture.json',x.raw],[alias('SHA256SUMS'),sum]]
+  ]){
+    for(const [deflate,descriptor] of [[false,false],[true,true]]){
+      const archive=zipOf(entries,deflate,descriptor);
+      assert.throws(()=>decodeSyntheticFixtureZip(archive),/entry name or header/);
+    }
+  }
+});
 test('rejects changes during readback and sanitizes transport errors',async()=>{
   const x=fixture(),read=x.readers.getJson;let count=0;
   x.readers.getJson=async url=>{if(url.endsWith('pulls/496')&&++count===2)x.p.head.sha=base;return read(url);};

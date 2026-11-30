@@ -65,7 +65,8 @@ export function decodeSyntheticFixtureZip(zip) {
     requireEvidence(next<=end && u16(cursor+34)===0 && (flags & ~0x080e)===0 &&
       (method===0 || method===8) && size>0 && size<=16384 && compressed>0 &&
       offset+30<=start && u32(offset)===0x04034b50, 'entry bounds or format');
-    const name=zip.subarray(cursor+46,cursor+46+n).toString('ascii');
+    // ASCII decoding masks high bits; latin1 preserves bytes for the exact allowlist.
+    const name=zip.subarray(cursor+46,cursor+46+n).toString('latin1');
     requireEvidence(['fixture.json','SHA256SUMS'].includes(name) && !entries.has(name) &&
       u16(offset+6)===flags && u16(offset+8)===method && u16(offset+26)===n, 'entry name or header');
     const dataStart=offset+30+n+u16(offset+28);

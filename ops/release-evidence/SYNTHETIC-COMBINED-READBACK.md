@@ -52,3 +52,8 @@ JSON member decoding. Duplicate property names (including escaped equivalents
 and nested target names) are rejected even when the archive digest and inner
 manifest agree. No malformed fixture may consume a journal claim. This hardens
 synthetic evidence interpretation only; it confers no release authority.
+
+ZIP entry allowlisting compares byte-preserving names: non-ASCII aliases of
+`fixture.json` or `SHA256SUMS` are rejected even with matching local and central
+headers, valid CRC and manifest. This is a synthetic evidence parser boundary,
+not evidence of an actual malicious GitHub artifact or production bypass.
