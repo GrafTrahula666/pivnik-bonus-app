@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+
 // Bounded staging-only Railway connector binding. No deploy API or credentials.
 export function createSyntheticRailwayTransport({invoke, timeoutMs=8000}={}) {
   const blocked=()=>new Error('Synthetic Railway transport blocked');
@@ -28,6 +30,8 @@ export function createSyntheticRailwayTransport({invoke, timeoutMs=8000}={}) {
       const raw=JSON.stringify(result);
       if(typeof raw!=='string' || raw.length>maxChars) throw blocked();
       const copy=JSON.parse(raw);
+      // Do not turn malformed connector values (e.g. NaN) into valid null evidence.
+      if(!isDeepStrictEqual(result,copy)) throw blocked();
       if(!copy || typeof copy!=='object' || Array.isArray(copy) ||
          Object.hasOwn(copy,'error') || copy.isError===true ||
          !required.every(k=>Object.hasOwn(copy,k)) ||

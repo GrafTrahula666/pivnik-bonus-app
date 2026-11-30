@@ -7,3 +7,5 @@ The exported factory exposes only describeEnvironment, describeService, environm
 Call createSyntheticRailwayTransport({invoke}) with the operator-bound dispatcher and pass its returned readers to acquireSyntheticCombinedReadback. This is read-only and does not authorize or perform deployment, mutate a journal or bypass approval. The production path is unchanged. Live combined execution and least-privilege credential scope verification are separate acceptance steps.
 
 Tests: node --test test/synthetic-staging-railway-transport.test.js. Full exact-head CI is required before review. No runtime, materialize chain, CRM/RBAC, database or production configuration changes; MODULE-MAP invariants are unchanged.
+
+The JSON round trip must preserve the connector's returned data under Node's strict deep equality. Non-finite numbers, omitted undefined fields, sparse arrays and other lossy conversions are rejected before evidence interpretation; in particular `staged: NaN` must not become the valid `staged: null` sentinel. This is a data-contract check for a trusted dispatcher, not a sandbox for arbitrary JavaScript callbacks. The original size limit and deadline still apply.

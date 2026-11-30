@@ -69,3 +69,22 @@ test('Railway transport rejects invalid construction and deadlines',()=>{
   for(const timeoutMs of [0,-1,9001,Infinity,1.5,'100']) assert.throws(()=>createSyntheticRailwayTransport({invoke:()=>{},timeoutMs}),{message:blocked});
   assert.throws(()=>createSyntheticRailwayTransport({}),{message:blocked});
 });
+
+test('Railway transport rejects lossy JSON normalization before evidence checks',async()=>{
+  const base=fixtures.describe_environment;
+  for(const result of [
+    {...base,staged:NaN},
+    {...base,staged:Infinity},
+    {...base,staged:{changeCount:undefined}},
+    {...base,services:[,]},
+    {...base,project:{name:undefined}},
+    {...base,project:{[Symbol('scope')]:'foreign'}},
+    {...base,staged:{toJSON:()=>null}}
+  ]){
+    await rejects(createSyntheticRailwayTransport({invoke:()=>result}).describeEnvironment(E));
+  }
+  const valid={...base,project:{name:'staging',labels:['fixture',null,false,1]}};
+  const copy=await createSyntheticRailwayTransport({invoke:()=>valid}).describeEnvironment(E);
+  assert.deepEqual(copy,valid);
+  assert.notEqual(copy.project,valid.project);
+});
