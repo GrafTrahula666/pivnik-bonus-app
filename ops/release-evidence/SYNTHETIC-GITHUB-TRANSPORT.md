@@ -6,7 +6,13 @@ repository-scoped read-only token (Contents, Pull requests, Actions and Checks
 read access). Token scope cannot be inferred or enforced by this module; the
 operator must verify it. No token is stored, logged or read from environment by
 the module, and no CLI, deploy, journal, workflow dispatch or Railway mutation
-is exposed. All GitHub requests are GET to exact repository/PR/workflow paths.
+is exposed. All GitHub requests are GET to exact repository/PR paths. Workflow
+discovery uses one bounded repository Actions list with exact event, head SHA
+and branch filters. The full response must fit one page and match the requested
+scope. Both required workflow IDs must occur exactly once; unrelated valid
+workflows are ignored, never used as release evidence. No unfiltered or
+per-workflow list endpoint is allowed by this transport. The list is read
+again before returning evidence.
 
 JSON redirects fail closed. Archive downloads allow at most one HTTP 302 to an
 explicit operator-approved exact GitHub Actions storage hostname matching
@@ -24,5 +30,4 @@ Six fixture test groups exercise exact paths, substitution, redirect credential
 isolation, second-hop rejection, size/status and deadlines. This is GitHub-side
 transport only, not a live coordinator invocation, not the Railway transport,
 not production gate closure and never deployment authorization. No workflow or
-runtime mounting. Rollback: leave the draft unmerged or revert these three
-added files after review.
+runtime mounting. Rollback: leave the draft unmerged or revert this transport and its paired readback/test changes after review.

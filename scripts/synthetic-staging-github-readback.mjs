@@ -130,11 +130,22 @@ export async function acquireSyntheticGitHubReadback(readers, expectedHead) {
       run.head_repository.full_name===REPO && Array.isArray(run.pull_requests) &&
       run.pull_requests.some(p=>p.number===496) && good(run), 'workflow identity or conclusion');
   }
-  async function getRun(spec) {
+  async function getRuns() {
+    // One complete repository-scoped read works with bounded connector GETs.
+    // Do not infer success from the first matching run or from a partial page.
     const query='?event=pull_request&head_sha='+expectedHead+'&branch='+BRANCH+'&per_page=100';
-    const rows=list(await read('actions/workflows/'+spec.id+'/runs'+query),'workflow_runs');
-    requireEvidence(rows.length===1,'missing or ambiguous workflow');
-    const run=rows[0]; validateRun(run,spec); return run;
+    const rows=list(await read('actions/runs'+query),'workflow_runs');
+    requireEvidence(rows.length<=100 && rows.every(r=>positive(r?.id) &&
+      positive(r.workflow_id) && r.head_sha===expectedHead && r.head_branch===BRANCH &&
+      r.event==='pull_request' && r.repository?.id===REPO_ID &&
+      r.repository.full_name===REPO && r.head_repository?.id===REPO_ID &&
+      r.head_repository.full_name===REPO) &&
+      new Set(rows.map(r=>r.id)).size===rows.length,'workflow list scope or duplicate ID');
+    return [RELEASE,FIXTURE].map(spec=>{
+      const run=only(rows,r=>r.workflow_id===spec.id,'missing or ambiguous workflow');
+      validateRun(run,spec);
+      return run;
+    });
   }
   async function verifyJob(run,spec,checks) {
     const jobs=list(await read('actions/runs/'+run.id+'/attempts/'+run.run_attempt+'/jobs?per_page=100'),'jobs');
@@ -161,7 +172,7 @@ export async function acquireSyntheticGitHubReadback(readers, expectedHead) {
   }
   async function acquire() {
     const git=await identity();
-    const [release,fixture,checkData]=await Promise.all([getRun(RELEASE),getRun(FIXTURE),read('commits/'+expectedHead+'/check-runs?filter=all&per_page=100')]);
+    const [[release,fixture],checkData]=await Promise.all([getRuns(),read('commits/'+expectedHead+'/check-runs?filter=all&per_page=100')]);
     const checks=list(checkData,'check_runs');
     const [releaseJobId,fixtureJobId,a]=await Promise.all([verifyJob(release,RELEASE,checks),verifyJob(fixture,FIXTURE,checks),artifact(fixture)]);
     let zip;
@@ -178,7 +189,7 @@ export async function acquireSyntheticGitHubReadback(readers, expectedHead) {
       Object.entries(expected).every(([k,v])=>f[k]===v) &&
       Object.keys(f.targetLabelOnly??{}).length===3 &&
       Object.entries(TARGET).every(([k,v])=>f.targetLabelOnly[k]===v),'fixture identity');
-    const [freshGit,freshRelease,freshFixture,freshArtifact]=await Promise.all([identity(),getRun(RELEASE),getRun(FIXTURE),artifact(fixture)]);
+    const [freshGit,[freshRelease,freshFixture],freshArtifact]=await Promise.all([identity(),getRuns(),artifact(fixture)]);
     requireEvidence(Object.keys(git).every(k=>freshGit[k]===git[k]) &&
       [ [release,freshRelease],[fixture,freshFixture] ].every(([old,current])=>old.id===current.id &&
         old.run_attempt===current.run_attempt && old.check_suite_id===current.check_suite_id) &&

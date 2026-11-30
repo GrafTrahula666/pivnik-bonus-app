@@ -46,7 +46,7 @@ function fixture(){
   const responses=new Map([
     ['pulls/496',p],['git/ref/heads/main',{ref:'refs/heads/main',object:{sha:base}}],
     ['git/commits/'+head,{sha:head,tree:{sha:tree}}],['git/commits/'+merge,{sha:merge,tree:{sha:tree},parents:[{sha:base},{sha:head}]}],
-    ['actions/workflows/326635394/runs',wrap('workflow_runs',[release])],['actions/workflows/434476590/runs',wrap('workflow_runs',[synthetic])],
+    ['actions/runs',wrap('workflow_runs',[run(13,431882577,'.github/workflows/dispatch-journal-fixture.yml'),release,synthetic])],
     ['actions/runs/11/attempts/1/jobs',wrap('jobs',[j1])],['actions/runs/12/attempts/1/jobs',wrap('jobs',[j2])],
     ['commits/'+head+'/check-runs',wrap('check_runs',checks)],['actions/runs/12/artifacts',wrap('artifacts',[a])]
   ]);
@@ -58,9 +58,28 @@ test('GitHub readback yields non-authorizing claim evidence from exact two workf
   assert.deepEqual(r.raw,x.raw);assert.equal(r.evidence.fixtureSha256,hash(x.raw));assert.equal(r.evidence.artifactId,31);assert.equal(r.evidence.requiredStepsVerified,10);assert.equal(r.evidence.productionStepsSkipped,7);assert.equal(r.deploymentAuthorized,false);
 });
 test('rejects foreign PR, merge tree mismatch and incomplete or duplicate runs',async()=>{
-  for(const mutate of [x=>x.p.head.repo={id:1,full_name:repo},x=>x.responses.get('git/commits/'+merge).tree.sha=base,x=>x.responses.get('actions/workflows/326635394/runs').total_count=2,x=>{const r=x.responses.get('actions/workflows/326635394/runs');r.workflow_runs.push(r.workflow_runs[0]);r.total_count=2;}]){
+  for(const mutate of [x=>x.p.head.repo={id:1,full_name:repo},x=>x.responses.get('git/commits/'+merge).tree.sha=base,x=>x.responses.get('actions/runs').total_count=4,x=>{const r=x.responses.get('actions/runs');r.workflow_runs.push({...x.release,id:99});r.total_count=4;}]){
     const x=fixture();mutate(x);await assert.rejects(acquireSyntheticGitHubReadback(x.readers,head),/blocked/);
   }
+});
+test('repository-scoped workflow selection rejects foreign rows, duplicate IDs and missing required workflow',async()=>{
+  for(const mutate of [
+    rows=>{rows[0].head_sha=base;},
+    rows=>{rows[0].head_branch='main';},
+    rows=>{rows[0].event='workflow_dispatch';},
+    rows=>{rows[0].repository={id:1,full_name:repo};},
+    rows=>{rows[0].id=rows[1].id;},
+    rows=>{rows[0].workflow_id=null;},
+    rows=>{rows.pop();}
+  ]){
+    const x=fixture(),page=x.responses.get('actions/runs');
+    mutate(page.workflow_runs);page.total_count=page.workflow_runs.length;
+    await assert.rejects(acquireSyntheticGitHubReadback(x.readers,head),/blocked/);
+  }
+  const x=fixture(),read=x.readers.getJson,queries=[];
+  x.readers.getJson=async url=>{if(url.includes('/actions/runs?'))queries.push(url);return read(url);};
+  await acquireSyntheticGitHubReadback(x.readers,head);
+  assert.deepEqual(queries,Array(2).fill(root+'actions/runs?event=pull_request&head_sha='+head+'&branch='+branch+'&per_page=100'));
 });
 test('rejects failed run, wrong app, wrong attempt and missing or skipped required steps',async()=>{
   for(const mutate of [x=>x.release.conclusion='failure',x=>x.checks[0].app.id=1,x=>x.j1.run_attempt=2,x=>x.j1.steps[0].conclusion='skipped',x=>x.j1.steps.pop(),x=>x.j2.steps[1].conclusion='skipped']){

@@ -18,8 +18,7 @@ test('GitHub transport only performs exact allowlisted authenticated GETs',async
   const t=make(async(u,o)=>{seen.push([u,o]);return json();});
   const sha='a'.repeat(40),branch='ci/p0-release-gate-integration-20261115';
   const paths=['pulls/496','git/ref/heads/main','git/commits/'+sha,
-    'actions/workflows/326635394/runs?event=pull_request&head_sha='+sha+'&branch='+branch+'&per_page=100',
-    'actions/workflows/434476590/runs?event=pull_request&head_sha='+sha+'&branch='+branch+'&per_page=100',
+    'actions/runs?event=pull_request&head_sha='+sha+'&branch='+branch+'&per_page=100',
     'actions/runs/123/attempts/1/jobs?per_page=100','actions/runs/123/artifacts?per_page=100',
     'commits/'+sha+'/check-runs?filter=all&per_page=100'];
   for(const path of paths) assert.deepEqual(await t.getJson(root+path),{ok:true});
@@ -41,6 +40,9 @@ test('GitHub transport blocks endpoint substitution before credentials or networ
     root.replace('https://','http://')+'pulls/496',
     root.replace('api.github.com','user@api.github.com')+'pulls/496',
     root+'actions/workflows/1/runs?event=pull_request',
+    root+'actions/runs',root+'actions/runs?event=pull_request',
+    root+'actions/runs?event=pull_request&head_sha='+'a'.repeat(40)+'&branch=main&per_page=100',
+    root+'actions/runs?event=pull_request&head_sha='+'a'.repeat(40)+'&branch=ci/p0-release-gate-integration-20261115&per_page=100&page=2',
     root+'pulls/496#fragment',root+'pulls/496\n',root+'pulls/496\r'
   ]) await rejected(t.getJson(url));
   await rejected(t.downloadArchive(root+'pulls/496'));
