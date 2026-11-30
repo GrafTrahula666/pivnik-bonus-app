@@ -82,7 +82,14 @@ export function decodeSyntheticFixtureZip(zip) {
     }
     const packed=zip.subarray(dataStart,dataEnd);
     let bytes;
-    try { bytes=method===0?Buffer.from(packed):inflateRawSync(packed,{maxOutputLength:16384}); }
+    try {
+      if (method===0) bytes=Buffer.from(packed);
+      else {
+        const decoded=inflateRawSync(packed,{maxOutputLength:16384,info:true});
+        requireEvidence(decoded.engine.bytesWritten===packed.length,'trailing deflate bytes');
+        bytes=decoded.buffer;
+      }
+    }
     catch { throw new Error('Synthetic GitHub readback blocked: invalid deflate'); }
     requireEvidence(bytes.length===size && crc32(bytes)===crc, 'entry checksum');
     entries.set(name,bytes);

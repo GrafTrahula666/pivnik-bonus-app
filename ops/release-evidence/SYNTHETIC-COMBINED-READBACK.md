@@ -57,3 +57,10 @@ ZIP entry allowlisting compares byte-preserving names: non-ASCII aliases of
 `fixture.json` or `SHA256SUMS` are rejected even with matching local and central
 headers, valid CRC and manifest. This is a synthetic evidence parser boundary,
 not evidence of an actual malicious GitHub artifact or production bypass.
+
+Deflated entries must consume the entire declared compressed payload. Node's
+raw inflater can otherwise silently ignore trailing garbage or a concatenated
+second stream while the ZIP headers, CRC, uncompressed length and inner manifest
+all agree. Regression exercises both entry names, both descriptor modes, valid
+stored/deflated archives and eight malformed variants. This is parser hardening
+only, not evidence of a malicious provider archive or a production bypass.

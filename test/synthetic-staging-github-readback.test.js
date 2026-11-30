@@ -12,8 +12,8 @@ const hash=b=>createHash('sha256').update(b).digest('hex');
 const crc=b=>{let v=0xffffffff;for(const x of b){v^=x;for(let i=0;i<8;i++)v=(v>>>1)^((v&1)?0xedb88320:0);}return (v^0xffffffff)>>>0;};
 function zipOf(entries,deflate=true,descriptor=true){
   const blocks=[],central=[];let offset=0;
-  for(const [name,bytes] of entries){
-    const n=Buffer.from(name),packed=deflate?deflateRawSync(bytes):bytes;
+  for(const [name,bytes,suffix] of entries){
+    const n=Buffer.from(name),packed=deflate?Buffer.concat([deflateRawSync(bytes),suffix??Buffer.alloc(0)]):bytes;
     const h=Buffer.alloc(30),c=Buffer.alloc(46),d=Buffer.alloc(descriptor?16:0),flags=descriptor?8:0,method=deflate?8:0;
     h.writeUInt32LE(0x04034b50);h.writeUInt16LE(20,4);h.writeUInt16LE(flags,6);h.writeUInt16LE(method,8);h.writeUInt16LE(n.length,26);
     if(!descriptor){h.writeUInt32LE(crc(bytes),14);h.writeUInt32LE(packed.length,18);h.writeUInt32LE(bytes.length,22);}
@@ -110,6 +110,20 @@ test('ZIP decoder rejects high-bit name aliases in matching local and central he
     for(const [deflate,descriptor] of [[false,false],[true,true]]){
       const archive=zipOf(entries,deflate,descriptor);
       assert.throws(()=>decodeSyntheticFixtureZip(archive),/entry name or header/);
+    }
+  }
+});
+test('ZIP decoder rejects trailing bytes and concatenated streams inside deflated entries',()=>{
+  const x=fixture(),sum=Buffer.from(hash(x.raw)+'  fixture.json\n');
+  for(const descriptor of [false,true]){
+    for(const deflate of [false,true]){
+      assert.deepEqual(decodeSyntheticFixtureZip(zipOf([['fixture.json',x.raw],['SHA256SUMS',sum]],deflate,descriptor)),x.raw);
+    }
+    for(const name of ['fixture.json','SHA256SUMS']){
+      for(const suffix of [Buffer.from([1,2,3]),deflateRawSync(Buffer.from('second'))]){
+        const entries=[['fixture.json',x.raw],['SHA256SUMS',sum]].map(([n,b])=>[n,b,n===name?suffix:undefined]);
+        assert.throws(()=>decodeSyntheticFixtureZip(zipOf(entries,true,descriptor)),/invalid deflate/);
+      }
     }
   }
 });
