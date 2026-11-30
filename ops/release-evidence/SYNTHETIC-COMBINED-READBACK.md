@@ -24,3 +24,23 @@ Seven additional test groups exercise the actual existing adapters with
 fixture provider responses, including an independently valid artifact reissue,
 snapshot drift, second-round unsafe configuration, provider failures and a
 combined deadline overrun. They do not claim live transport execution.
+
+## In-process transport composition
+
+`scripts/synthetic-staging-readback-runner.mjs` exposes
+`runSyntheticStagingReadback({expectedHead, expectedDeploymentId, githubToken,
+artifactHosts, githubFetch, railwayInvoke})`. It composes both existing bounded
+transports with the unmodified coordinator. The trusted operator must bind
+the independently verified repository-scoped read-only token, exact approved
+storage host allowlist, and staging-only read dispatcher in the same Node
+process. githubFetch may be omitted to use the native fetch implementation;
+an injected implementation must be trusted and preserve transport semantics.
+No token discovery, CLI, production credential, file-based snapshot import,
+journal mutation, or deployment method is introduced.
+
+Three fixture test groups exercise the complete in-process chain including
+actual transport validation, twice downloaded ZIP bytes, no authorization
+header to storage, unsafe Railway state, disallowed redirect, and no calls on
+invalid expected identity. These are fixture tests, not evidence that the
+connector runtime can supply native authenticated callbacks or actual ZIP
+bytes to Node. Live execution and proof of least privilege remain outstanding.

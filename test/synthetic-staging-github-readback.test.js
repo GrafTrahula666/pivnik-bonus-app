@@ -226,3 +226,65 @@ test('combined readback rejects invalid expected identities before any provider 
   await assert.rejects(acquireSyntheticCombinedReadback({...input,expectedDeploymentId:'production'}),/expected head and deployment ID/);
   assert.equal(calls,0);assert.equal(r.calls.length,0);
 });
+
+import {runSyntheticStagingReadback} from '../scripts/synthetic-staging-readback-runner.mjs';
+
+function runnerFixture() {
+  const g=fixture(),r=combinedRailwayFixture(), calls=[];
+  const storage='productionresultssa1.blob.core.windows.net';
+  const signedUrl='https://'+storage+'/fixture.zip?sig=fixture-only';
+  const operations={
+    describe_environment:'describeEnvironment', describe_service:'describeService',
+    environment_status:'environmentStatus', list_deployments:'listDeployments'
+  };
+  const input={
+    expectedHead:head, expectedDeploymentId:r.id, githubToken:'fixture-token',
+    artifactHosts:[storage],
+    githubFetch:async (url,options)=>{
+      calls.push({url,method:options.method,authorization:options.headers.Authorization});
+      assert.equal(options.method,'GET');
+      assert.equal(options.redirect,'manual');
+      if(url===signedUrl){
+        assert.equal(options.headers.Authorization,undefined);
+        return new Response(g.archive,{status:200});
+      }
+      assert.equal(options.headers.Authorization,'Bearer fixture-token');
+      if(url===root+'actions/artifacts/31/zip'){
+        return new Response(null,{status:302,headers:{location:signedUrl}});
+      }
+      return new Response(JSON.stringify(await g.readers.getJson(url)),{
+        status:200,headers:{'content-type':'application/json'}
+      });
+    },
+    railwayInvoke:async (operation,args)=>{
+      assert.ok(Object.hasOwn(operations,operation));
+      return r.readers[operations[operation]](args);
+    }
+  };
+  return {g,r,calls,input,signedUrl};
+}
+test('in-process runner composes both actual transports and coordinator without deployment authority',async()=>{
+  const x=runnerFixture(),result=await runSyntheticStagingReadback(x.input);
+  assert.deepEqual(result.raw,x.g.raw);
+  assert.equal(result.deploymentAuthorized,false);
+  assert.equal(result.claim.deploymentAuthorized,false);
+  assert.equal(x.r.calls.length,8);
+  assert.equal(x.calls.filter(c=>c.url===x.signedUrl).length,2);
+  assert.equal(x.calls.filter(c=>c.url===root+'actions/artifacts/31/zip').length,2);
+  assert.ok(x.calls.every(c=>c.method==='GET'));
+  assert.ok(x.calls.filter(c=>c.url===x.signedUrl).every(c=>c.authorization===undefined));
+});
+test('in-process runner blocks unapproved archive redirect and unsafe Railway state',async()=>{
+  const x=runnerFixture();
+  await assert.rejects(runSyntheticStagingReadback({...x.input,artifactHosts:[]}),/provider evidence rejected/);
+  assert.equal(x.calls.filter(c=>c.url===x.signedUrl).length,0);
+  const y=runnerFixture();
+  y.r.data.describeService.variableNames.push('UNEXPECTED');
+  await assert.rejects(runSyntheticStagingReadback(y.input),/provider evidence rejected/);
+});
+test('in-process runner rejects invalid expected identities without sending requests',async()=>{
+  const x=runnerFixture();
+  await assert.rejects(runSyntheticStagingReadback({...x.input,expectedHead:'main'}),/expected head and deployment ID/);
+  assert.equal(x.calls.length,0);
+  assert.equal(x.r.calls.length,0);
+});
