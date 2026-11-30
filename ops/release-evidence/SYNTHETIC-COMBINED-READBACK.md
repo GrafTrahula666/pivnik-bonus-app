@@ -64,3 +64,11 @@ second stream while the ZIP headers, CRC, uncompressed length and inner manifest
 all agree. Regression exercises both entry names, both descriptor modes, valid
 stored/deflated archives and eight malformed variants. This is parser hardening
 only, not evidence of a malicious provider archive or a production bypass.
+
+The shared JSON reader also rejects non-finite numeric tokens, unsafe integers,
+and decimal/exponent tokens that round to an integer but are not mathematically
+integral (including nonzero underflow to zero). This prevents an ambiguous
+numeric token from becoming a matching run ID, attempt or count after JSON.parse.
+Exact safe integers and ordinary noninteger values remain supported. Regression
+includes a digest-correct fixture with a rounded release attempt. This does not
+establish provider malice, live acquisition or deployment authority.

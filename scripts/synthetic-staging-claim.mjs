@@ -32,8 +32,24 @@ export function parseSyntheticJson(raw, maxBytes) {
   // member names only (including escaped names), then compare with surviving
   // own keys. Duplicate members necessarily decrease the surviving count.
   let members = 0;
-  for (const token of source.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?/g)) {
+  for (const token of source.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?|(-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/g)) {
     if (token[1]) members++;
+    if (token[2]) {
+      const n = Number(token[2]);
+      requireEvidence(Number.isFinite(n), 'fixture number');
+      // Evidence identifiers and counts are integers. Reject a fractional
+      // lexeme rounded to an integer, underflow to zero, or unsafe integers.
+      if (Number.isInteger(n)) {
+        const [mantissa, exponent = '0'] = token[2].split(/[eE]/);
+        const digits = mantissa.replace('-', '').replace('.', '');
+        const fraction = (mantissa.split('.')[1] || '').length;
+        let significantLength = digits.length;
+        while (significantLength > 0 && digits[significantLength - 1] === '0') significantLength--;
+        const exactInteger = significantLength === 0 || (n !== 0 &&
+          Number(exponent) >= fraction - (digits.length - significantLength));
+        requireEvidence(Number.isSafeInteger(n) && exactInteger, 'fixture number');
+      }
+    }
   }
   let surviving = 0;
   const pending = [value];

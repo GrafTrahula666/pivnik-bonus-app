@@ -95,3 +95,22 @@ test('strict fixture rejects ambiguous members and invalid UTF-8 before consumin
   }
   assert.deepEqual(await readdir(dir),[]);
 }));
+
+test('strict JSON rejects numeric lexemes rounded to integer evidence', async()=>{
+  const {parseSyntheticJson}=await import('../scripts/synthetic-staging-claim.mjs');
+  const parse=s=>parseSyntheticJson(Buffer.from(s),16384);
+  for(const token of ['496.0000000000000001','1.00000000000000001','15368.00000000000001',
+    '1e-9999','-1e-9999','1e9999','9007199254740993','9007199254740991.1']) {
+    assert.throws(()=>parse('{"id":'+token+'}'),/fixture number/,token);
+  }
+  for(const token of ['496','1.0','153680e-1','1.25','0e9999','-0.0','9007199254740991','1e-2']) {
+    const raw='{"id":'+token+'}';
+    assert.deepEqual(parse(raw),JSON.parse(raw),token);
+  }
+  assert.deepEqual(parse('{"label":"1e9999","id":1}'),{label:'1e9999',id:1});
+  assert.throws(()=>parse('{"id":1,"id":1}'),/members/);
+  const {e,bytes}=setup();
+  const raw=Buffer.from(bytes().toString('utf8').replace('"releaseRunAttempt":1','"releaseRunAttempt":1.00000000000000001'));
+  e.fixtureSha256=createHash('sha256').update(raw).digest('hex');
+  assert.throws(()=>validateSyntheticClaim(raw,e),/fixture number/);
+});
