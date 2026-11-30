@@ -331,3 +331,39 @@ test('GitHub readback rejects duplicate fixture keys even with a matching ZIP di
     await assert.rejects(acquireSyntheticGitHubReadback(x.readers,head),/fixture JSON/);
   }
 });
+
+test('combined readback rejects command-free config drift with unchanged deployment and snapshot',async()=>{
+  for(const change of [
+    c=>c.deploy.ipv6EgressEnabled=true,
+    c=>c.deploy.multiRegionConfig={iad:{numReplicas:1}},
+    c=>c.build.builder='NIXPACKS',
+    c=>c.deploy.runtime='V1'
+  ]){
+    const g=fixture(),r=combinedRailwayFixture();
+    const config=r.data.describeService.config;
+    config.build={builder:'RAILPACK',buildEnvironment:'V3'};
+    Object.assign(config.deploy,{ipv6EgressEnabled:false,runtime:'V2',
+      multiRegionConfig:{sfo:{numReplicas:1}}});
+    const read=r.readers.describeService;let count=0;
+    r.readers.describeService=async args=>{if(++count===2)change(config);return read(args);};
+    await assert.rejects(acquireSyntheticCombinedReadback(combinedInput(g,r)),
+      /Railway evidence changed between rounds/);
+  }
+});
+test('combined readback accepts stable command-free config without exposing it in the claim',async()=>{
+  const g=fixture(),r=combinedRailwayFixture();
+  const config=r.data.describeService.config;
+  config.build={builder:'RAILPACK',buildEnvironment:'V3'};
+  Object.assign(config.deploy,{ipv6EgressEnabled:false,runtime:'V2',
+    multiRegionConfig:{sfo:{numReplicas:1}}});
+  const read=r.readers.describeService;let count=0;
+  r.readers.describeService=async args=>{
+    if(++count===2)r.data.describeService.config=Object.fromEntries(Object.entries(config).reverse());
+    return read(args);
+  };
+  const result=await acquireSyntheticCombinedReadback(combinedInput(g,r));
+  assert.equal(result.deploymentAuthorized,false);
+  assert.equal(Object.hasOwn(result,'configuration'),false);
+  assert.equal(Object.hasOwn(result.evidence.staging,'configuration'),false);
+  assert.equal(Object.hasOwn(result.claim,'configuration'),false);
+});

@@ -118,5 +118,8 @@ export async function acquireSyntheticRailwayReadback(readers, expectedDeploymen
       sharedVariables:[...inventory.sharedVariableNames], volumes:[...inventory.volumes],
       buckets:[...inventory.buckets], domains:[...detail.domains.serviceDomains,...detail.domains.customDomains],
       tcpProxies:[...detail.tcpProxies], pendingWork:[...health.pendingWork] },
+    // Keep a detached config snapshot for the combined adapter's two-round comparison.
+    // It is not part of the outward claim or its staging projection.
+    configuration: structuredClone(detail.config),
     snapshotId: latest.snapshotId, deploymentAuthorized:false };
 }

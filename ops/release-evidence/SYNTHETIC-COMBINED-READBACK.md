@@ -72,3 +72,15 @@ numeric token from becoming a matching run ID, attempt or count after JSON.parse
 Exact safe integers and ordinary noninteger values remain supported. Regression
 includes a digest-correct fixture with a rounded release attempt. This does not
 establish provider malice, live acquisition or deployment authority.
+
+## Command-free configuration stability
+
+The Railway adapter retains a detached copy of its validated command-free
+service configuration for the coordinator's existing two-round comparison.
+Previously the reduced staging projection discarded allowed config values,
+so a change to runtime, egress, builder or region could compare equal when
+the deployment and snapshot IDs did not change. The copy is not returned
+in the combined evidence or claim. The actual coordinator regression
+checks those four changes and stable key reordering. This is a fixture
+demonstration, not an observed provider change or a deployment permission;
+independent reads still cannot prove atomicity or prevent later drift.
