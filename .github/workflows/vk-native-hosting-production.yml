@@ -254,6 +254,7 @@ jobs:
           grep -q 'https://139.100.238.159.nip.io' "$dir/index.html"
           assert_no_match -q 'up.railway.app' "$dir/index.html"
           assert_no_match -q 'telegram.org/js/telegram-web-app.js' "$dir/index.html"
+          cmp -s vk-hosting-build/index.html "$dir/index.html" || { echo '::error::VK readback differs: index.html' >&2; exit 1; }
 
           fetch() {
             curl --fail --silent --show-error --location               --retry 4 --retry-delay 2 --retry-all-errors               --connect-timeout 10 --max-time 30               --dump-header "$3" --output "$2" "$1"
@@ -263,6 +264,7 @@ jobs:
             safe="${asset//\//_}"
             fetch "$base/$asset" "$dir/$safe" "$dir/$safe.headers"
             test -s "$dir/$safe"
+            cmp -s "vk-hosting-build/$asset" "$dir/$safe" || { echo "::error::VK readback differs: $asset" >&2; exit 1; }
             assert_no_match -Eiq '<!doctype[[:space:]]+html|<html([[:space:]>])' "$dir/$safe"
           done
 

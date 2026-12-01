@@ -21,7 +21,7 @@ async function shellStep(name) {
     .split('\n').map(line => line.replace(/^ {10}/, '')).join('\n');
 }
 
-async function runBoundary({ stage, forbidden = '', htmlAsset = '', grepError = false }) {
+async function runBoundary({ stage, forbidden = '', htmlAsset = '', grepError = false, staleAsset = '' }) {
   const root = await mkdtemp(join(tmpdir(), 'vk-boundary-'));
   try {
     const bundle = join(root, 'vk-hosting-build');
@@ -30,7 +30,7 @@ async function runBoundary({ stage, forbidden = '', htmlAsset = '', grepError = 
     await mkdir(dir);
     const html = '<html>' + apiOrigin + forbidden + '</html>\n';
     await writeFile(join(bundle, 'index.html'), html);
-    await writeFile(join(dir, 'index.html'), html);
+    await writeFile(join(dir, 'index.html'), html + (staleAsset === 'index.html' ? '<!-- stale -->' : ''));
     await writeFile(join(dir, 'index.headers'), 'content-type: text/html\r\n');
     for (const asset of assets) {
       await writeFile(join(bundle, asset), asset === htmlAsset ? '<!doctype html><html></html>' : 'resolveGatewayInput\n');
@@ -48,7 +48,7 @@ async function runBoundary({ stage, forbidden = '', htmlAsset = '', grepError = 
       assert.ok(target > 0 && firstCheck > target && fetchStart > firstCheck && loopStart > fetchStart && end > loopStart);
       // Execute the real production HTML/asset validation; substitute only HTTP download.
       body = smoke.slice(0, target) + smoke.slice(firstCheck, fetchStart) +
-        '\nfetch() { cp "vk-hosting-build/${1#\"$base/\"}" "$2"; }\n' +
+        '\nfetch() { cp "vk-hosting-build/${1#\"$base/\"}" "$2"; if [[ "${1#\"$base/\"}" == "$STALE_ASSET" ]]; then printf "\\n/* stale */\\n" >> "$2"; fi; }\n' +
         smoke.slice(loopStart, end);
     }
     const prelude = grepError ? `grep() {
@@ -56,7 +56,7 @@ async function runBoundary({ stage, forbidden = '', htmlAsset = '', grepError = 
       command grep "$@"
     }\n` : '';
     const result = spawnSync('bash', ['-c', prelude + body], {
-      cwd: root, env: { ...process.env, dir, base: 'https://fixture.invalid' }, encoding: 'utf8', timeout: 5000,
+      cwd: root, env: { ...process.env, dir, base: 'https://fixture.invalid', STALE_ASSET: staleAsset }, encoding: 'utf8', timeout: 5000,
     });
     assert.ifError(result.error);
     return result;
@@ -85,5 +85,12 @@ for (const htmlAsset of assets) {
   test(`VK readback: rejects HTML served in place of ${htmlAsset}`, async () => {
     const result = await runBoundary({ stage: 'readback', htmlAsset });
     assert.notEqual(result.status, 0, 'HTML fallback was accepted as an asset');
+  });
+}
+
+for (const staleAsset of ['index.html', ...assets]) {
+  test(`VK readback: rejects nonidentical ${staleAsset}`, async () => {
+    const result = await runBoundary({ stage: 'readback', staleAsset });
+    assert.notEqual(result.status, 0, 'nonidentical content was accepted');
   });
 }
