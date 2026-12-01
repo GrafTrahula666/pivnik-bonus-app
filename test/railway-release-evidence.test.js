@@ -667,3 +667,37 @@ test('two-pass active readback rejects Railway deployment drift between service 
     assert.deepEqual(observed, expected.slice(0, changedService === expected[2] ? 3 : 4));
   }
 });
+
+test('Railway GraphQL rejects ambiguous raw JSON on historical and active reads', async () => {
+  const record = {
+    id: railwayId, serviceId: railwayScope.serviceId,
+    environmentId: railwayScope.environmentId, status: 'SUCCESS',
+    meta: { commitHash: sha }, createdAt: '2026-11-09T14:10:00Z',
+  };
+  for (const active of [false, true]) {
+    const data = active
+      ? { deployments: { edges: [{ node: record }] } }
+      : { deployment: record };
+    const valid = JSON.stringify({ data });
+    const read = body => {
+      const lookup = createRailwayDeploymentLookup({
+        token: 'test-token', fetchImpl: async () => new Response(body, {
+          status: 200, headers: { 'content-type': 'application/json' },
+        }),
+      });
+      return active ? lookup.lookupActiveDeployment(railwayScope) : lookup(railwayScope);
+    };
+    assert.equal((await read(valid)).id, railwayId);
+    // Last-member-wins parsing would erase the denial or contradictory status.
+    const cases = [
+      '{"errors":[{"message":"Not Authorized"}],"errors":[],"data":' + JSON.stringify(data) + '}',
+      valid.replace('"status":"SUCCESS"', '"status":"FAILED","status":"SUCCESS"'),
+      valid.replace('"status":"SUCCESS"', '"status":"FAILED","st\\u0061tus":"SUCCESS"'),
+      Buffer.concat([Buffer.from(valid.slice(0, -1) + ',"note":"'), Buffer.from([0xff]), Buffer.from('"}')]),
+      valid.slice(0, -1) + ',"rounded":1.00000000000000001}',
+    ];
+    for (const body of cases) {
+      await assert.rejects(read(body), /Railway GraphQL response is not valid JSON/);
+    }
+  }
+});

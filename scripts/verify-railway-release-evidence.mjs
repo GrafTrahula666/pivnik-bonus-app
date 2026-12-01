@@ -2,6 +2,7 @@
 // The caller MUST provide an authenticated Railway API lookup. No network or
 // deployment side effects occur in this module.
 import { validateReleaseEvidence } from './validate-release-evidence.mjs';
+import { parseSyntheticJson } from './synthetic-staging-claim.mjs';
 
 export const RAILWAY_RELEASE_TARGETS = Object.freeze({
   'pivnik-bonus-app': 'd8d26f64-9ac1-4a03-9036-1a60f43c0be6',
@@ -217,7 +218,9 @@ async function readRailwayGraphqlJson(response) {
       reader.releaseLock();
     }
     try {
-      return JSON.parse(Buffer.concat(chunks, total).toString('utf8'));
+      // Retain the raw bytes: replacement decoding and duplicate JSON members
+      // can hide contradictory provider evidence. Use the existing strict decoder.
+      return parseSyntheticJson(Buffer.concat(chunks, total), MAX_RAILWAY_GRAPHQL_BYTES);
     } catch {
       requireEvidence(false, 'Railway GraphQL response is not valid JSON');
     }
