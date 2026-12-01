@@ -785,7 +785,23 @@ test('authenticated GitHub read verifies required exact-SHA runs and rejects sta
     if (prefix) bytes.writeUInt32LE(padding.length, shiftedCentral + 42);
     return dispatchArtifact({ archiveBytes: bytes });
   };
+  // A fresh digest and correct ZIP headers do not make ambiguous JSON valid.
+  const canonicalDispatch = JSON.stringify(dispatchPayload());
+  const ambiguousDispatch = [
+    ['duplicate confirmation', canonicalDispatch.replace('"releaseConfirm":', '"releaseConfirm":"CANCEL","releaseConfirm":')],
+    ['escaped duplicate confirmation', canonicalDispatch.replace('"releaseConfirm":', '"releaseConfirm":"CANCEL","releaseConf\\u0069rm":')],
+    ['rounded run ID', canonicalDispatch.replace('"runId":12345', '"runId":12345.00000000000001')],
+    ['invalid UTF-8 in shadowed confirmation', Buffer.concat([
+      Buffer.from(canonicalDispatch.replace('"releaseConfirm":', '"releaseConfirm":"').split('"releaseConfirm":"')[0] + '"releaseConfirm":"'),
+      Buffer.from([0xff]),
+      Buffer.from('",' + canonicalDispatch.slice(canonicalDispatch.indexOf('"releaseConfirm":'))),
+    ])],
+  ].map(([label, raw]) => [
+    label, dispatchArtifact({ archiveBytes: zipDispatchFile(Buffer.from(raw)) }),
+    /GitHub dispatch artifact JSON is invalid/,
+  ]);
   const forgedArtifacts = [
+    ...ambiguousDispatch,
     ['prefixed ZIP data', paddedZip(true), /dispatch artifact ZIP local header is invalid/],
     ['unaccounted ZIP payload gap', paddedZip(false), /dispatch artifact ZIP payload bounds are invalid/],
     ['forged ZIP descriptor flag with no descriptor', (() => {

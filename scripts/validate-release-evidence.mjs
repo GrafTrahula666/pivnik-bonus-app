@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { inflateRawSync } from 'node:zlib';
 import { pathToFileURL } from 'node:url';
+import { parseSyntheticJson } from './synthetic-staging-claim.mjs';
 
 const SHA = /^[0-9a-f]{40}$/i;
 const HASH = /^[0-9a-f]{64}$/i;
@@ -189,7 +190,8 @@ async function readBoundedBody(response, limit) {
 function verifyDispatchJson(bytes, run, check, releaseSha) {
   let attestation;
   try {
-    attestation = JSON.parse(bytes.toString('utf8'));
+    // Reject duplicate members and lossy decoding before checking exact inputs.
+    attestation = parseSyntheticJson(bytes, MAX_DISPATCH_JSON_BYTES);
   } catch {
     demand(false, 'GitHub dispatch artifact JSON is invalid');
   }
