@@ -45,9 +45,10 @@ function testCrc32(bytes) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function zipDispatchFile(content, filename = 'dispatch.json', method = 8) {
+function zipDispatchFile(content, filename = 'dispatch.json', method = 8, trailingDeflate = Buffer.alloc(0)) {
   const name = Buffer.from(filename, 'utf8');
-  const compressed = method === 8 ? deflateRawSync(content) : Buffer.from(content);
+  const compressed = method === 8
+    ? Buffer.concat([deflateRawSync(content), trailingDeflate]) : Buffer.from(content);
   const crc = testCrc32(content);
   const local = Buffer.alloc(30 + name.length);
   local.writeUInt32LE(0x04034b50, 0);
@@ -800,8 +801,17 @@ test('authenticated GitHub read verifies required exact-SHA runs and rejects sta
     label, dispatchArtifact({ archiveBytes: zipDispatchFile(Buffer.from(raw)) }),
     /GitHub dispatch artifact JSON is invalid/,
   ]);
+  // Include hidden bytes in both declared compressed sizes and the archive digest.
+  const hiddenDeflate = [
+    ['trailing deflate junk', Buffer.from([0x50, 0x41, 0x44])],
+    ['concatenated raw deflate stream', deflateRawSync(Buffer.from('second stream'))],
+  ].map(([label, suffix]) => [
+    label, dispatchArtifact({ archiveBytes: zipDispatchFile(Buffer.from(canonicalDispatch), 'dispatch.json', 8, suffix) }),
+    /GitHub dispatch artifact ZIP trailing deflate bytes/,
+  ]);
   const forgedArtifacts = [
     ...ambiguousDispatch,
+    ...hiddenDeflate,
     ['prefixed ZIP data', paddedZip(true), /dispatch artifact ZIP local header is invalid/],
     ['unaccounted ZIP payload gap', paddedZip(false), /dispatch artifact ZIP payload bounds are invalid/],
     ['forged ZIP descriptor flag with no descriptor', (() => {

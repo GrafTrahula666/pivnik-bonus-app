@@ -148,13 +148,18 @@ function readDispatchZip(input) {
   }
   const compressed = zip.subarray(dataStart, dataEnd);
   let content;
+  let consumed = compressed.length;
   try {
-    content = method === 0
-      ? Buffer.from(compressed)
-      : inflateRawSync(compressed, { maxOutputLength: MAX_DISPATCH_JSON_BYTES });
+    if (method === 0) content = Buffer.from(compressed);
+    else {
+      const decoded = inflateRawSync(compressed, { maxOutputLength: MAX_DISPATCH_JSON_BYTES, info: true });
+      consumed = decoded.engine.bytesWritten;
+      content = decoded.buffer;
+    }
   } catch {
     demand(false, 'GitHub dispatch artifact ZIP payload is corrupt');
   }
+  demand(consumed === compressed.length, 'GitHub dispatch artifact ZIP trailing deflate bytes');
   demand(content.length === uncompressedSize && crc32(content) === expectedCrc,
     'GitHub dispatch artifact ZIP CRC or uncompressed size mismatch');
   return content;
