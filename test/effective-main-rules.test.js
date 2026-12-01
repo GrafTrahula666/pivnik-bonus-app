@@ -293,7 +293,7 @@ test('live rules: unchanged effective policies pass after bypass verification', 
   assert.equal(result.bypassEvidence, 'verified-empty');
   assert.deepEqual(result.verifiedRulesetIds, [42]);
   assert.equal(reads, 2);
-  assert.equal(detailReads, 1);
+  assert.equal(detailReads, 2);
 });
 
 test('live rules: policy drift after bypass lookup fails closed', async () => {
@@ -320,4 +320,45 @@ test('live rules: unavailable final policy read cannot attest an earlier snapsho
     url.includes('/rulesets/42?') ? response(detailFor(rules[0])) :
       ++reads === 1 ? response(rules) : { ok: false, status: 403 }), /HTTP 403/);
   assert.equal(reads, 2);
+});
+
+test('live rules: both rounds independently verify every contributing ruleset', async () => {
+  const rules = protectedMain.map((rule, index) => ({ ...rule, ...provenance(index < 2 ? 42 : 73) }));
+  let rounds = 0;
+  const detailReads = new Map();
+  const result = await verifyLiveEffectiveRules('fixture-token', async url => {
+    if (url.includes('/rules/branches/main?')) {
+      rounds++;
+      return response(rounds === 1 ? rules : [...rules].reverse());
+    }
+    const rule = rules.find(r => url.includes('/rulesets/' + r.ruleset_id + '?'));
+    detailReads.set(rule.ruleset_id, (detailReads.get(rule.ruleset_id) ?? 0) + 1);
+    return response(detailFor(rule));
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.bypassEvidence, 'verified-empty');
+  assert.equal(rounds, 2);
+  assert.deepEqual([...detailReads].sort(), [[42, 2], [73, 2]]);
+});
+
+test('live rules: stable effective list cannot mask a changed second-round bypass read', async () => {
+  const rules = protectedMain.map((rule, index) => ({ ...rule, ...provenance(index < 2 ? 42 : 73) }));
+  const cases = [
+    [rule => response(detailFor(rule, [{ actor_id: 7, actor_type: 'Team', bypass_mode: 'always' }])), /Ruleset 73.*bypass/],
+    [rule => response({ ...detailFor(rule), bypass_actors: undefined }), /Ruleset 73.*absence is not verifiable/],
+    [() => ({ ok: false, status: 403 }), /HTTP 403/],
+    [rule => response({ ...detailFor(rule), enforcement: 'disabled' }), /Ruleset 73.*identity or active/],
+  ];
+  for (const [override, error] of cases) {
+    let rounds = 0;
+    await assert.rejects(verifyLiveEffectiveRules('fixture-token', async url => {
+      if (url.includes('/rules/branches/main?')) {
+        rounds++;
+        return response(rules);
+      }
+      const rule = rules.find(r => url.includes('/rulesets/' + r.ruleset_id + '?'));
+      return rounds === 2 && rule.ruleset_id === 73 ? override(rule) : response(detailFor(rule));
+    }), error);
+    assert.equal(rounds, 2);
+  }
 });

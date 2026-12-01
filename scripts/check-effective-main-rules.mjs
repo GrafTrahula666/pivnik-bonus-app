@@ -148,6 +148,10 @@ export async function verifyLiveEffectiveRules(token, fetchImpl = fetch) {
   if (rulesFingerprint(current) !== before) {
     throw new Error('Effective main rules changed during bypass verification');
   }
+  // A bypass-only change need not alter the effective rule list. Recheck all
+  // contributing rulesets after the second effective-rules read, without
+  // treating these independent observations as an atomic policy snapshot.
+  await verifyRulesetBypasses(current, token, fetchImpl);
   result.verifiedRulesetIds = ids;
   result.bypassEvidence = 'verified-empty';
   return result;
