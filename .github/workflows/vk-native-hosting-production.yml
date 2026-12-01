@@ -74,15 +74,29 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          assert_no_match() {
+            local rc
+            if grep "$@"; then
+              echo "::error::Forbidden content in VK bundle or response" >&2
+              return 1
+            else
+              rc=$?
+              if [ "$rc" -ne 1 ]; then
+                echo "::error::Could not verify VK content (grep exit $rc)" >&2
+                return "$rc"
+              fi
+            fi
+            return 0
+          }
           test -f vk-hosting-build/index.html
           test -f vk-hosting-build/app.js
           test -f vk-hosting-build/vk-platform.js
           test -f vk-hosting-build/vendor/vk-bridge.js
           grep -q 'https://139.100.238.159.nip.io' vk-hosting-build/index.html
           grep -q 'resolveGatewayInput' vk-hosting-build/vk-platform.js
-          ! grep -q 'up.railway.app' vk-hosting-build/index.html
-          ! grep -q 'vercel.app' vk-hosting-build/index.html
-          ! grep -q 'telegram.org/js/telegram-web-app.js' vk-hosting-build/index.html
+          assert_no_match -q 'up.railway.app' vk-hosting-build/index.html
+          assert_no_match -q 'vercel.app' vk-hosting-build/index.html
+          assert_no_match -q 'telegram.org/js/telegram-web-app.js' vk-hosting-build/index.html
 
       - name: Verify the approved PIVNIK release for this SHA
         env:
@@ -197,6 +211,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          assert_no_match() {
+            local rc
+            if grep "$@"; then
+              echo "::error::Forbidden content in VK bundle or response" >&2
+              return 1
+            else
+              rc=$?
+              if [ "$rc" -ne 1 ]; then
+                echo "::error::Could not verify VK content (grep exit $rc)" >&2
+                return "$rc"
+              fi
+            fi
+            return 0
+          }
           target="$MOBILE_URL"
           [ -n "$target" ] || target="$WEB_URL"
           [ -n "$target" ] || target="$MVK_URL"
@@ -224,8 +252,8 @@ jobs:
 
           grep -Eiq '^content-type:[[:space:]]*text/html([;[:space:]]|$)' "$dir/index.headers"
           grep -q 'https://139.100.238.159.nip.io' "$dir/index.html"
-          ! grep -q 'up.railway.app' "$dir/index.html"
-          ! grep -q 'telegram.org/js/telegram-web-app.js' "$dir/index.html"
+          assert_no_match -q 'up.railway.app' "$dir/index.html"
+          assert_no_match -q 'telegram.org/js/telegram-web-app.js' "$dir/index.html"
 
           fetch() {
             curl --fail --silent --show-error --location               --retry 4 --retry-delay 2 --retry-all-errors               --connect-timeout 10 --max-time 30               --dump-header "$3" --output "$2" "$1"
@@ -235,7 +263,7 @@ jobs:
             safe="${asset//\//_}"
             fetch "$base/$asset" "$dir/$safe" "$dir/$safe.headers"
             test -s "$dir/$safe"
-            ! grep -Eiq '<!doctype[[:space:]]+html|<html([[:space:]>])' "$dir/$safe"
+            assert_no_match -Eiq '<!doctype[[:space:]]+html|<html([[:space:]>])' "$dir/$safe"
           done
 
           cors="$dir/cors.headers"
