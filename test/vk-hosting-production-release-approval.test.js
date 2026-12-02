@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 
 const workflowUrl = new URL('../.github/workflows/vk-native-hosting-production.yml', import.meta.url);
 const SHA = 'a'.repeat(40);
@@ -45,21 +47,35 @@ function approvedJobs(overrides = {}) {
   }];
 }
 
+// Python zipfile-generated single-file DEFLATE fixture with a data descriptor.
+// Its contents use the actual producer's version-1 JSON shape.
+const ZIP = Buffer.from('UEsDBBQACAAIADZigl0AAAAAAAAAAAAAAAANAAAAZGlzcGF0Y2guanNvbpWMzQrCMBCE7z7Gniv1jx56ExUpSlv8A09lbbck2CYhm1ZEfHdjn0D3MLAz880LuBTU4oUsS60gngZgyWiWTtsnxLC1WJ8siq7BKIpCI3sl7+ObVh2P0RgIgHpSzjcf2t7rRj+KSrJBVwqf2U4lFcSL2WQyHb6lc9QaX58HwAI9hj/ed41qD3jlUBBWHLYo1eA3hEzH//cGbqVVLW3r2fUm32fXIk8uabIr8kO2Pq9OSZbCe/QBUEsHCB46zwu2AAAAKQEAAFBLAQIUAxQACAAIADZigl0eOs8LtgAAACkBAAANAAAAAAAAAAAAAACAAQAAAABkaXNwYXRjaC5qc29uUEsFBgAAAAABAAEAOwAAAPEAAAAAAA==', 'base64');
+const digest = bytes => 'sha256:' + createHash('sha256').update(bytes).digest('hex');
+
 function approvedArtifact(overrides = {}) {
   return {
     id: 51001, name: `release-dispatch-42001-3-DEPLOY_PIVNIK_PRODUCTION-${SHA}`,
-    expired: false, size_in_bytes: 512, digest: 'sha256:' + 'b'.repeat(64),
+    expired: false, size_in_bytes: ZIP.length, digest: digest(ZIP),
     workflow_run: { id: 42001, repository_id: 1304466389, head_repository_id: 1304466389,
       head_branch: 'main', head_sha: SHA },
     ...overrides,
   };
 }
 
-async function evaluate({ run = approvedRun(), runs = run ? [run] : [], currentRuns = runs, jobs = approvedJobs(), totalJobs = jobs.length, artifacts = [approvedArtifact()], totalArtifacts = artifacts?.length, rejectCall = 0, httpStatus = 403, invalidJsonCall = 0, redirectCall = 0 } = {}) {
+async function evaluate({ run = approvedRun(), runs = run ? [run] : [], currentRuns = runs, jobs = approvedJobs(), totalJobs = jobs.length, artifacts = [approvedArtifact()], totalArtifacts = artifacts?.length, rejectCall = 0, httpStatus = 403, invalidJsonCall = 0, redirectCall = 0, zip = ZIP, signedUrl = 'https://test.blob.core.windows.net/signed', zipStatus = 302, bodyStatus = 200 } = {}) {
   const { execute } = await readGuard();
   const calls = [];
   const logs = [];
+  const downloadCalls = [];
   const fetch = async (url, options) => {
+    if (String(url).endsWith('/actions/artifacts/51001/zip')) {
+      downloadCalls.push({ url: String(url), headers: options?.headers, redirect: options?.redirect });
+      return new Response(null, { status: zipStatus, headers: { location: signedUrl } });
+    }
+    if (String(url) === signedUrl) {
+      downloadCalls.push({ url: String(url), headers: options?.headers, redirect: options?.redirect });
+      return new Response(zip, { status: bodyStatus });
+    }
     calls.push({ url: String(url), headers: options?.headers, redirect: options?.redirect });
     // Model fetch redirect:error: redirected evidence must fail before JSON parsing.
     if (calls.length === redirectCall && options?.redirect === 'error') {
@@ -75,7 +91,7 @@ async function evaluate({ run = approvedRun(), runs = run ? [run] : [], currentR
   };
   let error;
   try {
-    await execute(fetch, { env: {
+    await execute(fetch, { cwd: () => fileURLToPath(new URL('../', import.meta.url)), env: {
       GITHUB_API_URL: 'https://api.github.com',
       GITHUB_REPOSITORY: 'GrafTrahula666/pivnik-bonus-app',
       GH_TOKEN: 'mock-token',
@@ -84,7 +100,7 @@ async function evaluate({ run = approvedRun(), runs = run ? [run] : [], currentR
   } catch (cause) {
     error = cause;
   }
-  return { error, calls, logs };
+  return { error, calls, logs, downloadCalls };
 }
 
 test('VK production publishing is manual only and requires an exact SHA approval check', async () => {
@@ -442,4 +458,84 @@ test('manual release artifact metadata must uniquely bind the approved run, atte
   assert.equal(lookup.searchParams.get('name'), valid.name);
   assert.equal(lookup.searchParams.get('per_page'), '100');
   assert.equal(result.calls[3].url, result.calls[0].url);
+});
+
+test('VK approval verifies downloaded artifact bytes and does not forward the GitHub token', async () => {
+  const good = await evaluate();
+  assert.equal(good.error, undefined);
+  assert.equal(good.downloadCalls.length, 2);
+  assert.match(good.downloadCalls[0].url, /\/actions\/artifacts\/51001\/zip$/);
+  assert.equal(good.downloadCalls[0].headers.authorization, 'Bearer mock-token');
+  assert.equal(good.downloadCalls[0].redirect, 'manual');
+  assert.equal(good.downloadCalls[1].headers, undefined);
+  assert.equal(good.downloadCalls[1].redirect, 'error');
+  const corrupt = Buffer.from(ZIP);
+  corrupt[60] ^= 1;
+  for (const arg of [
+    { zipStatus: 200 }, { bodyStatus: 403 },
+    { signedUrl: 'http://test.blob.core.windows.net/signed' },
+    { signedUrl: 'https://evil.example/signed' },
+    { signedUrl: 'https://test.blob.core.windows.net.evil.example/signed' },
+    { signedUrl: 'https://name:password@test.blob.core.windows.net/signed' },
+    { zip: corrupt }, { zip: ZIP.subarray(0, -1) },
+    { zip: Buffer.concat([ZIP, Buffer.from([0])]) },
+    { zip: corrupt, artifacts: [approvedArtifact({ digest: digest(corrupt) })] },
+    { artifacts: [approvedArtifact({ digest: 'sha256:' + 'b'.repeat(64) })] },
+  ]) {
+    const result = await evaluate(arg);
+    assert.ok(result.error instanceof Error);
+    assert.equal(result.calls.length, 3, 'must stop before final approval reread');
+    assert.equal(result.logs.length, 0);
+  }
+});
+
+// Independent stored ZIP fixture constructor, no extraction or filesystem writes.
+function storedDispatch(payload, filename = 'dispatch.json') {
+  const bytes = Buffer.from(payload), name = Buffer.from(filename);
+  let crc = -1;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let i=0; i<8; i++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+  }
+  crc = (~crc) >>> 0;
+  const local = Buffer.alloc(30), central = Buffer.alloc(46), end = Buffer.alloc(22);
+  local.writeUInt32LE(0x04034b50); local.writeUInt16LE(20, 4);
+  local.writeUInt32LE(crc, 14); local.writeUInt32LE(bytes.length, 18);
+  local.writeUInt32LE(bytes.length, 22); local.writeUInt16LE(name.length, 26);
+  central.writeUInt32LE(0x02014b50); central.writeUInt16LE(20, 4);
+  central.writeUInt16LE(20, 6); central.writeUInt32LE(crc, 16);
+  central.writeUInt32LE(bytes.length, 20); central.writeUInt32LE(bytes.length, 24);
+  central.writeUInt16LE(name.length, 28);
+  end.writeUInt32LE(0x06054b50); end.writeUInt16LE(1, 8); end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(central.length + name.length, 12);
+  end.writeUInt32LE(local.length + name.length + bytes.length, 16);
+  return Buffer.concat([local, name, bytes, central, name, end]);
+}
+
+test('even a correctly hashed archive must contain exact dispatch JSON for the approved attempt', async () => {
+  const payload = JSON.stringify({ schemaVersion: 1, repository: 'GrafTrahula666/pivnik-bonus-app',
+    event: 'workflow_dispatch', runId: 42001, runAttempt: 3, sha: SHA,
+    ref: 'refs/heads/main', releaseSha: SHA, releaseConfirm: 'DEPLOY_PIVNIK_PRODUCTION',
+  }) + '\n';
+  const valid = storedDispatch(payload);
+  const args = zip => ({ zip, artifacts: [approvedArtifact({ digest: digest(zip), size_in_bytes: zip.length })] });
+  assert.equal((await evaluate(args(valid))).error, undefined);
+  for (const zip of [
+    storedDispatch(payload.replace('"runId":42001', '"runId":42002')),
+    storedDispatch(payload.replace('"runAttempt":3', '"runAttempt":2')),
+    storedDispatch(payload.replace('"runAttempt":3', '"runAttempt":"3"')),
+    storedDispatch(payload.replace(SHA, 'b'.repeat(40))),
+    storedDispatch(payload.replace('DEPLOY_PIVNIK_PRODUCTION', 'CANCEL')),
+    storedDispatch(payload.replace('refs/heads/main', 'refs/heads/preview')),
+    storedDispatch(payload.replace('GrafTrahula666', 'foreign')),
+    storedDispatch(payload.replace('"runAttempt":3', '"runAttempt":2,"runAttempt":3')),
+    storedDispatch(payload.replace('"schemaVersion":1', '"schemaVersion":2')),
+    storedDispatch(payload, '../dispatch.json'),
+    storedDispatch('x'.repeat(4097)),
+  ]) {
+    const result = await evaluate(args(zip));
+    assert.ok(result.error instanceof Error, 'wrong content with valid digest must deny');
+    assert.equal(result.calls.length, 3);
+    assert.equal(result.logs.length, 0);
+  }
 });

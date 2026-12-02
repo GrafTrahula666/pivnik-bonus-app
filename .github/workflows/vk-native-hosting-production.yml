@@ -171,7 +171,7 @@ jobs:
             throw new Error('The approved run must have deployed and verified this SHA in order.');
           }
           // Require the immutable dispatch artifact for this exact run attempt.
-          // Metadata is a prerequisite, not verification of the archive bytes.
+          // Metadata and the actual immutable archive must both match.
           const artifactName = `release-dispatch-${run.id}-${run.run_attempt}-DEPLOY_PIVNIK_PRODUCTION-${RELEASE_SHA}`;
           const artifactParams = new URLSearchParams({ name: artifactName, per_page: '100' });
           const artifactUrl = `${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${run.id}/artifacts?${artifactParams}`;
@@ -193,6 +193,12 @@ jobs:
               artifact.workflow_run.head_branch !== 'main' || artifact.workflow_run.head_sha !== RELEASE_SHA) {
             throw new Error('Invalid manual release dispatch artifact metadata.');
           }
+          const { pathToFileURL } = await import('node:url');
+          const { resolve } = await import('node:path');
+          const { verifyDispatchArtifact } = await import(pathToFileURL(resolve(process.cwd(),
+            'scripts/verify-vk-release-dispatch.mjs')).href);
+          await verifyDispatchArtifact({ fetch, apiUrl: GITHUB_API_URL, repository: GITHUB_REPOSITORY,
+            token: GH_TOKEN, artifact, run, sha: RELEASE_SHA });
           // Re-read the latest matching dispatch after its immutable job attempt.
           // A new run or rerun may have invalidated the earlier approval.
           const current = await readApprovedRun();
