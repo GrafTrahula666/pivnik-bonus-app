@@ -132,7 +132,8 @@ test('live request: uses branch effective rules endpoint', async () => {
   const rules = await fetchEffectiveRules('private-token', async (url, options) => {
     requestedUrl = url;
     assert.equal(options.headers.Authorization, 'Bearer private-token');
-    return { ok: true, json: async () => protectedMain };
+    assert.ok(options.signal instanceof AbortSignal);
+    return new Response(JSON.stringify(protectedMain));
   });
   assert.match(requestedUrl, /\/rules\/branches\/main\?per_page=100&page=1$/);
   assert.equal(evaluateEffectiveRules(rules).ok, true);
@@ -209,7 +210,7 @@ const detailFor = (rule, bypass_actors = [], effectiveRules = [rule]) => ({
   rules: effectiveRules.filter(item => item.ruleset_id === rule.ruleset_id)
     .map(({ type, parameters }) => ({ type, parameters })),
 });
-const response = (body) => ({ ok: true, json: async () => body });
+const response = (body) => new Response(JSON.stringify(body));
 
 test('live bypass: verifies every distinct contributing ruleset including inherited ones', async () => {
   const a = { type: 'deletion', ...provenance(42) };
@@ -399,4 +400,31 @@ test('live rules: matching ruleset detail tolerates rule and object-key reorderi
       { ...detail, rules: reordered }) : response(rules));
   assert.equal(result.ok, true);
   assert.equal(reads, 2);
+});
+
+
+test('live rules: conflicting duplicate bypass policy in raw JSON never attests empty bypasses', async () => {
+  const rule = { type: 'deletion', ...provenance(42) };
+  const clean = JSON.stringify(detailFor(rule));
+  for (const key of ['bypass_actors', 'bypass_\\u0061ctors']) {
+    const conflicting = '{"' + key + '":[{"actor_id":7,"actor_type":"Team","bypass_mode":"always"}],' + clean.slice(1);
+    await assert.rejects(verifyRulesetBypasses([rule], 'fixture-token',
+      async () => new Response(conflicting)), /GitHub rules response invalid/);
+  }
+  assert.deepEqual(await verifyRulesetBypasses([rule], 'fixture-token',
+    async () => new Response(clean)), [42]);
+});
+
+test('live rules: malformed, ambiguous or oversized raw responses fail closed', async () => {
+  const cases = [
+    '[{"ruleset_id":42.00000000000000001}]',
+    '[{"type":"deletion","type":"non_fast_forward"}]',
+    Buffer.concat([Buffer.from('[{"type":"'), Buffer.from([0xff]), Buffer.from('"}]')]),
+    '["' + 'a'.repeat(1024 * 1024) + '"]',
+    '[',
+  ];
+  for (const raw of cases) {
+    await assert.rejects(fetchEffectiveRules('fixture-token',
+      async () => new Response(raw)), /GitHub rules response invalid/);
+  }
 });

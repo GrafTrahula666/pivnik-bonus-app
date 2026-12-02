@@ -3,6 +3,7 @@
 // Never infer protection from a ruleset's name or repository settings alone.
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
+import { parseSyntheticJson } from './synthetic-staging-claim.mjs';
 
 const REPO = 'GrafTrahula666/pivnik-bonus-app';
 const BRANCH = 'main';
@@ -55,10 +56,14 @@ export function evaluateEffectiveRules(rules) {
   return { ok: reasons.length === 0, reasons, reviewCount, contexts };
 }
 
+const MAX_RULES_JSON_BYTES = 1024 * 1024;
+
 async function githubRulesGet(token, url, fetchImpl) {
   if (!token) throw new Error('GITHUB_TOKEN required; refusing anonymous/inconclusive check');
+  const signal = AbortSignal.timeout(10000);
   const response = await fetchImpl(url, {
     redirect: 'error',
+    signal,
     headers: {
       Accept: 'application/vnd.github+json',
       Authorization: `Bearer ${token}`,
@@ -66,7 +71,28 @@ async function githubRulesGet(token, url, fetchImpl) {
     },
   });
   if (!response.ok) throw new Error(`GitHub rules request failed: HTTP ${response.status}`);
-  return response.json();
+  if (!response.body?.getReader) throw new Error('GitHub rules response body is unreadable');
+  const reader = response.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      signal.throwIfAborted();
+      const { done, value } = await reader.read();
+      signal.throwIfAborted();
+      if (done) break;
+      if (!(value instanceof Uint8Array)) throw new Error('Invalid response bytes');
+      size += value.byteLength;
+      if (size > MAX_RULES_JSON_BYTES) throw new Error('Response exceeds byte limit');
+      chunks.push(Buffer.from(value));
+    }
+    return parseSyntheticJson(Buffer.concat(chunks, size), MAX_RULES_JSON_BYTES);
+  } catch {
+    throw new Error('GitHub rules response invalid or exceeds byte limit');
+  } finally {
+    try { Promise.resolve(reader.cancel()).catch(() => {}); } catch {}
+    reader.releaseLock();
+  }
 }
 
 export async function fetchEffectiveRules(token, fetchImpl = fetch) {
