@@ -150,6 +150,8 @@ jobs:
             job.status === 'completed' && job.conclusion === 'success' && job.head_sha === RELEASE_SHA &&
             job.run_id === run.id && job.run_attempt === run.run_attempt);
           const requiredSteps = [
+            'Record manual dispatch inputs for release evidence',
+            'Upload manual dispatch evidence',
             'Verify effective main branch rules before production release',
             'Verify existing production secrets without changing them',
             'Deploy exact commit and verify both production services',

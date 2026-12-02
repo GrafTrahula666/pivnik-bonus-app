@@ -38,6 +38,8 @@ function approvedJobs(overrides = {}) {
       { number: 24, name: 'Probe production documents and public endpoints', status: 'completed', conclusion: 'success' },
       { number: 25, name: 'Verify separate Telegram and VK production accounts', status: 'completed', conclusion: 'success' },
       { number: 26, name: 'Verify signed Telegram and VK production sessions', status: 'completed', conclusion: 'success' },
+      { number: 3, name: 'Record manual dispatch inputs for release evidence', status: 'completed', conclusion: 'success' },
+      { number: 4, name: 'Upload manual dispatch evidence', status: 'completed', conclusion: 'success' },
     ],
     ...overrides,
   }];
@@ -191,9 +193,9 @@ test('a release job still running cannot authorize VK even with a reported succe
   }
 });
 
-test('both preflights and all four common production checks are mandatory even if the workflow reports success', async () => {
+test('dispatch evidence, both preflights and all four common production checks are mandatory even if the workflow reports success', async () => {
   const valid = approvedJobs()[0].steps;
-  assert.equal(valid.length, 6);
+  assert.equal(valid.length, 8);
   for (const step of valid) {
     for (const steps of [
       valid.filter(item => item.name !== step.name),
@@ -242,6 +244,21 @@ test('production approval denies smoke evidence recorded before deploy or with i
   }
   const approved = await evaluate();
   assert.equal(approved.error, undefined, 'correctly ordered release evidence must still pass');
+});
+
+test('dispatch evidence must be recorded and uploaded before the production preflights', async () => {
+  const valid = approvedJobs()[0].steps;
+  for (const [recordNumber, uploadNumber] of [[4, 3], [3, 3], [3, 21], [22, 23]]) {
+    const steps = valid.map(step => step.name === 'Record manual dispatch inputs for release evidence'
+      ? { ...step, number: recordNumber }
+      : step.name === 'Upload manual dispatch evidence' ? { ...step, number: uploadNumber } : step);
+    const result = await evaluate({ jobs: approvedJobs({ steps }) });
+    assert.ok(result.error instanceof Error);
+    assert.match(result.error.message, /deployed and verified this SHA in order/);
+    assert.equal(result.calls.length, 2);
+    assert.equal(result.logs.length, 0);
+  }
+  assert.equal((await evaluate()).error, undefined);
 });
 
 test('unfinished mandatory production steps deny VK publication despite a success conclusion', async () => {
