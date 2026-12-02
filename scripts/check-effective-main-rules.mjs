@@ -114,6 +114,18 @@ export async function verifyRulesetBypasses(rules, token, fetchImpl = fetch) {
     if (!Array.isArray(detail.bypass_actors) || detail.bypass_actors.length !== 0) {
       throw new Error(`Ruleset ${id} has bypass actors or their absence is not verifiable`);
     }
+    // Bind each effective rule to the corresponding ruleset detail, not just
+    // its ID and bypass list. A stale effective response can otherwise attest
+    // stronger rules than the current ruleset actually contains.
+    const policyKey = (rule) => JSON.stringify(canonicalRuleValue({
+      type: rule?.type, parameters: rule?.parameters,
+    }));
+    const expectedRules = rules.filter(rule => rule.ruleset_id === id);
+    if (!Array.isArray(detail.rules) || expectedRules.some(rule =>
+      typeof rule.type !== 'string' || !rule.type ||
+      !detail.rules.some(candidate => policyKey(candidate) === policyKey(rule)))) {
+      throw new Error(`Ruleset ${id} detail does not match effective rule policy`);
+    }
   }
   return [...sources.keys()];
 }

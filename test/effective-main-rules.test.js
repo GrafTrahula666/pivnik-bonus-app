@@ -203,15 +203,17 @@ test('effective rules: unrelated or malformed rules cannot substitute for force-
 
 const provenance = (id, source = 'GrafTrahula666/pivnik-bonus-app', type = 'Repository') =>
   ({ ruleset_id: id, ruleset_source: source, ruleset_source_type: type });
-const detailFor = (rule, bypass_actors = []) => ({
+const detailFor = (rule, bypass_actors = [], effectiveRules = [rule]) => ({
   id: rule.ruleset_id, source: rule.ruleset_source, source_type: rule.ruleset_source_type,
   target: 'branch', enforcement: 'active', bypass_actors,
+  rules: effectiveRules.filter(item => item.ruleset_id === rule.ruleset_id)
+    .map(({ type, parameters }) => ({ type, parameters })),
 });
 const response = (body) => ({ ok: true, json: async () => body });
 
 test('live bypass: verifies every distinct contributing ruleset including inherited ones', async () => {
-  const a = provenance(42);
-  const b = provenance(73, 'example-org', 'Organization');
+  const a = { type: 'deletion', ...provenance(42) };
+  const b = { type: 'non_fast_forward', ...provenance(73, 'example-org', 'Organization') };
   const calls = [];
   const ids = await verifyRulesetBypasses([a, a, b], 'fixture-token', async (url, options) => {
     calls.push(url);
@@ -224,8 +226,8 @@ test('live bypass: verifies every distinct contributing ruleset including inheri
 });
 
 test('live bypass: every bypass mode, even on a second ruleset, fails closed', async () => {
-  const a = provenance(42);
-  const b = provenance(73, 'example-org', 'Organization');
+  const a = { type: 'deletion', ...provenance(42) };
+  const b = { type: 'non_fast_forward', ...provenance(73, 'example-org', 'Organization') };
   for (const bypass_mode of ['always', 'pull_request', 'exempt']) {
     await assert.rejects(verifyRulesetBypasses([a, b], 'fixture-token', async url =>
       response(url.includes('/42?') ? detailFor(a) :
@@ -234,7 +236,7 @@ test('live bypass: every bypass mode, even on a second ruleset, fails closed', a
 });
 
 test('live bypass: omitted, null or malformed bypass list never means empty', async () => {
-  const a = provenance(42);
+  const a = { type: 'deletion', ...provenance(42) };
   for (const invalid of [undefined, null, {}, '', false]) {
     await assert.rejects(verifyRulesetBypasses([a], 'fixture-token', async () =>
       response({ ...detailFor(a), bypass_actors: invalid })), /absence is not verifiable/);
@@ -242,7 +244,7 @@ test('live bypass: omitted, null or malformed bypass list never means empty', as
 });
 
 test('live bypass: missing, foreign or conflicting provenance rejects before network', async () => {
-  const a = provenance(42);
+  const a = { type: 'deletion', ...provenance(42) };
   for (const rules of [[], [{}], [provenance('42')], [provenance(0)],
     [provenance(42, 'other/repo')], [a, provenance(42, 'org', 'Organization')]]) {
     await assert.rejects(verifyRulesetBypasses(rules, 'fixture-token',
@@ -251,7 +253,7 @@ test('live bypass: missing, foreign or conflicting provenance rejects before net
 });
 
 test('live bypass: wrong identity, source, target, inactive policy or HTTP denial blocks', async () => {
-  const a = provenance(42);
+  const a = { type: 'deletion', ...provenance(42) };
   for (const override of [{ id: 43 }, { source: 'other/repo' }, { source_type: 'Organization' },
     { target: 'tag' }, { enforcement: 'evaluate' }, { enforcement: 'disabled' }]) {
     await assert.rejects(verifyRulesetBypasses([a], 'fixture-token', async () =>
@@ -283,7 +285,7 @@ test('live rules: unchanged effective policies pass after bypass verification', 
   const result = await verifyLiveEffectiveRules('fixture-token', async url => {
     if (url.includes('/rulesets/42?')) {
       detailReads++;
-      return response(detailFor(rules[0]));
+      return response(detailFor(rules[0], [], rules));
     }
     reads++;
     return response(reads === 1 ? rules : [...rules].reverse().map(rule =>
@@ -307,7 +309,7 @@ test('live rules: policy drift after bypass lookup fails closed', async () => {
   for (const finalRules of changed) {
     let reads = 0;
     await assert.rejects(verifyLiveEffectiveRules('fixture-token', async url =>
-      url.includes('/rulesets/42?') ? response(detailFor(rules[0])) :
+      url.includes('/rulesets/42?') ? response(detailFor(rules[0], [], rules)) :
         response(++reads === 1 ? rules : finalRules)), /rules changed during bypass verification/);
     assert.equal(reads, 2);
   }
@@ -317,7 +319,7 @@ test('live rules: unavailable final policy read cannot attest an earlier snapsho
   const rules = protectedMain.map(rule => ({ ...rule, ...provenance(42) }));
   let reads = 0;
   await assert.rejects(verifyLiveEffectiveRules('fixture-token', async url =>
-    url.includes('/rulesets/42?') ? response(detailFor(rules[0])) :
+    url.includes('/rulesets/42?') ? response(detailFor(rules[0], [], rules)) :
       ++reads === 1 ? response(rules) : { ok: false, status: 403 }), /HTTP 403/);
   assert.equal(reads, 2);
 });
@@ -333,7 +335,7 @@ test('live rules: both rounds independently verify every contributing ruleset', 
     }
     const rule = rules.find(r => url.includes('/rulesets/' + r.ruleset_id + '?'));
     detailReads.set(rule.ruleset_id, (detailReads.get(rule.ruleset_id) ?? 0) + 1);
-    return response(detailFor(rule));
+    return response(detailFor(rule, [], rules));
   });
   assert.equal(result.ok, true);
   assert.equal(result.bypassEvidence, 'verified-empty');
@@ -344,10 +346,10 @@ test('live rules: both rounds independently verify every contributing ruleset', 
 test('live rules: stable effective list cannot mask a changed second-round bypass read', async () => {
   const rules = protectedMain.map((rule, index) => ({ ...rule, ...provenance(index < 2 ? 42 : 73) }));
   const cases = [
-    [rule => response(detailFor(rule, [{ actor_id: 7, actor_type: 'Team', bypass_mode: 'always' }])), /Ruleset 73.*bypass/],
-    [rule => response({ ...detailFor(rule), bypass_actors: undefined }), /Ruleset 73.*absence is not verifiable/],
+    [rule => response(detailFor(rule, [{ actor_id: 7, actor_type: 'Team', bypass_mode: 'always' }], rules)), /Ruleset 73.*bypass/],
+    [rule => response({ ...detailFor(rule, [], rules), bypass_actors: undefined }), /Ruleset 73.*absence is not verifiable/],
     [() => ({ ok: false, status: 403 }), /HTTP 403/],
-    [rule => response({ ...detailFor(rule), enforcement: 'disabled' }), /Ruleset 73.*identity or active/],
+    [rule => response({ ...detailFor(rule, [], rules), enforcement: 'disabled' }), /Ruleset 73.*identity or active/],
   ];
   for (const [override, error] of cases) {
     let rounds = 0;
@@ -357,8 +359,44 @@ test('live rules: stable effective list cannot mask a changed second-round bypas
         return response(rules);
       }
       const rule = rules.find(r => url.includes('/rulesets/' + r.ruleset_id + '?'));
-      return rounds === 2 && rule.ruleset_id === 73 ? override(rule) : response(detailFor(rule));
+      return rounds === 2 && rule.ruleset_id === 73 ? override(rule) : response(detailFor(rule, [], rules));
     }), error);
     assert.equal(rounds, 2);
   }
+});
+
+test('live rules: effective policy must match its contributing ruleset detail in both rounds', async () => {
+  const rules = protectedMain.map(rule => ({ ...rule, ...provenance(42) }));
+  const detail = detailFor(rules[0], [], rules);
+  const weakened = detail.rules.map(rule => rule.type === 'required_status_checks'
+    ? { ...rule, parameters: { ...rule.parameters, strict_required_status_checks_policy: false } }
+    : rule);
+  const cases = [
+    { ...detail, rules: weakened },
+    { ...detail, rules: detail.rules.filter(rule => rule.type !== 'pull_request') },
+    { ...detail, rules: undefined },
+    { ...detail, rules: {} },
+  ];
+  for (const bad of cases) {
+    for (const failRound of [1, 2]) {
+      let reads = 0;
+      await assert.rejects(verifyLiveEffectiveRules('fixture-token', async url =>
+        url.includes('/rulesets/42?') ? response(++reads === failRound ? bad : detail) :
+          response(rules)), /Ruleset 42 detail does not match effective rule policy/);
+      assert.equal(reads, failRound);
+    }
+  }
+});
+
+test('live rules: matching ruleset detail tolerates rule and object-key reordering', async () => {
+  const rules = protectedMain.map(rule => ({ ...rule, ...provenance(42) }));
+  const detail = detailFor(rules[0], [], rules);
+  const reordered = [...detail.rules].reverse().map(rule =>
+    Object.fromEntries(Object.entries(rule).reverse()));
+  let reads = 0;
+  const result = await verifyLiveEffectiveRules('fixture-token', async url =>
+    url.includes('/rulesets/42?') ? response(++reads === 1 ? detail :
+      { ...detail, rules: reordered }) : response(rules));
+  assert.equal(result.ok, true);
+  assert.equal(reads, 2);
 });
