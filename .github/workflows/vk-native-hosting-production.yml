@@ -170,6 +170,29 @@ jobs:
               step.number <= orderedSteps[index - 1].number)))) {
             throw new Error('The approved run must have deployed and verified this SHA in order.');
           }
+          // Require the immutable dispatch artifact for this exact run attempt.
+          // Metadata is a prerequisite, not verification of the archive bytes.
+          const artifactName = `release-dispatch-${run.id}-${run.run_attempt}-DEPLOY_PIVNIK_PRODUCTION-${RELEASE_SHA}`;
+          const artifactParams = new URLSearchParams({ name: artifactName, per_page: '100' });
+          const artifactUrl = `${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${run.id}/artifacts?${artifactParams}`;
+          const { total_count: totalArtifacts, artifacts } = await getJson(artifactUrl);
+          if (totalArtifacts !== 1 || !Array.isArray(artifacts) || artifacts.length !== 1) {
+            throw new Error('Missing or ambiguous manual release dispatch artifact.');
+          }
+          const [artifact] = artifacts;
+          const repositoryId = run.repository.id;
+          if (artifact?.name !== artifactName || artifact?.expired !== false ||
+              !Number.isSafeInteger(artifact?.id) || artifact.id < 1 ||
+              !Number.isSafeInteger(artifact?.size_in_bytes) || artifact.size_in_bytes < 1 ||
+              artifact.size_in_bytes > 65_536 ||
+              typeof artifact?.digest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(artifact.digest) ||
+              !Number.isSafeInteger(repositoryId) || repositoryId < 1 ||
+              artifact?.workflow_run?.id !== run.id ||
+              artifact.workflow_run.repository_id !== repositoryId ||
+              artifact.workflow_run.head_repository_id !== repositoryId ||
+              artifact.workflow_run.head_branch !== 'main' || artifact.workflow_run.head_sha !== RELEASE_SHA) {
+            throw new Error('Invalid manual release dispatch artifact metadata.');
+          }
           // Re-read the latest matching dispatch after its immutable job attempt.
           // A new run or rerun may have invalidated the earlier approval.
           const current = await readApprovedRun();

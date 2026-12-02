@@ -20,7 +20,7 @@ async function readGuard() {
 function approvedRun(overrides = {}) {
   return {
     id: 42001, head_sha: SHA, head_branch: 'main',
-    repository: { full_name: 'GrafTrahula666/pivnik-bonus-app' },
+    repository: { full_name: 'GrafTrahula666/pivnik-bonus-app', id: 1304466389 },
     path: '.github/workflows/release-gate.yml',
     event: 'workflow_dispatch', status: 'completed', conclusion: 'success',
     run_attempt: 3, ...overrides,
@@ -45,7 +45,17 @@ function approvedJobs(overrides = {}) {
   }];
 }
 
-async function evaluate({ run = approvedRun(), runs = run ? [run] : [], currentRuns = runs, jobs = approvedJobs(), totalJobs = jobs.length, rejectCall = 0, httpStatus = 403, invalidJsonCall = 0, redirectCall = 0 } = {}) {
+function approvedArtifact(overrides = {}) {
+  return {
+    id: 51001, name: `release-dispatch-42001-3-DEPLOY_PIVNIK_PRODUCTION-${SHA}`,
+    expired: false, size_in_bytes: 512, digest: 'sha256:' + 'b'.repeat(64),
+    workflow_run: { id: 42001, repository_id: 1304466389, head_repository_id: 1304466389,
+      head_branch: 'main', head_sha: SHA },
+    ...overrides,
+  };
+}
+
+async function evaluate({ run = approvedRun(), runs = run ? [run] : [], currentRuns = runs, jobs = approvedJobs(), totalJobs = jobs.length, artifacts = [approvedArtifact()], totalArtifacts = artifacts?.length, rejectCall = 0, httpStatus = 403, invalidJsonCall = 0, redirectCall = 0 } = {}) {
   const { execute } = await readGuard();
   const calls = [];
   const logs = [];
@@ -59,8 +69,9 @@ async function evaluate({ run = approvedRun(), runs = run ? [run] : [], currentR
     if (calls.length === invalidJsonCall) throw Error('Invalid JSON');
     if (calls.length === 1) return { ok: true, json: async () => ({ workflow_runs: runs }) };
     if (calls.length === 2) return { ok: true, json: async () => ({ jobs, total_count: totalJobs }) };
-    if (calls.length === 3) return { ok: true, json: async () => ({ workflow_runs: currentRuns }) };
-    throw Error('Unexpected fourth API call');
+    if (calls.length === 3) return { ok: true, json: async () => ({ artifacts, total_count: totalArtifacts }) };
+    if (calls.length === 4) return { ok: true, json: async () => ({ workflow_runs: currentRuns }) };
+    throw Error('Unexpected fifth API call');
   };
   let error;
   try {
@@ -95,8 +106,8 @@ test('VK production publishing is manual only and requires an exact SHA approval
 test('approved common release succeeds and verifies the exact run attempt', async () => {
   const result = await evaluate();
   assert.equal(result.error, undefined);
-  assert.equal(result.calls.length, 3);
-  assert.equal(result.calls[2].url, result.calls[0].url);
+  assert.equal(result.calls.length, 4);
+  assert.equal(result.calls[3].url, result.calls[0].url);
   const lookup = new URL(result.calls[0].url);
   assert.match(lookup.pathname, /\/actions\/workflows\/release-gate\.yml\/runs$/);
   assert.equal(lookup.searchParams.get('head_sha'), SHA);
@@ -278,6 +289,7 @@ test('GitHub API denial and invalid response fail closed at every lookup stage',
     { rejectCall: 1, httpStatus: 401 }, { rejectCall: 2, httpStatus: 503 },
     { invalidJsonCall: 1 }, { invalidJsonCall: 2 },
     { rejectCall: 3, httpStatus: 503 }, { invalidJsonCall: 3 },
+    { rejectCall: 4, httpStatus: 503 }, { invalidJsonCall: 4 },
   ]) {
     const result = await evaluate(arg);
     assert.ok(result.error instanceof Error);
@@ -287,7 +299,7 @@ test('GitHub API denial and invalid response fail closed at every lookup stage',
 
 
 test('redirected GitHub API evidence fails closed at every approval lookup', async () => {
-  for (const redirectCall of [1, 2, 3]) {
+  for (const redirectCall of [1, 2, 3, 4]) {
     const result = await evaluate({ redirectCall });
     assert.ok(result.error instanceof Error, 'redirect must deny VK publication');
     assert.match(result.error.message, /Redirected GitHub release evidence was refused/);
@@ -297,7 +309,7 @@ test('redirected GitHub API evidence fails closed at every approval lookup', asy
   }
   const valid = await evaluate();
   assert.equal(valid.error, undefined);
-  assert.deepEqual(valid.calls.map(call => call.redirect), ['error', 'error', 'error']);
+  assert.deepEqual(valid.calls.map(call => call.redirect), ['error', 'error', 'error', 'error']);
 });
 
 test('release run must expose a valid positive attempt number', async () => {
@@ -365,13 +377,13 @@ test('a superseded or rerun approval cannot publish using an earlier successful 
   ]) {
     const result = await evaluate({ currentRuns });
     assert.ok(result.error instanceof Error, 'changed or unavailable latest dispatch must deny');
-    assert.equal(result.calls.length, 3);
-    assert.equal(result.calls[2].url, result.calls[0].url);
+    assert.equal(result.calls.length, 4);
+    assert.equal(result.calls[3].url, result.calls[0].url);
     assert.equal(result.logs.length, 0);
   }
   const stable = await evaluate();
   assert.equal(stable.error, undefined);
-  assert.equal(stable.calls.length, 3);
+  assert.equal(stable.calls.length, 4);
 });
 
 // A shared workflow-level lock covers the entire release, including the final
@@ -396,4 +408,38 @@ test('VK production and the common release gate share a non-cancelling per-ref q
   assert.deepEqual(b, a, 'production workflows must share the same queue');
   assert.equal(a.queue, 'max');
   assert.equal(a.cancel, 'false');
+});
+
+test('manual release artifact metadata must uniquely bind the approved run, attempt and SHA', async () => {
+  const valid = approvedArtifact();
+  const cases = [
+    { artifacts: [] }, { artifacts: null }, { artifacts: [valid, valid] },
+    { totalArtifacts: 2 }, { totalArtifacts: '1' },
+    ...[
+      { name: valid.name.replace('-3-', '-2-') },
+      { name: valid.name.replace('DEPLOY_PIVNIK_PRODUCTION', 'CANCEL') },
+      { name: valid.name.replace(SHA, 'b'.repeat(40)) },
+      { expired: true }, { expired: undefined }, { digest: undefined },
+      { digest: 'sha256:bad' }, { id: 0 }, { size_in_bytes: 0 },
+      { size_in_bytes: 65537 }, { workflow_run: undefined },
+      ...[
+        { id: 42002 }, { repository_id: 7 }, { head_repository_id: 7 },
+        { head_branch: 'preview' }, { head_sha: 'b'.repeat(40) },
+      ].map(fields => ({ workflow_run: { ...valid.workflow_run, ...fields } })),
+    ].map(fields => ({ artifacts: [approvedArtifact(fields)] })),
+  ];
+  for (const arg of cases) {
+    const result = await evaluate(arg);
+    assert.ok(result.error instanceof Error, 'invalid artifact metadata must deny VK');
+    assert.match(result.error.message, /manual release dispatch artifact/i);
+    assert.equal(result.calls.length, 3);
+    assert.equal(result.logs.length, 0);
+  }
+  const result = await evaluate();
+  assert.equal(result.error, undefined);
+  const lookup = new URL(result.calls[2].url);
+  assert.match(lookup.pathname, /\/actions\/runs\/42001\/artifacts$/);
+  assert.equal(lookup.searchParams.get('name'), valid.name);
+  assert.equal(lookup.searchParams.get('per_page'), '100');
+  assert.equal(result.calls[3].url, result.calls[0].url);
 });
