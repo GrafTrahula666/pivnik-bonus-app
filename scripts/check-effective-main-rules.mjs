@@ -175,21 +175,31 @@ function rulesFingerprint(rules) {
 // Re-read effective rules after checking their contributing rulesets. This
 // catches observed policy drift during the separate bypass lookups, not an
 // atomic snapshot or a guarantee against changes after this check returns.
-export async function verifyLiveEffectiveRules(token, fetchImpl = fetch) {
-  const rules = await fetchEffectiveRules(token, fetchImpl);
+export async function verifyLiveEffectiveRules(token, fetchImpl = fetch,
+  deadlineSignal = AbortSignal.timeout(60000)) {
+  // One deadline for both effective-rule reads and every contributing ruleset.
+  // Keep the existing per-request timeout as an additional independent limit.
+  const boundedFetch = (url, options) => {
+    deadlineSignal.throwIfAborted();
+    return fetchImpl(url, { ...options, signal: AbortSignal.any([options.signal, deadlineSignal]) });
+  };
+  const rules = await fetchEffectiveRules(token, boundedFetch);
+  deadlineSignal.throwIfAborted();
   const result = evaluateEffectiveRules(rules);
   result.bypassEvidence = 'not-verified';
   if (!result.ok) return result;
   const before = rulesFingerprint(rules);
-  const ids = await verifyRulesetBypasses(rules, token, fetchImpl);
-  const current = await fetchEffectiveRules(token, fetchImpl);
+  const ids = await verifyRulesetBypasses(rules, token, boundedFetch);
+  const current = await fetchEffectiveRules(token, boundedFetch);
+  deadlineSignal.throwIfAborted();
   if (rulesFingerprint(current) !== before) {
     throw new Error('Effective main rules changed during bypass verification');
   }
   // A bypass-only change need not alter the effective rule list. Recheck all
   // contributing rulesets after the second effective-rules read, without
   // treating these independent observations as an atomic policy snapshot.
-  await verifyRulesetBypasses(current, token, fetchImpl);
+  await verifyRulesetBypasses(current, token, boundedFetch);
+  deadlineSignal.throwIfAborted();
   result.verifiedRulesetIds = ids;
   result.bypassEvidence = 'verified-empty';
   return result;

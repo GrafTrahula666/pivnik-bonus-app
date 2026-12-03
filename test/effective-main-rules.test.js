@@ -428,3 +428,35 @@ test('live rules: malformed, ambiguous or oversized raw responses fail closed', 
       async () => new Response(raw)), /GitHub rules response invalid/);
   }
 });
+
+// Shared live-verification deadline: deterministic cancellation at each phase.
+{
+const rules = [
+  { type: 'pull_request', parameters: { required_approving_review_count: 1, dismiss_stale_reviews_on_push: true } },
+  { type: 'required_status_checks', parameters: { strict_required_status_checks_policy: true,
+    required_status_checks: [{ context: 'Syntax, tests and dependency audit', integration_id: 15368 }] } },
+  { type: 'deletion' }, { type: 'non_fast_forward' },
+].map(rule => ({ ...rule, ruleset_id: 42, ruleset_source_type: 'Repository', ruleset_source: 'GrafTrahula666/pivnik-bonus-app' }));
+const detail = { id: 42, source_type: 'Repository', source: 'GrafTrahula666/pivnik-bonus-app', target: 'branch', enforcement: 'active', bypass_actors: [], rules: rules.map(({type,parameters})=>({type,parameters})) };
+const reply = url => new Response(JSON.stringify(url.includes('/rulesets/') ? detail : rules));
+test('live deadline: valid policy with unexpired shared deadline passes', async () => {
+  const controller = new AbortController(); let calls = 0;
+  const result = await verifyLiveEffectiveRules('fixture', async (url, options) => { calls++; assert.ok(options.signal instanceof AbortSignal); return reply(url); }, controller.signal);
+  assert.equal(result.bypassEvidence, 'verified-empty'); assert.equal(calls, 4);
+});
+test('live deadline: expired before first request blocks without network', async () => {
+  const controller = new AbortController(); controller.abort(); let calls = 0;
+  await assert.rejects(verifyLiveEffectiveRules('fixture', async url => { calls++; return reply(url); }, controller.signal), { name: 'AbortError' });
+  assert.equal(calls, 0);
+});
+for (const stopAt of [1, 2, 3, 4]) {
+  test(`live deadline: expiry at request ${stopAt} prevents successful attestation`, async () => {
+    const controller = new AbortController(); let calls = 0; let signal;
+    await assert.rejects(verifyLiveEffectiveRules('fixture', async (url, options) => {
+      calls++; if (calls === stopAt) { signal = options.signal; controller.abort(); }
+      return reply(url);
+    }, controller.signal), { name: 'AbortError' });
+    assert.equal(calls, stopAt); assert.equal(signal.aborted, true);
+  });
+}
+}
