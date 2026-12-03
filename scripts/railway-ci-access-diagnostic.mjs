@@ -2,6 +2,7 @@
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import { RAILWAY_PRODUCTION } from './railway-production-config.mjs';
+import { parseSyntheticJson } from './synthetic-staging-claim.mjs';
 
 const ENDPOINT = 'https://backboard.railway.com/graphql/v2';
 const VARIABLE_READ = `query CheckProductionVariableAccess($projectId: String!, $environmentId: String!, $serviceId: String!) {
@@ -9,7 +10,35 @@ const VARIABLE_READ = `query CheckProductionVariableAccess($projectId: String!, 
 }`;
 const PROJECT_TOKEN_READ = 'query DetectProjectToken { projectToken { projectId environmentId } }';
 
+// The variables query can contain secret values. Reject ambiguous or oversized
+// response bytes without returning or logging any body content.
+const MAX_DIAGNOSTIC_JSON_BYTES = 8 * 1024 * 1024;
+
+async function readDiagnosticJson(response, signal) {
+  if (!response.body?.getReader) throw new Error('Unreadable response');
+  const reader = response.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      signal.throwIfAborted();
+      const { done, value } = await reader.read();
+      signal.throwIfAborted();
+      if (done) break;
+      if (!(value instanceof Uint8Array)) throw new Error('Invalid response bytes');
+      size += value.byteLength;
+      if (size > MAX_DIAGNOSTIC_JSON_BYTES) throw new Error('Response exceeds byte limit');
+      chunks.push(Buffer.from(value));
+    }
+    return parseSyntheticJson(Buffer.concat(chunks, size), MAX_DIAGNOSTIC_JSON_BYTES);
+  } finally {
+    try { Promise.resolve(reader.cancel()).catch(() => {}); } catch {}
+    reader.releaseLock();
+  }
+}
+
 async function queryRailway(fetchImpl, token, headerName, query, variables) {
+  const signal = AbortSignal.timeout(15_000);
   let response;
   try {
     response = await fetchImpl(ENDPOINT, {
@@ -21,7 +50,7 @@ async function queryRailway(fetchImpl, token, headerName, query, variables) {
         'user-agent': 'pivnik-ci-auth-diagnostic/1.0'
       },
       body: JSON.stringify({ query, variables }),
-      signal: AbortSignal.timeout(15_000)
+      signal
     });
   } catch {
     return { kind: 'network_error' };
@@ -31,7 +60,7 @@ async function queryRailway(fetchImpl, token, headerName, query, variables) {
   if (response.status === 401 || response.status === 403) return { kind: 'not_authorized' };
   let body;
   try {
-    body = await response.json();
+    body = await readDiagnosticJson(response, signal);
   } catch {
     return { kind: 'invalid_response' };
   }

@@ -8,7 +8,7 @@ const production = {
   services: { telegram: 'telegram-service', vk: 'vk-service' }
 };
 const secret = 'not-a-real-token-sensitive-fixture';
-const result = (payload, status = 200) => ({ ok: status < 400, status, json: async () => payload });
+const result = (payload, status = 200) => new Response(JSON.stringify(payload), { status });
 const authorized = () => result({ data: { variables: { SESSION_SECRET: 'private-value-not-for-logs' } } });
 const denied = () => result({ errors: [{ message: 'Not Authorized', extensions: { code: 'INTERNAL_SERVER_ERROR' } }] });
 
@@ -253,4 +253,25 @@ test('live operator credential is confined to the protected-main diagnostic job'
   assert.doesNotMatch(discover, /environment:|RAILWAY_OPERATOR_READ_TOKEN|RAILWAY_PRODUCTION_READ_TOKEN/);
   assert.equal((workflow.match(/secrets\.RAILWAY_OPERATOR_READ_TOKEN\b/g) || []).length, 1);
   assert.equal((workflow.match(/^    environment:/gm) || []).length, 1);
+});
+
+
+test('rejects ambiguous or oversized raw diagnostic JSON without secret reflection or alternate probes', async () => {
+  const scope = '{"data":{"projectToken":{"projectId":"expected-project","environmentId":"expected-environment"}}}';
+  for (const [responses, stage, count] of [
+    [[new Response('{"errors":[{"message":"Not Authorized"}],"errors":[],"data":{"variables":{}}}'), authorized()], 'telegram', 1],
+    [[new Response('{"data":null,"d\\u0061ta":{"variables":{}}}'), authorized()], 'telegram', 1],
+    [[denied(), new Response(scope.replace('"projectId":"expected-project"', '"projectId":"foreign","projectId":"expected-project"')), authorized(), authorized()], 'telegram', 2],
+    [[authorized(), new Response(Buffer.concat([Buffer.from('{"data":{"variables":{"x":"'), Buffer.from([0xff]), Buffer.from('"}}}')]))], 'vk', 2],
+    [[new Response('{"data":{"variables":{"x":"' + 'a'.repeat(8 * 1024 * 1024) + '"}}}'), authorized()], 'telegram', 1],
+    [[new Response('{')], 'telegram', 1],
+  ]) {
+    const { fetchImpl, requests } = recorder(responses);
+    const output = await diagnoseRailwayCiAccess({ token: secret, fetchImpl, production });
+    assert.deepEqual(output, { status: 'transport_unavailable', stage, mutations: 0 });
+    assert.equal(requests.length, count);
+    assert.ok(!JSON.stringify(output).includes(secret));
+    assert.ok(!JSON.stringify(output).includes('private-value-not-for-logs'));
+    assert.ok(requests.every(x => !/mutation/i.test(JSON.parse(x.body).query)));
+  }
 });
