@@ -146,6 +146,8 @@ export async function verifyRulesetBypasses(rules, token, fetchImpl = fetch) {
     const isLiteral = (pattern) => pattern.startsWith('refs/') && !/[*?\[\]\\]/.test(pattern);
     if (!validPatterns(ref?.include) || !validPatterns(ref?.exclude) ||
         ref.include.length === 0 || ref.exclude.includes(mainRef) || ref.exclude.includes('~ALL') ||
+        // Identical exclusions shadow every included pattern regardless of fnmatch semantics.
+        ref.include.every(pattern => ref.exclude.includes(pattern)) ||
         (ref.include.every(isLiteral) && !ref.include.includes(mainRef))) {
       throw new Error(`Ruleset ${id} ref conditions contradict or do not establish main targeting`);
     }

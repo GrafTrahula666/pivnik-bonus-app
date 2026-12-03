@@ -469,6 +469,7 @@ test('live ref conditions: corroborate main targeting without approximating GitH
     { include: ['~ALL'], exclude: ['refs/heads/dev'] },
     { include: ['refs/heads/*'], exclude: [] },
     { include: ['~DEFAULT_BRANCH'], exclude: [] },
+    { include: ['refs/heads/main', 'refs/heads/release/*'], exclude: ['refs/heads/release/*'] },
   ]) {
     const detail = { ...detailFor(rules[0], [], rules), conditions: { ref_name } };
     const result = await verifyLiveEffectiveRules('fixture-token', async url =>
@@ -489,6 +490,9 @@ test('live ref conditions: contradictory or malformed targeting fails in either 
     { ref_name: { include: [true], exclude: [] } },
     { ref_name: { include: ['refs/heads/main'] } },
     { ref_name: { include: [' '], exclude: [] } },
+    { ref_name: { include: ['refs/heads/*'], exclude: ['refs/heads/*'] } },
+    { ref_name: { include: ['refs/heads/m*', 'refs/heads/*in'], exclude: ['refs/heads/*in', 'refs/heads/m*', 'refs/heads/dev'] } },
+    { ref_name: { include: ['refs/heads/m*', 'refs/heads/m*'], exclude: ['refs/heads/m*'] } },
   ];
   for (const conditions of cases) {
     for (const failRound of [1, 2]) {
