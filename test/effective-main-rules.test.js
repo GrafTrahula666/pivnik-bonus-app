@@ -207,6 +207,7 @@ const provenance = (id, source = 'GrafTrahula666/pivnik-bonus-app', type = 'Repo
 const detailFor = (rule, bypass_actors = [], effectiveRules = [rule]) => ({
   id: rule.ruleset_id, source: rule.ruleset_source, source_type: rule.ruleset_source_type,
   target: 'branch', enforcement: 'active', bypass_actors,
+  conditions: { ref_name: { include: ['refs/heads/main'], exclude: [] } },
   rules: effectiveRules.filter(item => item.ruleset_id === rule.ruleset_id)
     .map(({ type, parameters }) => ({ type, parameters })),
 });
@@ -437,7 +438,7 @@ const rules = [
     required_status_checks: [{ context: 'Syntax, tests and dependency audit', integration_id: 15368 }] } },
   { type: 'deletion' }, { type: 'non_fast_forward' },
 ].map(rule => ({ ...rule, ruleset_id: 42, ruleset_source_type: 'Repository', ruleset_source: 'GrafTrahula666/pivnik-bonus-app' }));
-const detail = { id: 42, source_type: 'Repository', source: 'GrafTrahula666/pivnik-bonus-app', target: 'branch', enforcement: 'active', bypass_actors: [], rules: rules.map(({type,parameters})=>({type,parameters})) };
+const detail = { id: 42, source_type: 'Repository', source: 'GrafTrahula666/pivnik-bonus-app', target: 'branch', enforcement: 'active', bypass_actors: [], conditions: { ref_name: { include: ['refs/heads/main'], exclude: [] } }, rules: rules.map(({type,parameters})=>({type,parameters})) };
 const reply = url => new Response(JSON.stringify(url.includes('/rulesets/') ? detail : rules));
 test('live deadline: valid policy with unexpired shared deadline passes', async () => {
   const controller = new AbortController(); let calls = 0;
@@ -460,3 +461,42 @@ for (const stopAt of [1, 2, 3, 4]) {
   });
 }
 }
+
+test('live ref conditions: corroborate main targeting without approximating GitHub fnmatch', async () => {
+  const rules = protectedMain.map(rule => ({ ...rule, ...provenance(42) }));
+  for (const ref_name of [
+    { include: ['refs/heads/main'], exclude: [] },
+    { include: ['~ALL'], exclude: ['refs/heads/dev'] },
+    { include: ['refs/heads/*'], exclude: [] },
+    { include: ['~DEFAULT_BRANCH'], exclude: [] },
+  ]) {
+    const detail = { ...detailFor(rules[0], [], rules), conditions: { ref_name } };
+    const result = await verifyLiveEffectiveRules('fixture-token', async url =>
+      response(url.includes('/rulesets/42?') ? detail : rules));
+    assert.equal(result.bypassEvidence, 'verified-empty');
+  }
+});
+
+test('live ref conditions: contradictory or malformed targeting fails in either detail round', async () => {
+  const rules = protectedMain.map(rule => ({ ...rule, ...provenance(42) }));
+  const detail = detailFor(rules[0], [], rules);
+  const cases = [
+    undefined,
+    { ref_name: { include: [], exclude: [] } },
+    { ref_name: { include: ['refs/heads/dev'], exclude: [] } },
+    { ref_name: { include: ['~ALL'], exclude: ['refs/heads/main'] } },
+    { ref_name: { include: ['refs/heads/main'], exclude: ['~ALL'] } },
+    { ref_name: { include: [true], exclude: [] } },
+    { ref_name: { include: ['refs/heads/main'] } },
+    { ref_name: { include: [' '], exclude: [] } },
+  ];
+  for (const conditions of cases) {
+    for (const failRound of [1, 2]) {
+      let reads = 0;
+      await assert.rejects(verifyLiveEffectiveRules('fixture-token', async url =>
+        url.includes('/rulesets/42?') ? response(++reads === failRound ? { ...detail, conditions } : detail) :
+          response(rules)), /Ruleset 42 ref conditions/);
+      assert.equal(reads, failRound);
+    }
+  }
+});

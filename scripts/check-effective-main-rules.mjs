@@ -135,6 +135,20 @@ export async function verifyRulesetBypasses(rules, token, fetchImpl = fetch) {
         detail.enforcement !== 'active') {
       throw new Error(`Ruleset ${id} identity or active branch enforcement not confirmed`);
     }
+    // Effective-rule and detail reads are not atomic. Reject a detail that
+    // demonstrably cannot target main even when its rule bodies still match.
+    // Leave GitHub-specific wildcard and default-branch matching to the
+    // effective endpoint; do not approximate Ruby fnmatch locally.
+    const ref = detail.conditions?.ref_name;
+    const validPatterns = (values) => Array.isArray(values) &&
+      values.every(value => typeof value === 'string' && value.trim() === value && value.length > 0);
+    const mainRef = `refs/heads/${BRANCH}`;
+    const isLiteral = (pattern) => pattern.startsWith('refs/') && !/[*?\[\]\\]/.test(pattern);
+    if (!validPatterns(ref?.include) || !validPatterns(ref?.exclude) ||
+        ref.include.length === 0 || ref.exclude.includes(mainRef) || ref.exclude.includes('~ALL') ||
+        (ref.include.every(isLiteral) && !ref.include.includes(mainRef))) {
+      throw new Error(`Ruleset ${id} ref conditions contradict or do not establish main targeting`);
+    }
     // GitHub omits bypass_actors without write access to the ruleset.
     // Never interpret an omitted field as an empty list or escalate CI privileges.
     if (!Array.isArray(detail.bypass_actors) || detail.bypass_actors.length !== 0) {
