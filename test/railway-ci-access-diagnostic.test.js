@@ -275,3 +275,21 @@ test('rejects ambiguous or oversized raw diagnostic JSON without secret reflecti
     assert.ok(requests.every(x => !/mutation/i.test(JSON.parse(x.body).query)));
   }
 });
+
+test('requires completed HTTP 200 reads rather than arbitrary successful 2xx responses', async () => {
+  const scope = status => result({ data: { projectToken: { projectId: production.projectId, environmentId: production.environmentId } } }, status);
+  for (const [responses, stage, count] of [
+    ...[201, 202, 206, 207].map(status => [[result({ data: { variables: {} } }, status), authorized()], 'telegram', 1]),
+    [[authorized(), result({ data: { variables: {} } }, 206)], 'vk', 2],
+    [[denied(), scope(202), authorized(), authorized()], 'telegram', 2],
+    [[denied(), scope(200), result({ data: { variables: {} } }, 206), authorized()], 'telegram', 3],
+    [[result({ errors: [{ message: 'Not Authorized' }] }, 202), scope(200), authorized(), authorized()], 'telegram', 1],
+  ]) {
+    const { fetchImpl, requests } = recorder(responses);
+    const output = await diagnoseRailwayCiAccess({ token: secret, fetchImpl, production });
+    assert.deepEqual(output, { status: 'api_response_unexpected', stage, mutations: 0 });
+    assert.equal(requests.length, count);
+    assert.ok(!JSON.stringify(output).includes(secret));
+    assert.ok(!JSON.stringify(output).includes('private-value-not-for-logs'));
+  }
+});

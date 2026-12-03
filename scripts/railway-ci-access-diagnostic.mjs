@@ -58,6 +58,11 @@ async function queryRailway(fetchImpl, token, headerName, query, variables) {
   if (response.status === 429) return { kind: 'rate_limited' };
   if (response.status >= 500) return { kind: 'server_unavailable' };
   if (response.status === 401 || response.status === 403) return { kind: 'not_authorized' };
+  // A partial, accepted or otherwise non-200 response is not proof of a completed GraphQL read.
+  if (response.status !== 200) {
+    try { Promise.resolve(response.body?.cancel()).catch(() => {}); } catch {}
+    return { kind: 'request_rejected' };
+  }
   let body;
   try {
     body = await readDiagnosticJson(response, signal);
