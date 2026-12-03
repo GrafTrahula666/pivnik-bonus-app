@@ -139,6 +139,7 @@ jobs:
                       type(run['run_attempt']) is int and run['run_attempt'] > 0,
                       'wrong or unsuccessful release run')
               require(job['run_id'] == run['id'] and job['head_sha'] == head and
+                      type(job.get('run_attempt')) is int and job['run_attempt'] == run['run_attempt'] and
                       job['name'] == 'Syntax, tests and dependency audit' and
                       job['status'] == 'completed' and job['conclusion'] == 'success',
                       'required job not successful')
