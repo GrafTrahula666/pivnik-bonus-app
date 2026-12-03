@@ -295,7 +295,7 @@ jobs:
 
           # Archive only manifest-listed fixture bytes, rechecking every digest before upload.
           python3 - <<'PY'
-          import hashlib, io, json, os, tarfile
+          import gzip, hashlib, io, json, os, tarfile
           from pathlib import Path, PurePosixPath
 
           output = Path(os.environ['RUNNER_TEMP']) / (
@@ -312,7 +312,9 @@ jobs:
           archive = output / 'bundle.tar.gz'
           seen = set()
           with archive.open('xb') as stream:
-              with tarfile.open(fileobj=stream, mode='w:gz', format=tarfile.PAX_FORMAT) as bundle:
+              # Keep the verified fixture archive independent of the runner clock.
+              with (gzip.GzipFile(filename='', mode='wb', fileobj=stream, mtime=0) as compressed,
+                    tarfile.open(fileobj=compressed, mode='w', format=tarfile.PAX_FORMAT) as bundle):
                   for entry in manifest['files']:
                       name = entry['path']
                       parts = PurePosixPath(name).parts
