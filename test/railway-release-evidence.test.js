@@ -260,7 +260,7 @@ test('Railway API adapter issues only scoped read-only GraphQL deployment lookup
       assert.match(request.query, /deployment\(id: \$id\)/);
       assert.match(request.query, /canRollback/);
       assert.equal(request.variables.id, railwayId);
-      return { ok: true, json: async () => ({ data: { deployment: {
+      return { ok: true, status: 200, json: async () => ({ data: { deployment: {
         id: railwayId, serviceId: railwayScope.serviceId,
         environmentId: railwayScope.environmentId, status: 'SUCCESS',
         meta: { commitHash: sha }, createdAt: '2026-11-09T14:10:00Z',
@@ -293,8 +293,8 @@ test('Railway API adapter rejects missing token, wrong scope and malformed IDs',
 test('Railway API adapter fails closed on HTTP, GraphQL and missing record errors', async () => {
   for (const response of [
     { ok: false, status: 401 },
-    { ok: true, json: async () => ({ errors: [{ message: 'unauthorized' }] }) },
-    { ok: true, json: async () => ({ data: { deployment: null } }) },
+    { ok: true, status: 200, json: async () => ({ errors: [{ message: 'unauthorized' }] }) },
+    { ok: true, status: 200, json: async () => ({ data: { deployment: null } }) },
   ]) {
     const lookupDeployment = createRailwayDeploymentLookup({
       token: 'test-token', fetchImpl: async () => response,
@@ -307,10 +307,10 @@ test('Railway API adapter fails closed on HTTP, GraphQL and missing record error
 test('Railway API adapter fails closed on network rejection, invalid JSON and malformed GraphQL envelope', async () => {
   const cases = [
     async () => { throw new Error('network unavailable'); },
-    async () => ({ ok: true, json: async () => { throw new SyntaxError('invalid JSON'); } }),
-    async () => ({ ok: true, json: async () => null }),
-    async () => ({ ok: true, json: async () => ({ data: null }) }),
-    async () => ({ ok: true, json: async () => ({ data: { deployment: 'not-an-object' } }) }),
+    async () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError('invalid JSON'); } }),
+    async () => ({ ok: true, status: 200, json: async () => null }),
+    async () => ({ ok: true, status: 200, json: async () => ({ data: null }) }),
+    async () => ({ ok: true, status: 200, json: async () => ({ data: { deployment: 'not-an-object' } }) }),
   ];
   for (const fetchImpl of cases) {
     const lookupDeployment = createRailwayDeploymentLookup({ token: 'test-token', fetchImpl });
@@ -335,7 +335,7 @@ test('Railway API rejects malformed GraphQL errors and array-shaped records even
   for (const envelope of malformed) {
     const lookupDeployment = createRailwayDeploymentLookup({
       token: 'test-token',
-      fetchImpl: async () => ({ ok: true, json: async () => envelope }),
+      fetchImpl: async () => ({ ok: true, status: 200, json: async () => envelope }),
     });
     await assert.rejects(lookupDeployment(railwayScope),
       /Railway release evidence mismatch/);
@@ -357,7 +357,7 @@ test('Railway GraphQL adapter and release validator reject a successful HTTP res
       const { variables } = JSON.parse(options.body);
       requested.push(variables.id);
       return {
-        ok: true,
+        ok: true, status: 200,
         json: async () => ({ data: { deployment: {
           id: variables.id,
           serviceId: RAILWAY_RELEASE_TARGETS['pivnik-bonus-app'],
@@ -423,7 +423,7 @@ test('active Railway attestation matches BOTH current production deployment IDs'
       if (request.variables.id) {
         const index = ids.indexOf(request.variables.id);
         assert.notEqual(index, -1);
-        return { ok: true, json: async () => ({ data: { deployment: {
+        return { ok: true, status: 200, json: async () => ({ data: { deployment: {
           id: ids[index], serviceId: Object.values(RAILWAY_RELEASE_TARGETS)[index],
           environmentId: RAILWAY_RELEASE_ENVIRONMENT, status: 'SUCCESS',
           meta: { commitHash: sha }, createdAt: '2026-11-09T14:10:00Z',
@@ -436,7 +436,7 @@ test('active Railway attestation matches BOTH current production deployment IDs'
       const index = Object.values(RAILWAY_RELEASE_TARGETS)
         .indexOf(request.variables.input.serviceId);
       assert.notEqual(index, -1);
-      return { ok: true, json: async () => ({ data: { deployments: {
+      return { ok: true, status: 200, json: async () => ({ data: { deployments: {
         edges: [{ node: { id: ids[index], status: 'SUCCESS',
           serviceId: Object.values(RAILWAY_RELEASE_TARGETS)[index],
           environmentId: RAILWAY_RELEASE_ENVIRONMENT,
@@ -489,7 +489,7 @@ test('active deployment GraphQL lookup rejects empty, malformed and ambiguous re
   for (const data of shapes) {
     const lookupDeployment = createRailwayDeploymentLookup({
       token: 'test-token',
-      fetchImpl: async () => ({ ok: true, json: async () => ({ data }) }),
+      fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ data }) }),
     });
     await assert.rejects(lookupDeployment.lookupActiveDeployment(railwayScope),
       /Railway release evidence mismatch/);
@@ -538,7 +538,7 @@ test('active Railway GraphQL read rejects a matching ID with foreign or malforme
   ]) {
     const lookupDeployment = createRailwayDeploymentLookup({
       token: 'test-token',
-      fetchImpl: async () => ({ ok: true, json: async () => ({
+      fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({
         data: { deployments: { edges: [{ node: { ...base, ...override } }] } },
       }) }),
     });
@@ -701,3 +701,35 @@ test('Railway GraphQL rejects ambiguous raw JSON on historical and active reads'
     }
   }
 });
+
+// Both read paths must reject even a valid-shaped payload unless HTTP completed with 200.
+for (const active of [false, true]) {
+  for (const status of [200, 201, 202, 203, 204, 205, 206, 207, 208, 226, 400, 503]) {
+    test(`Railway ${active ? 'active' : 'historical'} evidence requires HTTP 200 (status ${status})`, async () => {
+      const record = {
+        id: railwayId, serviceId: railwayScope.serviceId,
+        environmentId: railwayScope.environmentId, status: 'SUCCESS',
+        meta: { commitHash: sha }, createdAt: '2026-11-09T14:10:00Z',
+      };
+      const data = active
+        ? { deployments: { edges: [{ node: record }] } }
+        : { deployment: record };
+      const response = new Response([204, 205].includes(status) ? null : JSON.stringify({ data }), {
+        status, headers: { 'content-type': 'application/json' },
+      });
+      let calls = 0;
+      const lookup = createRailwayDeploymentLookup({
+        token: 'test-token', fetchImpl: async () => { calls++; return response; },
+      });
+      const read = () => active ? lookup.lookupActiveDeployment(railwayScope) : lookup(railwayScope);
+      if (status === 200) {
+        assert.deepEqual(await read(), record);
+        assert.equal(response.bodyUsed, true);
+      } else {
+        await assert.rejects(read(), /Railway API request failed/);
+        assert.equal(response.bodyUsed, false, 'reject before reading unexpected status body');
+      }
+      assert.equal(calls, 1);
+    });
+  }
+}

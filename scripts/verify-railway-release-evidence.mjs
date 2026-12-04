@@ -250,7 +250,7 @@ async function queryRailwayReadOnly(fetchImpl, token, query, variables) {
     body: JSON.stringify({ query, variables }),
     signal: AbortSignal.timeout(10000),
   });
-  requireEvidence(response?.ok === true, 'Railway API request failed');
+  requireEvidence(response?.ok === true && response.status === 200, 'Railway API request failed');
   const body = await readRailwayGraphqlJson(response);
   requireEvidence(body && typeof body === 'object' && !Array.isArray(body),
     'Railway GraphQL response is invalid');
