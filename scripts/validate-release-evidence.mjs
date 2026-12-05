@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { inflateRawSync } from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import { parseSyntheticJson } from './synthetic-staging-claim.mjs';
-import { verifyRetirementBindingMetadata } from './verify-retirement-binding-metadata.mjs';
+import { verifyRetirementBindingMetadata, verifyRetirementBindingManifest } from './verify-retirement-binding-metadata.mjs';
 
 const SHA = /^[0-9a-f]{40}$/i;
 const HASH = /^[0-9a-f]{64}$/i;
@@ -60,7 +60,7 @@ function crc32(bytes) {
 
 // The dispatch artifact is deliberately tiny and contains exactly one JSON file.
 // Parse only the ZIP subset emitted for this file; reject multi-file/ZIP64 archives.
-function readDispatchZip(input) {
+function readDispatchZip(input, expectedName = 'dispatch.json') {
   const zip = Buffer.from(input);
   demand(zip.length >= 22 && zip.length <= MAX_DISPATCH_ARCHIVE_BYTES,
     'GitHub dispatch artifact ZIP size is outside the allowed range');
@@ -101,7 +101,7 @@ function readDispatchZip(input) {
     centralOffset + 46 + nameLength + extraLength + entryCommentLength === end,
     'GitHub dispatch artifact ZIP central directory has unexpected entries');
   const name = zip.subarray(centralOffset + 46, centralOffset + 46 + nameLength).toString('utf8');
-  demand(name === 'dispatch.json', 'GitHub dispatch artifact ZIP entry must be dispatch.json');
+  demand(name === expectedName, 'GitHub dispatch artifact ZIP entry must be ' + expectedName);
   demand((flags & 0x0001) === 0 && (flags & ~(0x0008 | 0x0800)) === 0 &&
     (method === 0 || method === 8),
     'GitHub dispatch artifact ZIP uses unsupported flags or compression');
@@ -191,6 +191,39 @@ async function readBoundedBody(response, limit) {
   const bytes = Buffer.from(await response.arrayBuffer());
   demand(bytes.length <= limit, 'GitHub dispatch artifact archive exceeds the size limit');
   return bytes;
+}
+
+async function downloadEvidenceArchive(api, artifact, headers, fetchImpl, label) {
+  // Verify the bytes and the payload, not just the artifact's caller-visible name.
+  const archiveUrl = api + '/actions/artifacts/' + artifact.id + '/zip';
+  demand(artifact.archive_download_url === archiveUrl &&
+    /^sha256:[0-9a-f]{64}$/i.test(artifact.digest || ''),
+    'GitHub ' + label + ' artifact archive URL or SHA-256 digest is missing or mismatched');
+  // GitHub returns a 302 to a short-lived Azure Blob URL. Never follow
+  // it with the GitHub Bearer token or send that token to blob storage.
+  const initialArchiveResponse = await fetchImpl(archiveUrl, {
+    headers, redirect: 'manual',
+  });
+  let archiveResponse = initialArchiveResponse;
+  if (initialArchiveResponse?.status === 302) {
+    const location = initialArchiveResponse.headers?.get?.('location');
+    let blobUrl;
+    try { blobUrl = new URL(location); } catch {}
+    demand(blobUrl?.protocol === 'https:' &&
+      !blobUrl.username && !blobUrl.password && !blobUrl.hash &&
+      /^[a-z0-9-]+\.blob\.core\.windows\.net$/i.test(blobUrl.hostname) &&
+      !blobUrl.port,
+      'GitHub ' + label + ' artifact redirect target is not trusted Azure Blob HTTPS');
+    // The signed URL authorizes the second request; no GitHub token or
+    // automatic further redirects are allowed at the storage endpoint.
+    archiveResponse = await fetchImpl(blobUrl.href, { redirect: 'error' });
+  }
+  demand(archiveResponse?.ok, 'GitHub ' + label + ' artifact download failed for artifactId ' + artifact.id);
+  const archive = await readBoundedBody(archiveResponse, MAX_DISPATCH_ARCHIVE_BYTES);
+  const archiveSha = createHash('sha256').update(archive).digest('hex');
+  demand(archiveSha === artifact.digest.slice(7).toLowerCase(),
+    'GitHub ' + label + ' artifact archive SHA-256 mismatch');
+  return archive;
 }
 
 function verifyDispatchJson(bytes, run, check, releaseSha) {
@@ -567,35 +600,7 @@ export async function verifyGithubRuns(data, { fetchImpl, token } = {}) {
         Date.parse(dispatchArtifact.created_at) <= Date.parse(check.completedAt),
         'GitHub original production dispatch attestation artifact identity or chronology mismatch');
 
-      // Verify the bytes and the payload, not just the artifact's caller-visible name.
-      const archiveUrl = api + '/actions/artifacts/' + dispatchArtifact.id + '/zip';
-      demand(dispatchArtifact.archive_download_url === archiveUrl &&
-        /^sha256:[0-9a-f]{64}$/i.test(dispatchArtifact.digest || ''),
-        'GitHub dispatch artifact archive URL or SHA-256 digest is missing or mismatched');
-      // GitHub returns a 302 to a short-lived Azure Blob URL. Never follow
-      // it with the GitHub Bearer token or send that token to blob storage.
-      const initialArchiveResponse = await fetchImpl(archiveUrl, {
-        headers, redirect: 'manual',
-      });
-      let archiveResponse = initialArchiveResponse;
-      if (initialArchiveResponse?.status === 302) {
-        const location = initialArchiveResponse.headers?.get?.('location');
-        let blobUrl;
-        try { blobUrl = new URL(location); } catch {}
-        demand(blobUrl?.protocol === 'https:' &&
-          !blobUrl.username && !blobUrl.password && !blobUrl.hash &&
-          /^[a-z0-9-]+\.blob\.core\.windows\.net$/i.test(blobUrl.hostname) &&
-          !blobUrl.port,
-          'GitHub dispatch artifact redirect target is not trusted Azure Blob HTTPS');
-        // The signed URL authorizes the second request; no GitHub token or
-        // automatic further redirects are allowed at the storage endpoint.
-        archiveResponse = await fetchImpl(blobUrl.href, { redirect: 'error' });
-      }
-      demand(archiveResponse?.ok, 'GitHub dispatch artifact download failed for artifactId ' + dispatchArtifact.id);
-      const archive = await readBoundedBody(archiveResponse, MAX_DISPATCH_ARCHIVE_BYTES);
-      const archiveSha = createHash('sha256').update(archive).digest('hex');
-      demand(archiveSha === dispatchArtifact.digest.slice(7).toLowerCase(),
-        'GitHub dispatch artifact archive SHA-256 mismatch');
+      const archive = await downloadEvidenceArchive(api, dispatchArtifact, headers, fetchImpl, 'dispatch');
       const dispatchBytes = readDispatchZip(archive);
       verifyDispatchJson(dispatchBytes, run, check, data.releaseSha);
       // A self-attested approval timestamp must not postdate the real GitHub
@@ -666,8 +671,19 @@ export async function verifyGithubRuns(data, { fetchImpl, token } = {}) {
         rules.number < preflight.number,
         'GitHub effective main rules preflight not verified');
       // A green run without its mandatory retirement evidence is not complete.
-      // This verifies API metadata and job chronology, not the binding ZIP bytes.
       verifyRetirementBindingMetadata(artifactsData.artifacts, run, releaseJob, rules.number);
+      const bindingArtifact = artifactsData.artifacts.find(item =>
+        item.name === 'runtime-retirement-binding-' + run.id + '-' + run.run_attempt);
+      const bindingArchive = await downloadEvidenceArchive(api, bindingArtifact, headers, fetchImpl, 'retirement binding');
+      demand(bindingArchive.length === bindingArtifact.size_in_bytes,
+        'GitHub retirement binding archive size mismatch');
+      let bindingManifest;
+      try {
+        bindingManifest = parseSyntheticJson(readDispatchZip(bindingArchive, 'manifest.json'), MAX_DISPATCH_JSON_BYTES);
+      } catch {
+        demand(false, 'GitHub retirement binding manifest ZIP or JSON invalid');
+      }
+      verifyRetirementBindingManifest(bindingManifest, artifactsData.artifacts, run, releaseJob);
       // The mandatory order is owned by this validator, not by the JSON object's
       // caller-controlled key insertion order. Reordering the manifest must not
       // conceal smoke steps executed before deployment.

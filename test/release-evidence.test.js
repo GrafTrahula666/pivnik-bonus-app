@@ -127,8 +127,8 @@ function retirementSteps() {
     conclusion: 'success', started_at: ts(i * 3 + 1), completed_at: ts(i * 3 + 3) }));
 }
 
-function retirementArtifacts() {
-  return ['audit', 'binding'].map((type, i) => ({
+function retirementArtifacts({ payload = {}, archiveBytes, zipName = 'manifest.json' } = {}) {
+  const artifacts = ['audit', 'binding'].map((type, i) => ({
     id: 9002 + i, name: 'runtime-retirement-' + type + '-12345-1',
     size_in_bytes: 1000, digest: 'sha256:' + 'c'.repeat(64), expired: false,
     archive_download_url: 'https://api.github.com/repos/GrafTrahula666/pivnik-bonus-app/actions/artifacts/' + (9002 + i) + '/zip',
@@ -136,6 +136,32 @@ function retirementArtifacts() {
     updated_at: i ? '2026-11-09T14:06:11Z' : '2026-11-09T14:06:05Z',
     workflow_run: { id: 12345, repository_id: 1304466389, head_branch: 'main', head_sha: SHA },
   }));
+  const [audit, binding] = artifacts;
+  const manifest = {
+    schemaVersion: 1, kind: 'runtime-retirement-artifact-binding', releaseAuthorization: false,
+    repository: 'GrafTrahula666/pivnik-bonus-app', repositoryId: 1304466389,
+    event: 'workflow_dispatch', ref: 'refs/heads/main', checkoutSha: SHA, headSha: SHA, baseSha: null,
+    runId: 12345, runAttempt: 1, artifactId: audit.id, archiveSha256: audit.digest.slice(7),
+    artifactName: audit.name, archiveSize: audit.size_in_bytes,
+    files: ['canonical', 'materialized'].flatMap(phase => ['json', 'md'].map(ext =>
+      ({ path: 'runtime-retirement-' + phase + '.' + ext, size: 10, sha256: 'e'.repeat(64) }))),
+    jobEvidence: {
+      jobId: 9010, jobName: 'Syntax, tests and dependency audit', jobStartedAt: '2026-11-09T14:05:00Z',
+      uploadStepNumber: 13, uploadStartedAt: '2026-11-09T14:06:04Z', uploadCompletedAt: '2026-11-09T14:06:06Z',
+      artifactCreatedAt: audit.created_at, artifactUpdatedAt: audit.updated_at,
+    },
+    ...payload,
+  };
+  const archive = archiveBytes ?? zipDispatchFile(Buffer.from(JSON.stringify(manifest)), zipName);
+  binding.size_in_bytes = archive.length;
+  binding.digest = 'sha256:' + createHash('sha256').update(archive).digest('hex');
+  Object.defineProperty(binding, 'archiveBytes', { value: archive });
+  return artifacts;
+}
+
+function bindingResponse(artifacts = retirementArtifacts()) {
+  const binding = artifacts.find(item => item.id === 9003);
+  return binding ? { ok: true, arrayBuffer: async () => binding.archiveBytes } : { ok: false };
 }
 
 function valid() {
@@ -506,6 +532,7 @@ test('authenticated GitHub read verifies required exact-SHA runs and rejects sta
   const artifact = dispatchArtifact();
   const responseFor = (url, options) => {
     calls.push({ url, options });
+    if (url.endsWith('/actions/artifacts/9003/zip')) return bindingResponse();
     if (url.endsWith('/actions/artifacts/9001/zip')) return {
       ok: true, arrayBuffer: async () => artifact.archiveBytes,
     };
@@ -527,7 +554,7 @@ test('authenticated GitHub read verifies required exact-SHA runs and rejects sta
     if (url.endsWith('/12345/jobs?per_page=100')) {
       return { ok: true, json: async () => ({
         total_count: 1,
-        jobs: [{ name: 'Syntax, tests and dependency audit', head_sha: SHA,
+        jobs: [{ id: 9010, name: 'Syntax, tests and dependency audit', head_sha: SHA,
           run_id: 12345, run_attempt: 1, status: 'completed', conclusion: 'success',
           started_at: '2026-11-09T14:05:00Z', completed_at: '2026-11-09T14:45:00Z', steps: [
             ...retirementSteps(),
@@ -560,6 +587,38 @@ test('authenticated GitHub read verifies required exact-SHA runs and rejects sta
     await assert.rejects(verifyGithubRuns(valid(), { token: 'test-token', fetchImpl: missingBinding }),
       /GitHub retirement binding artifact missing, ambiguous or identity mismatch/);
   }
+  // Recompute the binding ZIP digest so metadata passes; payload must still fail closed.
+  for (const payload of [
+    { headSha: ROLLBACK_SHA }, { checkoutSha: ROLLBACK_SHA }, { runAttempt: 2 },
+    { runId: 999 }, { artifactId: 9009 }, { archiveSha256: 'f'.repeat(64) },
+    { archiveSize: 999 }, { releaseAuthorization: true }, { event: 'pull_request' },
+    { files: [] }, { jobEvidence: {} },
+  ]) {
+    const records = retirementArtifacts({ payload });
+    const forged = async (url, opts) => url.endsWith('/12345/artifacts?per_page=100')
+      ? { ok: true, json: async () => ({ total_count: 3, artifacts: [artifact, ...records] }) }
+      : url.endsWith('/actions/artifacts/9003/zip') ? bindingResponse(records) : responseFor(url, opts);
+    await assert.rejects(verifyGithubRuns(valid(), { token: 'test-token', fetchImpl: forged }),
+      /GitHub retirement binding manifest/);
+  }
+  for (const records of [
+    retirementArtifacts({ zipName: 'other.json' }),
+    retirementArtifacts({ archiveBytes: zipDispatchFile(Buffer.from('{"schemaVersion":1,"schemaVersion":1}'), 'manifest.json') }),
+  ]) {
+    const forged = async (url, opts) => url.endsWith('/12345/artifacts?per_page=100')
+      ? { ok: true, json: async () => ({ total_count: 3, artifacts: [artifact, ...records] }) }
+      : url.endsWith('/actions/artifacts/9003/zip') ? bindingResponse(records) : responseFor(url, opts);
+    await assert.rejects(verifyGithubRuns(valid(), { token: 'test-token', fetchImpl: forged }),
+      /GitHub retirement binding manifest ZIP or JSON invalid/);
+  }
+  await assert.rejects(verifyGithubRuns(valid(), { token: 'test-token',
+    fetchImpl: async (url, opts) => url.endsWith('/actions/artifacts/9003/zip')
+      ? { ok: true, arrayBuffer: async () => Buffer.from('tampered') } : responseFor(url, opts) }),
+    /GitHub retirement binding artifact archive SHA-256 mismatch/);
+  await assert.rejects(verifyGithubRuns(valid(), { token: 'test-token',
+    fetchImpl: async (url, opts) => url.endsWith('/actions/artifacts/9003/zip')
+      ? { ok: false, status: 404 } : responseFor(url, opts) }),
+    /GitHub retirement binding artifact download failed/);
   const unrelatedVkFetch = async (url, opts) => {
     const result = responseFor(url, opts);
     if (!url.endsWith('/actions/runs/12346')) return result;
@@ -1085,6 +1144,7 @@ test('GitHub Jobs API must prove all mandatory production steps completed succes
       if (failArtifacts) return { ok: false, status: 403 };
       return { ok: true, json: async () => ({ total_count: artifactTotalCount, artifacts }) };
     }
+    if (url.endsWith('/actions/artifacts/9003/zip')) return bindingResponse(artifacts);
     if (url.endsWith('/actions/artifacts/9001/zip')) return {
       ok: true, arrayBuffer: async () => artifacts[0]?.archiveBytes,
     };
@@ -1093,7 +1153,7 @@ test('GitHub Jobs API must prove all mandatory production steps completed succes
       const names = stepNames;
       return { ok: true, json: async () => ({
         total_count: duplicateCanonicalJob ? 2 : totalCount,
-        jobs: [{ name: jobName, head_sha: jobHeadSha,
+        jobs: [{ id: 9010, name: jobName, head_sha: jobHeadSha,
           run_id: jobRunId, run_attempt: jobAttempt, status: jobStatus,
           conclusion: jobConclusion, started_at: '2026-11-09T14:05:00Z', completed_at: jobCompletedAt, steps: [
           ...retirementSteps(),
@@ -1237,6 +1297,7 @@ test('live GitHub approval is independent, current, exact-SHA and fail-closed', 
     if (url.endsWith('/12345/artifacts?per_page=100')) {
       return { ok: true, json: async () => ({ total_count: 3, artifacts: [dispatchArtifact(), ...retirementArtifacts()] }) };
     }
+    if (url.endsWith('/actions/artifacts/9003/zip')) return bindingResponse();
     if (url.endsWith('/actions/artifacts/9001/zip')) {
       const artifact = dispatchArtifact();
       return { ok: true, arrayBuffer: async () => artifact.archiveBytes };
@@ -1245,7 +1306,7 @@ test('live GitHub approval is independent, current, exact-SHA and fail-closed', 
       return { ok: true, json: async () => ({
         total_count: 1,
         jobs: [{
-          name: 'Syntax, tests and dependency audit', head_sha: SHA,
+          id: 9010, name: 'Syntax, tests and dependency audit', head_sha: SHA,
           run_id: 12345, run_attempt: 1, status: 'completed', conclusion: 'success',
           started_at: '2026-11-09T14:05:00Z', completed_at: '2026-11-09T14:45:00Z', steps: [
             ...retirementSteps(),
