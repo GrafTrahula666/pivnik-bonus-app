@@ -42,8 +42,10 @@ test('production release requires an explicit manual dispatch on exact main SHA'
     for (const clause of required) assert.ok(step.includes(clause), `${name}: missing ${clause}`);
     assert.ok(!step.includes("if: github.event_name == 'push'"), `${name}: push auto-deploy not allowed`);
     if (name === 'Deploy exact commit and verify both production services') {
-      assert.ok(step.includes('git ls-remote --heads origin main'), 'must verify latest main immediately before deploy');
+      assert.ok(step.includes('git ls-remote --exit-code --heads origin refs/heads/main'), 'must verify latest main immediately before deploy');
       assert.ok(step.includes('"$current_main" != "$RELEASE_COMMIT_SHA"'), 'must fail closed when main changed');
+      assert.ok(step.includes('git rev-parse --verify HEAD'), 'must verify checkout HEAD immediately before deploy');
+      assert.ok(step.includes('"$checkout_sha" != "$RELEASE_COMMIT_SHA"'), 'must fail closed when checkout differs');
     }
   }
   const productionSecrets = workflowStep(workflow, 'Verify existing production secrets without changing them');

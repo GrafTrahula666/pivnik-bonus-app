@@ -1,10 +1,6 @@
 name: VK native hosting PRODUCTION deploy
 
 on:
-  workflow_run:
-    workflows: [VK native hosting main parity]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
     inputs:
       confirm:
@@ -14,27 +10,23 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: vk-hosting-production
+  # Share the main release-gate lock: Railway release and VK publish must not overlap.
+  group: release-gate-${{ github.ref }}
+  queue: max
   cancel-in-progress: false
 
 jobs:
   deploy:
-    if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_run' &&
-       github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.head_branch == 'main' &&
-       github.event.workflow_run.head_repository.full_name == github.repository)
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      RELEASE_SHA: ${{ github.sha }}
     steps:
       - name: Check manual release confirmation
-        if: github.event_name == 'workflow_dispatch'
         env:
           RELEASE_CONFIRM: ${{ inputs.confirm }}
         shell: bash
@@ -82,15 +74,139 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          assert_no_match() {
+            local rc
+            if grep "$@"; then
+              echo "::error::Forbidden content in VK bundle or response" >&2
+              return 1
+            else
+              rc=$?
+              if [ "$rc" -ne 1 ]; then
+                echo "::error::Could not verify VK content (grep exit $rc)" >&2
+                return "$rc"
+              fi
+            fi
+            return 0
+          }
           test -f vk-hosting-build/index.html
           test -f vk-hosting-build/app.js
           test -f vk-hosting-build/vk-platform.js
           test -f vk-hosting-build/vendor/vk-bridge.js
           grep -q 'https://139.100.238.159.nip.io' vk-hosting-build/index.html
           grep -q 'resolveGatewayInput' vk-hosting-build/vk-platform.js
-          ! grep -q 'up.railway.app' vk-hosting-build/index.html
-          ! grep -q 'vercel.app' vk-hosting-build/index.html
-          ! grep -q 'telegram.org/js/telegram-web-app.js' vk-hosting-build/index.html
+          assert_no_match -q 'up.railway.app' vk-hosting-build/index.html
+          assert_no_match -q 'vercel.app' vk-hosting-build/index.html
+          assert_no_match -q 'telegram.org/js/telegram-web-app.js' vk-hosting-build/index.html
+
+      - name: Verify the approved PIVNIK release for this SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          const { GITHUB_API_URL, GITHUB_REPOSITORY, GH_TOKEN, RELEASE_SHA } = process.env;
+          const params = new URLSearchParams({
+            branch: 'main', event: 'workflow_dispatch', head_sha: RELEASE_SHA, per_page: '1',
+          });
+          const url = `${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/workflows/release-gate.yml/runs?${params}`;
+          async function getJson(url) {
+            const response = await fetch(url, {
+              headers: { authorization: `Bearer ${GH_TOKEN}`, accept: 'application/vnd.github+json' },
+              // GitHub evidence must never be silently taken from a redirected host.
+              redirect: 'error',
+              signal: AbortSignal.timeout(15_000),
+            });
+            if (!response.ok) throw new Error(`Cannot verify PIVNIK release (HTTP ${response.status}).`);
+            return response.json();
+          }
+          async function readApprovedRun() {
+            const { workflow_runs: runs } = await getJson(url);
+            if (!Array.isArray(runs) || runs.length !== 1) {
+              throw new Error('Missing or ambiguous PIVNIK release run evidence.');
+            }
+            const [run] = runs;
+            if (run?.head_sha !== RELEASE_SHA || run?.head_branch !== 'main' ||
+                run?.event !== 'workflow_dispatch' || run?.status !== 'completed' ||
+                run?.repository?.full_name !== GITHUB_REPOSITORY ||
+                run?.path !== '.github/workflows/release-gate.yml' ||
+                run?.conclusion !== 'success' || !Number.isSafeInteger(run?.run_attempt) ||
+                run.run_attempt < 1 || !Number.isSafeInteger(run?.id) || run.id < 1) {
+              throw new Error('VK publishing requires a successful manually approved PIVNIK release for this SHA.');
+            }
+            return run;
+          }
+          const run = await readApprovedRun();
+          const jobsUrl = `${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`;
+          const { total_count: totalJobs, jobs } = await getJson(`${jobsUrl}?per_page=100`);
+          if (!Number.isSafeInteger(totalJobs) || totalJobs < 1 || totalJobs > 100 ||
+              !Array.isArray(jobs) || jobs.length !== totalJobs) {
+            throw new Error('Incomplete PIVNIK release job evidence.');
+          }
+          const matchingJobs = jobs.filter(job => job.name === 'Syntax, tests and dependency audit');
+          if (matchingJobs.length !== 1) {
+            throw new Error('Expected exactly one canonical PIVNIK release job.');
+          }
+          const release = matchingJobs.find(job =>
+            job.status === 'completed' && job.conclusion === 'success' && job.head_sha === RELEASE_SHA &&
+            job.run_id === run.id && job.run_attempt === run.run_attempt);
+          const requiredSteps = [
+            'Record manual dispatch inputs for release evidence',
+            'Upload manual dispatch evidence',
+            'Verify effective main branch rules before production release',
+            'Verify existing production secrets without changing them',
+            'Deploy exact commit and verify both production services',
+            'Probe production documents and public endpoints',
+            'Verify separate Telegram and VK production accounts',
+            'Verify signed Telegram and VK production sessions',
+          ];
+          const orderedSteps = requiredSteps.map(name => {
+            const found = release?.steps?.filter(step => step.name === name);
+            return found?.length === 1 ? found[0] : null;
+          });
+          if (orderedSteps.some((step, index) =>
+            !step || step.status !== 'completed' || step.conclusion !== 'success' ||
+            !Number.isSafeInteger(step.number) || step.number < 1 ||
+            (index > 0 && (!orderedSteps[index - 1] ||
+              step.number <= orderedSteps[index - 1].number)))) {
+            throw new Error('The approved run must have deployed and verified this SHA in order.');
+          }
+          // Require the immutable dispatch artifact for this exact run attempt.
+          // Metadata and the actual immutable archive must both match.
+          const artifactName = `release-dispatch-${run.id}-${run.run_attempt}-DEPLOY_PIVNIK_PRODUCTION-${RELEASE_SHA}`;
+          const artifactParams = new URLSearchParams({ name: artifactName, per_page: '100' });
+          const artifactUrl = `${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${run.id}/artifacts?${artifactParams}`;
+          const { total_count: totalArtifacts, artifacts } = await getJson(artifactUrl);
+          if (totalArtifacts !== 1 || !Array.isArray(artifacts) || artifacts.length !== 1) {
+            throw new Error('Missing or ambiguous manual release dispatch artifact.');
+          }
+          const [artifact] = artifacts;
+          const repositoryId = run.repository.id;
+          if (artifact?.name !== artifactName || artifact?.expired !== false ||
+              !Number.isSafeInteger(artifact?.id) || artifact.id < 1 ||
+              !Number.isSafeInteger(artifact?.size_in_bytes) || artifact.size_in_bytes < 1 ||
+              artifact.size_in_bytes > 65_536 ||
+              typeof artifact?.digest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(artifact.digest) ||
+              !Number.isSafeInteger(repositoryId) || repositoryId < 1 ||
+              artifact?.workflow_run?.id !== run.id ||
+              artifact.workflow_run.repository_id !== repositoryId ||
+              artifact.workflow_run.head_repository_id !== repositoryId ||
+              artifact.workflow_run.head_branch !== 'main' || artifact.workflow_run.head_sha !== RELEASE_SHA) {
+            throw new Error('Invalid manual release dispatch artifact metadata.');
+          }
+          const { pathToFileURL } = await import('node:url');
+          const { resolve } = await import('node:path');
+          const { verifyDispatchArtifact } = await import(pathToFileURL(resolve(process.cwd(),
+            'scripts/verify-vk-release-dispatch.mjs')).href);
+          await verifyDispatchArtifact({ fetch, apiUrl: GITHUB_API_URL, repository: GITHUB_REPOSITORY,
+            token: GH_TOKEN, artifact, run, sha: RELEASE_SHA });
+          // Re-read the latest matching dispatch after its immutable job attempt.
+          // A new run or rerun may have invalidated the earlier approval.
+          const current = await readApprovedRun();
+          if (current.id !== run.id || current.run_attempt !== run.run_attempt) {
+            throw new Error('PIVNIK release evidence changed during verification.');
+          }
+          console.log(`Verified PIVNIK release run ${run.id} for ${RELEASE_SHA}.`);
+          NODE
 
       - name: Deploy to VK Mini Apps production Hosting
         id: deploy
@@ -126,6 +242,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          assert_no_match() {
+            local rc
+            if grep "$@"; then
+              echo "::error::Forbidden content in VK bundle or response" >&2
+              return 1
+            else
+              rc=$?
+              if [ "$rc" -ne 1 ]; then
+                echo "::error::Could not verify VK content (grep exit $rc)" >&2
+                return "$rc"
+              fi
+            fi
+            return 0
+          }
           target="$MOBILE_URL"
           [ -n "$target" ] || target="$WEB_URL"
           [ -n "$target" ] || target="$MVK_URL"
@@ -153,8 +283,9 @@ jobs:
 
           grep -Eiq '^content-type:[[:space:]]*text/html([;[:space:]]|$)' "$dir/index.headers"
           grep -q 'https://139.100.238.159.nip.io' "$dir/index.html"
-          ! grep -q 'up.railway.app' "$dir/index.html"
-          ! grep -q 'telegram.org/js/telegram-web-app.js' "$dir/index.html"
+          assert_no_match -q 'up.railway.app' "$dir/index.html"
+          assert_no_match -q 'telegram.org/js/telegram-web-app.js' "$dir/index.html"
+          cmp -s vk-hosting-build/index.html "$dir/index.html" || { echo '::error::VK readback differs: index.html' >&2; exit 1; }
 
           fetch() {
             curl --fail --silent --show-error --location               --retry 4 --retry-delay 2 --retry-all-errors               --connect-timeout 10 --max-time 30               --dump-header "$3" --output "$2" "$1"
@@ -164,7 +295,8 @@ jobs:
             safe="${asset//\//_}"
             fetch "$base/$asset" "$dir/$safe" "$dir/$safe.headers"
             test -s "$dir/$safe"
-            ! grep -Eiq '<!doctype[[:space:]]+html|<html([[:space:]>])' "$dir/$safe"
+            cmp -s "vk-hosting-build/$asset" "$dir/$safe" || { echo "::error::VK readback differs: $asset" >&2; exit 1; }
+            assert_no_match -Eiq '<!doctype[[:space:]]+html|<html([[:space:]>])' "$dir/$safe"
           done
 
           cors="$dir/cors.headers"
