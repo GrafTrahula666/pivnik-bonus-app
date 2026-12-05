@@ -203,6 +203,21 @@ jobs:
             'scripts/verify-vk-release-dispatch.mjs')).href);
           await verifyDispatchArtifact({ fetch, apiUrl: GITHUB_API_URL, repository: GITHUB_REPOSITORY,
             token: GH_TOKEN, artifact, run, sha: RELEASE_SHA });
+          // Green upload steps are not enough: authenticate both retirement archives.
+          const api = `${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}`;
+          const retirement = await getJson(`${api}/actions/runs/${run.id}/artifacts?per_page=100`);
+          if (!Number.isSafeInteger(retirement.total_count) || retirement.total_count < 2 ||
+              retirement.total_count > 100 || !Array.isArray(retirement.artifacts) ||
+              retirement.artifacts.length !== retirement.total_count) {
+            throw new Error('Incomplete PIVNIK retirement artifact evidence.');
+          }
+          const { verifyGithubRetirementArchives } = await import(pathToFileURL(resolve(process.cwd(),
+            'scripts/validate-release-evidence.mjs')).href);
+          const retirementSignal = AbortSignal.timeout(30_000);
+          await verifyGithubRetirementArchives({ artifacts: retirement.artifacts, run, job: release,
+            rulesStepNumber: orderedSteps[6].number, api,
+            headers: { authorization: `Bearer ${GH_TOKEN}`, accept: 'application/vnd.github+json' },
+            fetchImpl: (url, options) => fetch(url, { ...options, signal: retirementSignal }) });
           // Re-read the latest matching dispatch after its immutable job attempt.
           // A new run or rerun may have invalidated the earlier approval.
           const current = await readApprovedRun();

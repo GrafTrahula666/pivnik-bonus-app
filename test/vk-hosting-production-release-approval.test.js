@@ -29,9 +29,88 @@ function approvedRun(overrides = {}) {
   };
 }
 
+function retirementSteps() {
+  const names = ['Validate complete runtime retirement audit evidence',
+    'Upload runtime retirement audit evidence',
+    'Verify uploaded runtime retirement artifact identity and bytes',
+    'Upload runtime retirement artifact binding evidence'];
+  const ts = s => '2026-11-09T14:06:' + String(s).padStart(2, '0') + 'Z';
+  return names.map((name, i) => ({ name, number: 12 + i, status: 'completed',
+    conclusion: 'success', started_at: ts(i * 3 + 1), completed_at: ts(i * 3 + 3) }));
+}
+
+function zipRetirementReports(reports) {
+  const locals = [], centrals = [];
+  let offset = 0;
+  for (const [name, bytes] of reports) {
+    const single = storedDispatch(bytes, name);
+    const end = single.length - 22;
+    const centralOffset = single.readUInt32LE(end + 16);
+    const local = single.subarray(0, centralOffset);
+    const central = Buffer.from(single.subarray(centralOffset, end));
+    central.writeUInt32LE(offset, 42);
+    locals.push(local); centrals.push(central);
+    offset += local.length;
+  }
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(reports.length, 8);
+  end.writeUInt16LE(reports.length, 10);
+  end.writeUInt32LE(centrals.reduce((sum, entry) => sum + entry.length, 0), 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, ...centrals, end]);
+}
+
+function retirementArtifacts({ payload = {}, archiveBytes, zipName = 'manifest.json', reportFault } = {}) {
+  const artifacts = ['audit', 'binding'].map((type, i) => ({
+    id: 9002 + i, name: 'runtime-retirement-' + type + '-42001-3',
+    size_in_bytes: 1000, digest: 'sha256:' + 'c'.repeat(64), expired: false,
+    archive_download_url: 'https://api.github.com/repos/GrafTrahula666/pivnik-bonus-app/actions/artifacts/' + (9002 + i) + '/zip',
+    created_at: i ? '2026-11-09T14:06:11Z' : '2026-11-09T14:06:05Z',
+    updated_at: i ? '2026-11-09T14:06:11Z' : '2026-11-09T14:06:05Z',
+    workflow_run: { id: 42001, repository_id: 1304466389, head_branch: 'main', head_sha: SHA },
+  }));
+  const [audit, binding] = artifacts;
+  const reports = ['canonical', 'materialized'].flatMap(phase => ['json', 'md'].map(ext =>
+    ['runtime-retirement-' + phase + '.' + ext, Buffer.from('report ' + phase + '.' + ext)]));
+  const files = reports.map(([path, bytes]) =>
+    ({ path, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }));
+  if (reportFault === 'hash') files[0].sha256 = '0'.repeat(64);
+  if (reportFault === 'size') files[0].size++;
+  const actualReports = reportFault === 'missing' ? reports.slice(1)
+    : reportFault === 'extra' ? [...reports, ['extra.txt', Buffer.from('extra')]]
+    : reportFault === 'changed' ? reports.map(([name, bytes], i) =>
+      [name, i ? bytes : Buffer.concat([Buffer.from('X'), bytes.subarray(1)])])
+    : reports;
+  const auditArchive = zipRetirementReports(actualReports);
+  audit.size_in_bytes = auditArchive.length;
+  audit.digest = 'sha256:' + createHash('sha256').update(auditArchive).digest('hex');
+  Object.defineProperty(audit, 'archiveBytes', { value: auditArchive });
+  const manifest = {
+    schemaVersion: 1, kind: 'runtime-retirement-artifact-binding', releaseAuthorization: false,
+    repository: 'GrafTrahula666/pivnik-bonus-app', repositoryId: 1304466389,
+    event: 'workflow_dispatch', ref: 'refs/heads/main', checkoutSha: SHA, headSha: SHA, baseSha: null,
+    runId: 42001, runAttempt: 3, artifactId: audit.id, archiveSha256: audit.digest.slice(7),
+    artifactName: audit.name, archiveSize: audit.size_in_bytes,
+    files,
+    jobEvidence: {
+      jobId: 9010, jobName: 'Syntax, tests and dependency audit', jobStartedAt: '2026-11-09T14:05:00Z',
+      uploadStepNumber: 13, uploadStartedAt: '2026-11-09T14:06:04Z', uploadCompletedAt: '2026-11-09T14:06:06Z',
+      artifactCreatedAt: audit.created_at, artifactUpdatedAt: audit.updated_at,
+    },
+    ...payload,
+  };
+  const archive = archiveBytes ?? storedDispatch(Buffer.from(JSON.stringify(manifest)), zipName);
+  binding.size_in_bytes = archive.length;
+  binding.digest = 'sha256:' + createHash('sha256').update(archive).digest('hex');
+  Object.defineProperty(binding, 'archiveBytes', { value: archive });
+  return artifacts;
+}
+
 function approvedJobs(overrides = {}) {
   return [{
     name: 'Syntax, tests and dependency audit', status: 'completed', conclusion: 'success',
+    id: 9010, started_at: '2026-11-09T14:05:00Z', completed_at: '2026-11-09T14:45:00Z',
     head_sha: SHA, run_id: 42001, run_attempt: 3,
     steps: [
       { number: 21, name: 'Verify effective main branch rules before production release', status: 'completed', conclusion: 'success' },
@@ -42,10 +121,7 @@ function approvedJobs(overrides = {}) {
       { number: 26, name: 'Verify signed Telegram and VK production sessions', status: 'completed', conclusion: 'success' },
       { number: 3, name: 'Record manual dispatch inputs for release evidence', status: 'completed', conclusion: 'success' },
       { number: 4, name: 'Upload manual dispatch evidence', status: 'completed', conclusion: 'success' },
-      { number: 12, name: 'Validate complete runtime retirement audit evidence', status: 'completed', conclusion: 'success' },
-      { number: 13, name: 'Upload runtime retirement audit evidence', status: 'completed', conclusion: 'success' },
-      { number: 14, name: 'Verify uploaded runtime retirement artifact identity and bytes', status: 'completed', conclusion: 'success' },
-      { number: 15, name: 'Upload runtime retirement artifact binding evidence', status: 'completed', conclusion: 'success' },
+      ...retirementSteps(),
     ],
     ...overrides,
   }];
@@ -66,11 +142,12 @@ function approvedArtifact(overrides = {}) {
   };
 }
 
-async function evaluate({ run = approvedRun(), runs = run ? [run] : [], currentRuns = runs, jobs = approvedJobs(), totalJobs = jobs.length, artifacts = [approvedArtifact()], totalArtifacts = artifacts?.length, rejectCall = 0, httpStatus = 403, invalidJsonCall = 0, redirectCall = 0, zip = ZIP, signedUrl = 'https://test.blob.core.windows.net/signed', zipStatus = 302, bodyStatus = 200 } = {}) {
+async function evaluate({ run = approvedRun(), runs = run ? [run] : [], currentRuns = runs, jobs = approvedJobs(), totalJobs = jobs.length, artifacts = [approvedArtifact()], totalArtifacts = artifacts?.length, rejectCall = 0, httpStatus = 403, invalidJsonCall = 0, redirectCall = 0, zip = ZIP, signedUrl = 'https://test.blob.core.windows.net/signed', zipStatus = 302, bodyStatus = 200, retirementRecords = retirementArtifacts(), retirementTotal = retirementRecords?.length, retirementBodyFault = 0 } = {}) {
   const { execute } = await readGuard();
   const calls = [];
   const logs = [];
   const downloadCalls = [];
+  const retirementCalls = [];
   const fetch = async (url, options) => {
     if (String(url).endsWith('/actions/artifacts/51001/zip')) {
       downloadCalls.push({ url: String(url), headers: options?.headers, redirect: options?.redirect });
@@ -79,6 +156,22 @@ async function evaluate({ run = approvedRun(), runs = run ? [run] : [], currentR
     if (String(url) === signedUrl) {
       downloadCalls.push({ url: String(url), headers: options?.headers, redirect: options?.redirect });
       return new Response(zip, { status: bodyStatus });
+    }
+    if (String(url).endsWith('/actions/runs/42001/artifacts?per_page=100')) {
+      retirementCalls.push({ url: String(url), headers: options?.headers, redirect: options?.redirect });
+      return new Response(JSON.stringify({ total_count: retirementTotal, artifacts: retirementRecords }), { status: 200 });
+    }
+    const retirementId = String(url).match(/\/actions\/artifacts\/(900[23])\/zip$/);
+    if (retirementId) {
+      retirementCalls.push({ url: String(url), headers: options?.headers, redirect: options?.redirect });
+      return new Response(null, { status: 302, headers: { location: 'https://test.blob.core.windows.net/retirement-' + retirementId[1] } });
+    }
+    const signedRetirement = String(url).match(/^https:\/\/test\.blob\.core\.windows\.net\/retirement-(900[23])$/);
+    if (signedRetirement) {
+      retirementCalls.push({ url: String(url), headers: options?.headers, redirect: options?.redirect });
+      const id = Number(signedRetirement[1]);
+      const record = retirementRecords.find(item => item.id === id);
+      return new Response(id === retirementBodyFault ? Buffer.from('corrupt') : record.archiveBytes, { status: 200 });
     }
     calls.push({ url: String(url), headers: options?.headers, redirect: options?.redirect });
     // Model fetch redirect:error: redirected evidence must fail before JSON parsing.
@@ -104,7 +197,7 @@ async function evaluate({ run = approvedRun(), runs = run ? [run] : [], currentR
   } catch (cause) {
     error = cause;
   }
-  return { error, calls, logs, downloadCalls };
+  return { error, calls, logs, downloadCalls, retirementCalls };
 }
 
 test('VK production publishing is manual only and requires an exact SHA approval check', async () => {
@@ -572,4 +665,36 @@ test('VK requires the same four retirement evidence stages as the final release 
     }
   }
   assert.equal((await evaluate()).error, undefined);
+});
+
+test('VK independently authenticates both retirement archives before the final approval reread', async () => {
+  const valid = await evaluate();
+  assert.equal(valid.error, undefined);
+  assert.equal(valid.retirementCalls.length, 5);
+  assert.match(valid.retirementCalls[0].url, /\/actions\/runs\/42001\/artifacts\?per_page=100$/);
+  for (const index of [1, 3]) {
+    assert.equal(valid.retirementCalls[index].headers.authorization, 'Bearer mock-token');
+    assert.equal(valid.retirementCalls[index].redirect, 'manual');
+    assert.equal(valid.retirementCalls[index + 1].headers, undefined);
+    assert.equal(valid.retirementCalls[index + 1].redirect, 'error');
+  }
+  for (const arg of [
+    { retirementRecords: [] },
+    { retirementTotal: 101 },
+    { retirementTotal: 3 },
+    { retirementRecords: retirementArtifacts().slice(0, 1) },
+    { retirementRecords: [...retirementArtifacts(), retirementArtifacts()[0]] },
+    { retirementRecords: retirementArtifacts({ payload: { runAttempt: 2 } }) },
+    { retirementRecords: retirementArtifacts({ payload: { releaseAuthorization: true } }) },
+    { retirementRecords: retirementArtifacts({ zipName: 'wrong.json' }) },
+    ...['hash', 'size', 'missing', 'extra', 'changed'].map(reportFault =>
+      ({ retirementRecords: retirementArtifacts({ reportFault }) })),
+    { retirementBodyFault: 9002 },
+    { retirementBodyFault: 9003 },
+  ]) {
+    const result = await evaluate(arg);
+    assert.ok(result.error instanceof Error, JSON.stringify(Object.keys(arg)));
+    assert.equal(result.calls.length, 3, 'must stop before final approval reread');
+    assert.equal(result.logs.length, 0);
+  }
 });

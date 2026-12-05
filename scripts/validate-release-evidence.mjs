@@ -227,6 +227,27 @@ async function downloadEvidenceArchive(api, artifact, headers, fetchImpl, label,
   return archive;
 }
 
+/** Verify authenticated retirement metadata and the actual two archives for an already verified run/job. */
+export async function verifyGithubRetirementArchives({ artifacts, run, job, rulesStepNumber, api, headers, fetchImpl }) {
+  verifyRetirementBindingMetadata(artifacts, run, job, rulesStepNumber);
+  const bindingArtifact = artifacts.find(item =>
+    item.name === 'runtime-retirement-binding-' + run.id + '-' + run.run_attempt);
+  const bindingArchive = await downloadEvidenceArchive(api, bindingArtifact, headers, fetchImpl, 'retirement binding');
+  demand(bindingArchive.length === bindingArtifact.size_in_bytes,
+    'GitHub retirement binding archive size mismatch');
+  let bindingManifest;
+  try {
+    bindingManifest = parseSyntheticJson(readDispatchZip(bindingArchive, 'manifest.json'), MAX_DISPATCH_JSON_BYTES);
+  } catch {
+    demand(false, 'GitHub retirement binding manifest ZIP or JSON invalid');
+  }
+  verifyRetirementBindingManifest(bindingManifest, artifacts, run, job);
+  const auditArtifact = artifacts.find(item =>
+    item.name === 'runtime-retirement-audit-' + run.id + '-' + run.run_attempt);
+  const auditArchive = await downloadEvidenceArchive(api, auditArtifact, headers, fetchImpl, 'retirement audit', 1024 * 1024);
+  verifyRetirementReportArchive(auditArchive, bindingManifest);
+}
+
 function verifyDispatchJson(bytes, run, check, releaseSha) {
   let attestation;
   try {
@@ -672,23 +693,8 @@ export async function verifyGithubRuns(data, { fetchImpl, token } = {}) {
         rules.number < preflight.number,
         'GitHub effective main rules preflight not verified');
       // A green run without its mandatory retirement evidence is not complete.
-      verifyRetirementBindingMetadata(artifactsData.artifacts, run, releaseJob, rules.number);
-      const bindingArtifact = artifactsData.artifacts.find(item =>
-        item.name === 'runtime-retirement-binding-' + run.id + '-' + run.run_attempt);
-      const bindingArchive = await downloadEvidenceArchive(api, bindingArtifact, headers, fetchImpl, 'retirement binding');
-      demand(bindingArchive.length === bindingArtifact.size_in_bytes,
-        'GitHub retirement binding archive size mismatch');
-      let bindingManifest;
-      try {
-        bindingManifest = parseSyntheticJson(readDispatchZip(bindingArchive, 'manifest.json'), MAX_DISPATCH_JSON_BYTES);
-      } catch {
-        demand(false, 'GitHub retirement binding manifest ZIP or JSON invalid');
-      }
-      verifyRetirementBindingManifest(bindingManifest, artifactsData.artifacts, run, releaseJob);
-      const auditArtifact = artifactsData.artifacts.find(item =>
-        item.name === 'runtime-retirement-audit-' + run.id + '-' + run.run_attempt);
-      const auditArchive = await downloadEvidenceArchive(api, auditArtifact, headers, fetchImpl, 'retirement audit', 1024 * 1024);
-      verifyRetirementReportArchive(auditArchive, bindingManifest);
+      await verifyGithubRetirementArchives({ artifacts: artifactsData.artifacts, run, job: releaseJob,
+        rulesStepNumber: rules.number, api, headers, fetchImpl });
       // The mandatory order is owned by this validator, not by the JSON object's
       // caller-controlled key insertion order. Reordering the manifest must not
       // conceal smoke steps executed before deployment.
