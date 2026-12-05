@@ -31,6 +31,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read # Read back this run's mandatory audit artifact; no write permission.
 
 jobs:
   verify:
@@ -150,12 +151,53 @@ jobs:
           python3 -B scripts/validate-runtime-retirement-reports.py artifacts/runtime-retirement package.json
 
       - name: Upload runtime retirement audit evidence
+        id: retirement_audit_upload
         if: always()
         continue-on-error: false
         uses: actions/upload-artifact@v4
         with:
           name: runtime-retirement-audit-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/runtime-retirement/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Verify uploaded runtime retirement artifact identity and bytes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          AUDIT_ARTIFACT_ID: ${{ steps.retirement_audit_upload.outputs.artifact-id }}
+          AUDIT_ARTIFACT_DIGEST: ${{ steps.retirement_audit_upload.outputs.artifact-digest }}
+          AUDIT_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          AUDIT_PR_BASE: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B test/runtime-retirement-artifact-binding.py
+          [[ "$GITHUB_REPOSITORY" == GrafTrahula666/pivnik-bonus-app ]]
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          [[ "$AUDIT_ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$AUDIT_ARTIFACT_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          output="$RUNNER_TEMP/retirement-binding-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir "$output"
+          api="https://api.github.com/repos/$GITHUB_REPOSITORY/actions"
+          name="runtime-retirement-audit-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          # Read only; curl drops Authorization when redirected to a different host.
+          # Never use --location-trusted or print the signed archive URL.
+          request=(--silent --show-error --fail --max-time 60 --max-filesize 1048576
+            --proto '=https' --proto-redir '=https'
+            --header "Authorization: Bearer $GITHUB_TOKEN"
+            --header 'Accept: application/vnd.github+json'
+            --header 'X-GitHub-Api-Version: 2022-11-28')
+          curl -q "${request[@]}" --retry 2 --retry-delay 2 \
+            "$api/runs/$GITHUB_RUN_ID/artifacts?name=$name&per_page=100" --output "$output/listing.json"
+          curl -q "${request[@]}" --location --max-redirs 3 \
+            "$api/artifacts/$AUDIT_ARTIFACT_ID/zip" --output "$output/reports.zip"
+          python3 -B scripts/verify-runtime-retirement-artifact.py \
+            "$output/listing.json" "$output/reports.zip" artifacts/runtime-retirement "$output/manifest.json"
+
+      - name: Upload runtime retirement artifact binding evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtime-retirement-binding-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/retirement-binding-${{ github.run_id }}-${{ github.run_attempt }}/manifest.json
           if-no-files-found: error
           retention-days: 14
 
