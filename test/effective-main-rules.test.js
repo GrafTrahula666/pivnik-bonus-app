@@ -504,3 +504,35 @@ test('live ref conditions: contradictory or malformed targeting fails in either 
     }
   }
 });
+
+/* Both GitHub GET endpoints must return a completed HTTP 200 response.
+ * A valid-shaped partial/accepted response cannot attest main protection. */
+{
+  const rules = protectedMain.map(rule => ({ ...rule, ...provenance(42) }));
+  const detail = detailFor(rules[0], [], rules);
+  const statuses = [201, 202, 203, 204, 205, 206, 207, 208, 226, 403, 503];
+  const replyWithStatus = (url, status) => new Response(
+    [204, 205].includes(status) ? null : JSON.stringify(url.includes('/rulesets/42?') ? detail : rules),
+    { status });
+  test('live rules: all four completed HTTP 200 reads attest only the fixture policy', async () => {
+    let calls = 0;
+    const result = await verifyLiveEffectiveRules('fixture-token', async url => {
+      calls++;
+      return replyWithStatus(url, 200);
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.bypassEvidence, 'verified-empty');
+    assert.equal(calls, 4);
+  });
+  for (const phase of [1, 2, 3, 4]) {
+    test(`live rules: non-200 response at verification phase ${phase} fails closed`, async () => {
+      for (const status of statuses) {
+        let calls = 0;
+        await assert.rejects(verifyLiveEffectiveRules('fixture-token', async url =>
+          replyWithStatus(url, ++calls === phase ? status : 200)),
+        new RegExp(`HTTP ${status}`));
+        assert.equal(calls, phase);
+      }
+    });
+  }
+}

@@ -70,7 +70,7 @@ async function githubRulesGet(token, url, fetchImpl) {
       'X-GitHub-Api-Version': '2022-11-28',
     },
   });
-  if (!response.ok) throw new Error(`GitHub rules request failed: HTTP ${response.status}`);
+  if (response.ok !== true || response.status !== 200) throw new Error(`GitHub rules request failed: HTTP ${response.status}`);
   if (!response.body?.getReader) throw new Error('GitHub rules response body is unreadable');
   const reader = response.body.getReader();
   const chunks = [];
