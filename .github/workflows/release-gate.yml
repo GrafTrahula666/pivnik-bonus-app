@@ -142,6 +142,13 @@ jobs:
           RUNTIME_RETIREMENT_PHASE: materialized
         run: npm run audit:runtime-retirement
 
+      - name: Validate complete runtime retirement audit evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B test/runtime-retirement-report-completeness.py
+          python3 -B scripts/validate-runtime-retirement-reports.py artifacts/runtime-retirement package.json
+
       - name: Upload runtime retirement audit evidence
         if: always()
         continue-on-error: false
