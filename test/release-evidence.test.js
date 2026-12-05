@@ -127,7 +127,29 @@ function retirementSteps() {
     conclusion: 'success', started_at: ts(i * 3 + 1), completed_at: ts(i * 3 + 3) }));
 }
 
-function retirementArtifacts({ payload = {}, archiveBytes, zipName = 'manifest.json' } = {}) {
+function zipRetirementReports(reports) {
+  const locals = [], centrals = [];
+  let offset = 0;
+  for (const [name, bytes] of reports) {
+    const single = zipDispatchFile(bytes, name);
+    const end = single.length - 22;
+    const centralOffset = single.readUInt32LE(end + 16);
+    const local = single.subarray(0, centralOffset);
+    const central = Buffer.from(single.subarray(centralOffset, end));
+    central.writeUInt32LE(offset, 42);
+    locals.push(local); centrals.push(central);
+    offset += local.length;
+  }
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(reports.length, 8);
+  end.writeUInt16LE(reports.length, 10);
+  end.writeUInt32LE(centrals.reduce((sum, entry) => sum + entry.length, 0), 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, ...centrals, end]);
+}
+
+function retirementArtifacts({ payload = {}, archiveBytes, zipName = 'manifest.json', reportFault } = {}) {
   const artifacts = ['audit', 'binding'].map((type, i) => ({
     id: 9002 + i, name: 'runtime-retirement-' + type + '-12345-1',
     size_in_bytes: 1000, digest: 'sha256:' + 'c'.repeat(64), expired: false,
@@ -137,14 +159,28 @@ function retirementArtifacts({ payload = {}, archiveBytes, zipName = 'manifest.j
     workflow_run: { id: 12345, repository_id: 1304466389, head_branch: 'main', head_sha: SHA },
   }));
   const [audit, binding] = artifacts;
+  const reports = ['canonical', 'materialized'].flatMap(phase => ['json', 'md'].map(ext =>
+    ['runtime-retirement-' + phase + '.' + ext, Buffer.from('report ' + phase + '.' + ext)]));
+  const files = reports.map(([path, bytes]) =>
+    ({ path, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }));
+  if (reportFault === 'hash') files[0].sha256 = '0'.repeat(64);
+  if (reportFault === 'size') files[0].size++;
+  const actualReports = reportFault === 'missing' ? reports.slice(1)
+    : reportFault === 'extra' ? [...reports, ['extra.txt', Buffer.from('extra')]]
+    : reportFault === 'changed' ? reports.map(([name, bytes], i) =>
+      [name, i ? bytes : Buffer.concat([Buffer.from('X'), bytes.subarray(1)])])
+    : reports;
+  const auditArchive = zipRetirementReports(actualReports);
+  audit.size_in_bytes = auditArchive.length;
+  audit.digest = 'sha256:' + createHash('sha256').update(auditArchive).digest('hex');
+  Object.defineProperty(audit, 'archiveBytes', { value: auditArchive });
   const manifest = {
     schemaVersion: 1, kind: 'runtime-retirement-artifact-binding', releaseAuthorization: false,
     repository: 'GrafTrahula666/pivnik-bonus-app', repositoryId: 1304466389,
     event: 'workflow_dispatch', ref: 'refs/heads/main', checkoutSha: SHA, headSha: SHA, baseSha: null,
     runId: 12345, runAttempt: 1, artifactId: audit.id, archiveSha256: audit.digest.slice(7),
     artifactName: audit.name, archiveSize: audit.size_in_bytes,
-    files: ['canonical', 'materialized'].flatMap(phase => ['json', 'md'].map(ext =>
-      ({ path: 'runtime-retirement-' + phase + '.' + ext, size: 10, sha256: 'e'.repeat(64) }))),
+    files,
     jobEvidence: {
       jobId: 9010, jobName: 'Syntax, tests and dependency audit', jobStartedAt: '2026-11-09T14:05:00Z',
       uploadStepNumber: 13, uploadStartedAt: '2026-11-09T14:06:04Z', uploadCompletedAt: '2026-11-09T14:06:06Z',
@@ -157,6 +193,11 @@ function retirementArtifacts({ payload = {}, archiveBytes, zipName = 'manifest.j
   binding.digest = 'sha256:' + createHash('sha256').update(archive).digest('hex');
   Object.defineProperty(binding, 'archiveBytes', { value: archive });
   return artifacts;
+}
+
+function auditResponse(artifacts = retirementArtifacts()) {
+  const audit = artifacts.find(item => item.id === 9002);
+  return audit ? { ok: true, arrayBuffer: async () => audit.archiveBytes } : { ok: false };
 }
 
 function bindingResponse(artifacts = retirementArtifacts()) {
@@ -532,6 +573,7 @@ test('authenticated GitHub read verifies required exact-SHA runs and rejects sta
   const artifact = dispatchArtifact();
   const responseFor = (url, options) => {
     calls.push({ url, options });
+    if (url.endsWith('/actions/artifacts/9002/zip')) return auditResponse();
     if (url.endsWith('/actions/artifacts/9003/zip')) return bindingResponse();
     if (url.endsWith('/actions/artifacts/9001/zip')) return {
       ok: true, arrayBuffer: async () => artifact.archiveBytes,
@@ -619,6 +661,24 @@ test('authenticated GitHub read verifies required exact-SHA runs and rejects sta
     fetchImpl: async (url, opts) => url.endsWith('/actions/artifacts/9003/zip')
       ? { ok: false, status: 404 } : responseFor(url, opts) }),
     /GitHub retirement binding artifact download failed/);
+  // Authentic metadata and the binding ZIP digest do not prove individual report bytes.
+  for (const reportFault of ['hash', 'size', 'missing', 'extra', 'changed']) {
+    const records = retirementArtifacts({ reportFault });
+    const forged = async (url, opts) => url.endsWith('/12345/artifacts?per_page=100')
+      ? { ok: true, json: async () => ({ total_count: 3, artifacts: [artifact, ...records] }) }
+      : url.endsWith('/actions/artifacts/9003/zip') ? bindingResponse(records)
+      : url.endsWith('/actions/artifacts/9002/zip') ? auditResponse(records) : responseFor(url, opts);
+    await assert.rejects(verifyGithubRuns(valid(), { token: 'test-token', fetchImpl: forged }),
+      /GitHub retirement audit ZIP/, reportFault);
+  }
+  await assert.rejects(verifyGithubRuns(valid(), { token: 'test-token',
+    fetchImpl: async (url, opts) => url.endsWith('/actions/artifacts/9002/zip')
+      ? { ok: false, status: 404 } : responseFor(url, opts) }),
+    /GitHub retirement audit artifact download failed/);
+  await assert.rejects(verifyGithubRuns(valid(), { token: 'test-token',
+    fetchImpl: async (url, opts) => url.endsWith('/actions/artifacts/9002/zip')
+      ? { ok: true, arrayBuffer: async () => Buffer.from('tampered') } : responseFor(url, opts) }),
+    /GitHub retirement audit artifact archive SHA-256 mismatch/);
   const unrelatedVkFetch = async (url, opts) => {
     const result = responseFor(url, opts);
     if (!url.endsWith('/actions/runs/12346')) return result;
@@ -1144,6 +1204,7 @@ test('GitHub Jobs API must prove all mandatory production steps completed succes
       if (failArtifacts) return { ok: false, status: 403 };
       return { ok: true, json: async () => ({ total_count: artifactTotalCount, artifacts }) };
     }
+    if (url.endsWith('/actions/artifacts/9002/zip')) return auditResponse(artifacts);
     if (url.endsWith('/actions/artifacts/9003/zip')) return bindingResponse(artifacts);
     if (url.endsWith('/actions/artifacts/9001/zip')) return {
       ok: true, arrayBuffer: async () => artifacts[0]?.archiveBytes,
@@ -1297,6 +1358,7 @@ test('live GitHub approval is independent, current, exact-SHA and fail-closed', 
     if (url.endsWith('/12345/artifacts?per_page=100')) {
       return { ok: true, json: async () => ({ total_count: 3, artifacts: [dispatchArtifact(), ...retirementArtifacts()] }) };
     }
+    if (url.endsWith('/actions/artifacts/9002/zip')) return auditResponse();
     if (url.endsWith('/actions/artifacts/9003/zip')) return bindingResponse();
     if (url.endsWith('/actions/artifacts/9001/zip')) {
       const artifact = dispatchArtifact();

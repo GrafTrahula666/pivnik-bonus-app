@@ -5,6 +5,7 @@ import { inflateRawSync } from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import { parseSyntheticJson } from './synthetic-staging-claim.mjs';
 import { verifyRetirementBindingMetadata, verifyRetirementBindingManifest } from './verify-retirement-binding-metadata.mjs';
+import { verifyRetirementReportArchive } from './verify-retirement-report-archive.mjs';
 
 const SHA = /^[0-9a-f]{40}$/i;
 const HASH = /^[0-9a-f]{64}$/i;
@@ -193,7 +194,7 @@ async function readBoundedBody(response, limit) {
   return bytes;
 }
 
-async function downloadEvidenceArchive(api, artifact, headers, fetchImpl, label) {
+async function downloadEvidenceArchive(api, artifact, headers, fetchImpl, label, maxBytes = MAX_DISPATCH_ARCHIVE_BYTES) {
   // Verify the bytes and the payload, not just the artifact's caller-visible name.
   const archiveUrl = api + '/actions/artifacts/' + artifact.id + '/zip';
   demand(artifact.archive_download_url === archiveUrl &&
@@ -219,7 +220,7 @@ async function downloadEvidenceArchive(api, artifact, headers, fetchImpl, label)
     archiveResponse = await fetchImpl(blobUrl.href, { redirect: 'error' });
   }
   demand(archiveResponse?.ok, 'GitHub ' + label + ' artifact download failed for artifactId ' + artifact.id);
-  const archive = await readBoundedBody(archiveResponse, MAX_DISPATCH_ARCHIVE_BYTES);
+  const archive = await readBoundedBody(archiveResponse, maxBytes);
   const archiveSha = createHash('sha256').update(archive).digest('hex');
   demand(archiveSha === artifact.digest.slice(7).toLowerCase(),
     'GitHub ' + label + ' artifact archive SHA-256 mismatch');
@@ -684,6 +685,10 @@ export async function verifyGithubRuns(data, { fetchImpl, token } = {}) {
         demand(false, 'GitHub retirement binding manifest ZIP or JSON invalid');
       }
       verifyRetirementBindingManifest(bindingManifest, artifactsData.artifacts, run, releaseJob);
+      const auditArtifact = artifactsData.artifacts.find(item =>
+        item.name === 'runtime-retirement-audit-' + run.id + '-' + run.run_attempt);
+      const auditArchive = await downloadEvidenceArchive(api, auditArtifact, headers, fetchImpl, 'retirement audit', 1024 * 1024);
+      verifyRetirementReportArchive(auditArchive, bindingManifest);
       // The mandatory order is owned by this validator, not by the JSON object's
       // caller-controlled key insertion order. Reordering the manifest must not
       // conceal smoke steps executed before deployment.
