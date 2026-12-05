@@ -264,3 +264,20 @@ test('REL-01: effective main rules are mandatory before explicit production disp
   }
   assert.equal(expression, releaseStepCondition('Deploy exact commit and verify both production services'));
 });
+
+test('CI-01: runtime retirement audit upload is mandatory before production dispatch', () => {
+  const marker = '      - name: Upload runtime retirement audit evidence\n';
+  const start = workflow.indexOf(marker);
+  assert.ok(start >= 0, 'missing mandatory retirement evidence upload');
+  assert.equal(workflow.lastIndexOf(marker), start, 'duplicate retirement evidence upload');
+  const end = workflow.indexOf('\n      - name: ', start + marker.length);
+  assert.ok(end > start, 'missing upload step boundary');
+  const section = workflow.slice(start, end);
+  assert.match(section, /^        if: always\(\)$/m, 'keep diagnostic upload after failure');
+  assert.match(section, /^        continue-on-error: false$/m, 'upload failure must fail the gate');
+  assert.equal((section.match(/^        continue-on-error:/gm) || []).length, 1);
+  assert.match(section, /^        uses: actions\/upload-artifact@v4$/m);
+  assert.match(section, /^          if-no-files-found: error$/m, 'missing reports must fail upload');
+  const deploy = workflow.indexOf('      - name: Deploy exact commit and verify both production services\n');
+  assert.ok(deploy > end, 'mandatory evidence must precede deployment');
+});
