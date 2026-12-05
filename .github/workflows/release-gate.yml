@@ -190,8 +190,11 @@ jobs:
             "$api/runs/$GITHUB_RUN_ID/artifacts?name=$name&per_page=100" --output "$output/listing.json"
           curl -q "${request[@]}" --location --max-redirs 3 \
             "$api/artifacts/$AUDIT_ARTIFACT_ID/zip" --output "$output/reports.zip"
+          # Correlate with the exact attempt's successful upload step; no job write permission.
+          curl -q "${request[@]}" --retry 2 --retry-delay 2 \
+            "$api/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" --output "$output/jobs.json"
           python3 -B scripts/verify-runtime-retirement-artifact.py \
-            "$output/listing.json" "$output/reports.zip" artifacts/runtime-retirement "$output/manifest.json"
+            "$output/listing.json" "$output/reports.zip" artifacts/runtime-retirement "$output/manifest.json" "$output/jobs.json"
 
       - name: Upload runtime retirement artifact binding evidence
         uses: actions/upload-artifact@v4

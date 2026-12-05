@@ -33,11 +33,17 @@ class Binding(unittest.TestCase):
         self.ctx = binding.context(self.env, 'a'*40, self.parents)
         self.listing = dict(total_count=1, artifacts=[dict(id=99, name='runtime-retirement-audit-42-2',
             expired=False, size_in_bytes=len(self.data), digest='sha256:'+self.ctx['archiveSha256'],
-            workflow_run=dict(id=42, repository_id=123, head_sha='b'*40))])
+            workflow_run=dict(id=42, repository_id=123, head_sha='b'*40),
+            created_at='2026-12-05T09:22:52Z', updated_at='2026-12-05T09:22:52Z')])
+        self.jobs = dict(total_count=1, jobs=[dict(id=12345, run_id=42, run_attempt=2, head_sha='b'*40,
+            name='Syntax, tests and dependency audit', workflow_name='Pivnik release gate',
+            status='in_progress', started_at='2026-12-05T09:22:34Z', completed_at=None, steps=[dict(
+                name='Upload runtime retirement audit evidence', number=15, status='completed', conclusion='success',
+                started_at='2026-12-05T09:22:50Z', completed_at='2026-12-05T09:22:52Z')])])
 
-    def verify(self, listing=None, data=None):
+    def verify(self, listing=None, data=None, jobs=None):
         return binding.verify(self.ctx, self.listing if listing is None else listing,
-                              self.data if data is None else data, self.reports)
+                              self.data if data is None else data, self.reports, self.jobs if jobs is None else jobs)
 
     def test_valid(self):
         result = self.verify()
@@ -45,6 +51,8 @@ class Binding(unittest.TestCase):
         self.assertEqual(result['checkoutSha'], 'a'*40)
         self.assertEqual(result['headSha'], 'b'*40)
         self.assertFalse(result['releaseAuthorization'])
+        self.assertEqual(result['jobEvidence']['jobId'], 12345)
+        self.assertEqual(result['jobEvidence']['uploadStepNumber'], 15)
 
     def test_non_pr(self):
         for event in ('push', 'workflow_dispatch'):
@@ -79,6 +87,56 @@ class Binding(unittest.TestCase):
         for count, artifacts in [(0, []), (2, self.listing['artifacts']), (1, self.listing['artifacts']*2)]:
             with self.subTest(count=count), self.assertRaises(ValueError):
                 self.verify(dict(total_count=count, artifacts=artifacts))
+
+    def test_job_identity_and_cardinality(self):
+        for key, value in [('id', 0), ('run_id', 43), ('run_attempt', 1), ('head_sha', 'a'*40),
+                           ('name', 'other'), ('workflow_name', 'other'), ('status', 'queued')]:
+            jobs = copy.deepcopy(self.jobs)
+            jobs['jobs'][0][key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.verify(jobs=jobs)
+        for count, values in [(0, []), (2, self.jobs['jobs']), (1, self.jobs['jobs']*2)]:
+            with self.subTest(count=count), self.assertRaises(ValueError):
+                self.verify(jobs=dict(total_count=count, jobs=values))
+
+    def test_upload_step_must_succeed_and_be_unique(self):
+        for key, value in [('number', 0), ('status', 'in_progress'), ('conclusion', 'skipped'),
+                           ('conclusion', 'failure'), ('name', 'other')]:
+            jobs = copy.deepcopy(self.jobs)
+            jobs['jobs'][0]['steps'][0][key] = value
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                self.verify(jobs=jobs)
+        jobs = copy.deepcopy(self.jobs)
+        jobs['jobs'][0]['steps'] *= 2
+        with self.assertRaises(ValueError):
+            self.verify(jobs=jobs)
+
+    def test_artifact_timestamps(self):
+        for key, value in [('created_at', '2026-12-05T09:22:49Z'), ('created_at', '2026-12-05T09:22:53Z'),
+                           ('updated_at', '2026-12-05T09:22:53Z'), ('updated_at', '2026-12-05T09:22:51Z'),
+                           ('created_at', '2026-12-05T09:22:52'), ('created_at', None),
+                           ('created_at', '2026-02-30T09:22:52Z')]:
+            listing = copy.deepcopy(self.listing)
+            listing['artifacts'][0][key] = value
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                self.verify(listing=listing)
+
+    def test_job_window_and_time_precision(self):
+        jobs = copy.deepcopy(self.jobs)
+        job = jobs['jobs'][0]
+        job['status'] = 'completed'
+        job['completed_at'] = '2026-12-05T09:26:06Z'
+        job['steps'][0].update(started_at='2026-12-05T01:22:50.900-08:00',
+                               completed_at='2026-12-05T01:22:52.900-08:00')
+        self.assertEqual(self.verify(jobs=jobs)['jobEvidence']['jobId'], 12345)
+        for key, value in [('started_at', '2026-12-05T09:22:51Z'), ('completed_at', '2026-12-05T09:22:51Z')]:
+            bad = copy.deepcopy(jobs)
+            bad['jobs'][0][key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.verify(jobs=bad)
+        jobs['jobs'][0]['status'] = 'in_progress'
+        with self.assertRaises(ValueError):
+            self.verify(jobs=jobs)
 
     def test_changed_archive(self):
         with self.assertRaises(ValueError):

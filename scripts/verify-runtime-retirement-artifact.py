@@ -1,4 +1,5 @@
 """Bind the audit ZIP to its GitHub run/attempt and verified checkout, not approval."""
+from datetime import datetime
 import hashlib
 import io
 import json
@@ -46,7 +47,46 @@ def context(env, checkout, parents):
                 artifactId=positive('AUDIT_ARTIFACT_ID'), archiveSha256=digest)
 
 
-def verify(ctx, listing, data, reports):
+def verify_job(ctx, item, jobs):
+    """Correlate the artifact with the successful upload step in this attempt.
+
+    GitHub artifact metadata does not expose a producer job ID. This is a
+    bounded API correlation, not an independent cryptographic job attestation.
+    Compare at whole-second precision, matching the artifact timestamps.
+    """
+    def timestamp(value):
+        require(isinstance(value, str) and re.fullmatch(
+            r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})', value),
+            'invalid evidence timestamp')
+        return datetime.fromisoformat(value.replace('Z', '+00:00')).replace(microsecond=0)
+
+    require(jobs['total_count'] == 1 and len(jobs['jobs']) == 1, 'release job not unique')
+    job = jobs['jobs'][0]
+    require(type(job['id']) is int and job['id'] > 0, 'invalid release job ID')
+    require((job['run_id'], job['run_attempt'], job['head_sha']) ==
+            (ctx['runId'], ctx['runAttempt'], ctx['headSha']), 'release job identity mismatch')
+    require(job['name'] == 'Syntax, tests and dependency audit' and
+            job['workflow_name'] == 'Pivnik release gate', 'unexpected release job')
+    require(job['status'] in ('in_progress', 'completed'), 'release job not started')
+    steps = [step for step in job['steps'] if step['name'] == 'Upload runtime retirement audit evidence']
+    require(len(steps) == 1, 'audit upload step not unique')
+    step = steps[0]
+    require(type(step['number']) is int and step['number'] > 0 and
+            step['status'] == 'completed' and step['conclusion'] == 'success', 'audit upload not successful')
+    started, upload_start, created, updated, upload_end = map(timestamp, (
+        job['started_at'], step['started_at'], item['created_at'], item['updated_at'], step['completed_at']))
+    require(started <= upload_start <= created <= updated <= upload_end, 'artifact outside upload step window')
+    if job['status'] == 'completed':
+        require(upload_end <= timestamp(job['completed_at']), 'upload outside completed job window')
+    else:
+        require(job['completed_at'] is None, 'inconsistent running job timestamp')
+    return dict(jobId=job['id'], jobName=job['name'], jobStartedAt=job['started_at'],
+                uploadStepNumber=step['number'], uploadStartedAt=step['started_at'],
+                uploadCompletedAt=step['completed_at'], artifactCreatedAt=item['created_at'],
+                artifactUpdatedAt=item['updated_at'])
+
+
+def verify(ctx, listing, data, reports, jobs):
     name = f"runtime-retirement-audit-{ctx['runId']}-{ctx['runAttempt']}"
     require(listing['total_count'] == 1 and len(listing['artifacts']) == 1, 'artifact not unique')
     item = listing['artifacts'][0]
@@ -55,6 +95,7 @@ def verify(ctx, listing, data, reports):
     run = item['workflow_run']
     require((run['id'], run['repository_id'], run['head_sha']) ==
             (ctx['runId'], ctx['repositoryId'], ctx['headSha']), 'artifact producer mismatch')
+    job_evidence = verify_job(ctx, item, jobs)
     digest = hashlib.sha256(data).hexdigest()
     require(0 < len(data) <= LIMIT and item['size_in_bytes'] == len(data), 'archive size mismatch')
     require(item['digest'] == 'sha256:' + digest and digest == ctx['archiveSha256'], 'archive digest mismatch')
@@ -73,21 +114,21 @@ def verify(ctx, listing, data, reports):
             require(payload == path.read_bytes(), 'report bytes mismatch')
             entries.append(dict(path=info.filename, size=len(payload), sha256=hashlib.sha256(payload).hexdigest()))
     return dict(schemaVersion=1, kind='runtime-retirement-artifact-binding', releaseAuthorization=False,
-                **ctx, artifactName=name, archiveSize=len(data), files=entries)
+                **ctx, artifactName=name, archiveSize=len(data), files=entries, jobEvidence=job_evidence)
 
 
 def main():
-    listing, archive, reports, output = map(Path, sys.argv[1:])
+    listing, archive, reports, output, jobs = map(Path, sys.argv[1:])
     checkout = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
     headers = subprocess.check_output(['git', 'cat-file', '-p', checkout], text=True).split('\n\n', 1)[0]
     parents = [line[7:] for line in headers.splitlines() if line.startswith('parent ')]
     ctx = context(os.environ, checkout, parents)
-    require(listing.stat().st_size <= LIMIT and archive.stat().st_size <= LIMIT, 'oversized evidence input')
-    result = verify(ctx, json.loads(listing.read_text()), archive.read_bytes(), reports)
+    require(all(p.stat().st_size <= LIMIT for p in (listing, archive, jobs)), 'oversized evidence input')
+    result = verify(ctx, json.loads(listing.read_text()), archive.read_bytes(), reports, json.loads(jobs.read_text()))
     with output.open('x', encoding='utf-8') as stream:
         json.dump(result, stream, indent=2)
         stream.write('\n')
-    print('PASS: retirement artifact bound to checkout/run/attempt and 4 exact report files; not approval')
+    print('PASS: retirement artifact bound to checkout/run/attempt, upload job window and 4 exact report files; not approval')
 
 
 if __name__ == '__main__':
