@@ -117,6 +117,27 @@ function dispatchArtifact(overrides = {}) {
   return artifact;
 }
 
+function retirementSteps() {
+  const names = ['Validate complete runtime retirement audit evidence',
+    'Upload runtime retirement audit evidence',
+    'Verify uploaded runtime retirement artifact identity and bytes',
+    'Upload runtime retirement artifact binding evidence'];
+  const ts = s => '2026-11-09T14:06:' + String(s).padStart(2, '0') + 'Z';
+  return names.map((name, i) => ({ name, number: 12 + i, status: 'completed',
+    conclusion: 'success', started_at: ts(i * 3 + 1), completed_at: ts(i * 3 + 3) }));
+}
+
+function retirementArtifacts() {
+  return ['audit', 'binding'].map((type, i) => ({
+    id: 9002 + i, name: 'runtime-retirement-' + type + '-12345-1',
+    size_in_bytes: 1000, digest: 'sha256:' + 'c'.repeat(64), expired: false,
+    archive_download_url: 'https://api.github.com/repos/GrafTrahula666/pivnik-bonus-app/actions/artifacts/' + (9002 + i) + '/zip',
+    created_at: i ? '2026-11-09T14:06:11Z' : '2026-11-09T14:06:05Z',
+    updated_at: i ? '2026-11-09T14:06:11Z' : '2026-11-09T14:06:05Z',
+    workflow_run: { id: 12345, repository_id: 1304466389, head_branch: 'main', head_sha: SHA },
+  }));
+}
+
 function valid() {
   return {
     schemaVersion: 1,
@@ -501,14 +522,15 @@ test('authenticated GitHub read verifies required exact-SHA runs and rejects sta
         commit_id: REVIEWED_HEAD_SHA, submitted_at: '2026-11-09T14:00:00Z' },
     ] };
     if (url.endsWith('/12345/artifacts?per_page=100')) {
-      return { ok: true, json: async () => ({ total_count: 1, artifacts: [artifact] }) };
+      return { ok: true, json: async () => ({ total_count: 3, artifacts: [artifact, ...retirementArtifacts()] }) };
     }
     if (url.endsWith('/12345/jobs?per_page=100')) {
       return { ok: true, json: async () => ({
         total_count: 1,
         jobs: [{ name: 'Syntax, tests and dependency audit', head_sha: SHA,
           run_id: 12345, run_attempt: 1, status: 'completed', conclusion: 'success',
-          completed_at: '2026-11-09T14:45:00Z', steps: [
+          started_at: '2026-11-09T14:05:00Z', completed_at: '2026-11-09T14:45:00Z', steps: [
+            ...retirementSteps(),
             { name: 'Verify effective main branch rules before production release',
               number: 21, status: 'completed', conclusion: 'success' },
             { name: 'Verify existing production secrets without changing them',
@@ -530,6 +552,14 @@ test('authenticated GitHub read verifies required exact-SHA runs and rejects sta
   };
   const options = { token: 'test-token', fetchImpl: async (...args) => responseFor(...args) };
   assert.deepEqual(await verifyGithubRuns(valid(), options), { verifiedRunIds: [12345, 12346] });
+  for (const records of [[artifact, retirementArtifacts()[0]],
+    [artifact, ...retirementArtifacts().map(a => ({ ...a, digest: null }))]]) {
+    const missingBinding = async (url, opts) => url.endsWith('/12345/artifacts?per_page=100')
+      ? { ok: true, json: async () => ({ total_count: records.length, artifacts: records }) }
+      : responseFor(url, opts);
+    await assert.rejects(verifyGithubRuns(valid(), { token: 'test-token', fetchImpl: missingBinding }),
+      /GitHub retirement binding artifact missing, ambiguous or identity mismatch/);
+  }
   const unrelatedVkFetch = async (url, opts) => {
     const result = responseFor(url, opts);
     if (!url.endsWith('/actions/runs/12346')) return result;
@@ -754,7 +784,7 @@ test('authenticated GitHub read verifies required exact-SHA runs and rejects sta
   const storedFetch = async (url, opts) => {
     const result = responseFor(url, opts);
     if (url.endsWith('/12345/artifacts?per_page=100'))
-      return { ...result, json: async () => ({ total_count: 1, artifacts: [storedArtifact] }) };
+      return { ...result, json: async () => ({ total_count: 3, artifacts: [storedArtifact, ...retirementArtifacts()] }) };
     if (url.endsWith('/actions/artifacts/9001/zip'))
       return { ok: true, arrayBuffer: async () => storedArtifact.archiveBytes };
     return result;
@@ -1037,7 +1067,7 @@ test('GitHub Jobs API must prove all mandatory production steps completed succes
     omitRules = false, duplicateRules = false,
     jobName = 'Syntax, tests and dependency audit', jobHeadSha = SHA,
     duplicateCanonicalJob = false,
-    jobCompletedAt = '2026-11-09T14:45:00Z', artifacts = [dispatchArtifact()],
+    jobCompletedAt = '2026-11-09T14:45:00Z', artifacts = [dispatchArtifact(), ...retirementArtifacts()],
     artifactTotalCount = artifacts.length, failArtifacts = false } = {}) => async url => {
     if (url.endsWith('/pulls/123')) return { ok: true, json: async () => ({
       number: 123, base: { ref: 'main' }, head: { sha: REVIEWED_HEAD_SHA }, merge_commit_sha: SHA,
@@ -1065,7 +1095,8 @@ test('GitHub Jobs API must prove all mandatory production steps completed succes
         total_count: duplicateCanonicalJob ? 2 : totalCount,
         jobs: [{ name: jobName, head_sha: jobHeadSha,
           run_id: jobRunId, run_attempt: jobAttempt, status: jobStatus,
-          conclusion: jobConclusion, completed_at: jobCompletedAt, steps: [
+          conclusion: jobConclusion, started_at: '2026-11-09T14:05:00Z', completed_at: jobCompletedAt, steps: [
+          ...retirementSteps(),
           ...(!omitRules ? [{
             name: 'Verify effective main branch rules before production release',
             number: rulesNumber, status: rulesStatus, conclusion: rulesConclusion,
@@ -1204,7 +1235,7 @@ test('live GitHub approval is independent, current, exact-SHA and fail-closed', 
         user: { login: 'independent-release-reviewer' } }) };
     }
     if (url.endsWith('/12345/artifacts?per_page=100')) {
-      return { ok: true, json: async () => ({ total_count: 1, artifacts: [dispatchArtifact()] }) };
+      return { ok: true, json: async () => ({ total_count: 3, artifacts: [dispatchArtifact(), ...retirementArtifacts()] }) };
     }
     if (url.endsWith('/actions/artifacts/9001/zip')) {
       const artifact = dispatchArtifact();
@@ -1216,7 +1247,8 @@ test('live GitHub approval is independent, current, exact-SHA and fail-closed', 
         jobs: [{
           name: 'Syntax, tests and dependency audit', head_sha: SHA,
           run_id: 12345, run_attempt: 1, status: 'completed', conclusion: 'success',
-          completed_at: '2026-11-09T14:45:00Z', steps: [
+          started_at: '2026-11-09T14:05:00Z', completed_at: '2026-11-09T14:45:00Z', steps: [
+            ...retirementSteps(),
             { name: 'Verify effective main branch rules before production release',
               number: 21, status: 'completed', conclusion: 'success' },
             { name: 'Verify existing production secrets without changing them',

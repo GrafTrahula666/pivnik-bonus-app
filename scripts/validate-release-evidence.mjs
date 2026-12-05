@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { inflateRawSync } from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import { parseSyntheticJson } from './synthetic-staging-claim.mjs';
+import { verifyRetirementBindingMetadata } from './verify-retirement-binding-metadata.mjs';
 
 const SHA = /^[0-9a-f]{40}$/i;
 const HASH = /^[0-9a-f]{64}$/i;
@@ -664,6 +665,9 @@ export async function verifyGithubRuns(data, { fetchImpl, token } = {}) {
         rules.number > 0 &&
         rules.number < preflight.number,
         'GitHub effective main rules preflight not verified');
+      // A green run without its mandatory retirement evidence is not complete.
+      // This verifies API metadata and job chronology, not the binding ZIP bytes.
+      verifyRetirementBindingMetadata(artifactsData.artifacts, run, releaseJob, rules.number);
       // The mandatory order is owned by this validator, not by the JSON object's
       // caller-controlled key insertion order. Reordering the manifest must not
       // conceal smoke steps executed before deployment.
