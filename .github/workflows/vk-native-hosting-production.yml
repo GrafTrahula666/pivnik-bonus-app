@@ -152,6 +152,10 @@ jobs:
           const requiredSteps = [
             'Record manual dispatch inputs for release evidence',
             'Upload manual dispatch evidence',
+            'Validate complete runtime retirement audit evidence',
+            'Upload runtime retirement audit evidence',
+            'Verify uploaded runtime retirement artifact identity and bytes',
+            'Upload runtime retirement artifact binding evidence',
             'Verify effective main branch rules before production release',
             'Verify existing production secrets without changing them',
             'Deploy exact commit and verify both production services',

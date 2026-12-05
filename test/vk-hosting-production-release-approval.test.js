@@ -42,6 +42,10 @@ function approvedJobs(overrides = {}) {
       { number: 26, name: 'Verify signed Telegram and VK production sessions', status: 'completed', conclusion: 'success' },
       { number: 3, name: 'Record manual dispatch inputs for release evidence', status: 'completed', conclusion: 'success' },
       { number: 4, name: 'Upload manual dispatch evidence', status: 'completed', conclusion: 'success' },
+      { number: 12, name: 'Validate complete runtime retirement audit evidence', status: 'completed', conclusion: 'success' },
+      { number: 13, name: 'Upload runtime retirement audit evidence', status: 'completed', conclusion: 'success' },
+      { number: 14, name: 'Verify uploaded runtime retirement artifact identity and bytes', status: 'completed', conclusion: 'success' },
+      { number: 15, name: 'Upload runtime retirement artifact binding evidence', status: 'completed', conclusion: 'success' },
     ],
     ...overrides,
   }];
@@ -222,7 +226,7 @@ test('a release job still running cannot authorize VK even with a reported succe
 
 test('dispatch evidence, both preflights and all four common production checks are mandatory even if the workflow reports success', async () => {
   const valid = approvedJobs()[0].steps;
-  assert.equal(valid.length, 8);
+  assert.equal(valid.length, 12);
   for (const step of valid) {
     for (const steps of [
       valid.filter(item => item.name !== step.name),
@@ -538,4 +542,34 @@ test('even a correctly hashed archive must contain exact dispatch JSON for the a
     assert.equal(result.calls.length, 3);
     assert.equal(result.logs.length, 0);
   }
+});
+
+test('VK requires the same four retirement evidence stages as the final release validator, before production preflight', async () => {
+  const { workflow } = await readGuard();
+  const common = await readFile(new URL('../.github/workflows/release-gate.yml', import.meta.url), 'utf8');
+  const metadata = await readFile(new URL('../scripts/verify-retirement-binding-metadata.mjs', import.meta.url), 'utf8');
+  const block = metadata.match(/const STAGES = \[([\s\S]*?)\];/);
+  assert.ok(block, 'the canonical retirement evidence stage contract must exist');
+  const names = [...block[1].matchAll(/'([^']+)'/g)].map(match => match[1]);
+  assert.equal(names.length, 4);
+  const required = workflow.match(/const requiredSteps = \[([\s\S]*?)\];/);
+  assert.ok(required);
+  const actual = [...required[1].matchAll(/'([^']+)'/g)].map(match => match[1]);
+  assert.deepEqual(actual.filter(name => names.includes(name)), names);
+  const commonOrder = [...common.matchAll(/^      - name: (.+)$/gm)].map(match => match[1]);
+  const indices = actual.map(name => commonOrder.indexOf(name));
+  assert.ok(indices.every((index, i) => index >= 0 && (i === 0 || index > indices[i - 1])));
+  const valid = approvedJobs()[0].steps;
+  const rules = valid.find(step => step.name === 'Verify effective main branch rules before production release');
+  for (const name of names) {
+    for (const number of ['12', 0, rules.number + 1]) {
+      const steps = valid.map(step => step.name === name ? { ...step, number } : step);
+      const result = await evaluate({ jobs: approvedJobs({ steps }) });
+      assert.match(result.error?.message || '', /deployed and verified this SHA in order/);
+      assert.equal(result.calls.length, 2);
+      assert.equal(result.downloadCalls.length, 0);
+      assert.equal(result.logs.length, 0);
+    }
+  }
+  assert.equal((await evaluate()).error, undefined);
 });
