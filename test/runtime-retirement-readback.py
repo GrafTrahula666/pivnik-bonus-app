@@ -25,6 +25,10 @@ GITHUB_RUN_ATTEMPT=2
 AUDIT_ARTIFACT_ID=456
 GITHUB_TOKEN=FAKE_SECRET
 output="$TMPDIR"
+sleep() {
+  [[ "$*" == 2 ]] || return 98
+  printf 'sleep\n' >> "$TMPDIR/sleeps"
+}
 curl() {
   local label='' dest='' prev='' args=" $* " arg
   for arg in "$@"; do
@@ -49,28 +53,54 @@ curl() {
     printf '%s' "$FAIL_CODE"
     return "$FAIL_RC"
   fi
-  printf 'fixture' > "$dest"
+  if [[ "$label" == artifact-list ]]; then
+    case "$LISTING_MODE" in
+      empty_then_one)
+        if [[ $(grep -c '^artifact-list$' "$TMPDIR/calls") == 1 ]]; then
+          printf '{"total_count":0,"artifacts":[]}' > "$dest"
+        else
+          printf '{"total_count":1,"artifacts":[{"id":456}]}' > "$dest"
+        fi;;
+      empty) printf '{"total_count":0,"artifacts":[]}' > "$dest";;
+      duplicate) printf '{"total_count":2,"artifacts":[{},{}]}' > "$dest";;
+      inconsistent) printf '{"total_count":0,"artifacts":[{}]}' > "$dest";;
+      malformed) printf 'FAKE_SECRET malformed JSON' > "$dest";;
+      boolean) printf '{"total_count":true,"artifacts":[{}]}' > "$dest";;
+      wrong_type) printf '{"total_count":0,"artifacts":{}}' > "$dest";;
+      one_missing) printf '{"total_count":1,"artifacts":[]}' > "$dest";;
+      *) printf '{"total_count":1,"artifacts":[{"id":456}]}' > "$dest";;
+    esac
+  else
+    printf 'fixture' > "$dest"
+  fi
   printf 200
 }
 '''
 
 
 class Readback(unittest.TestCase):
-    def run_case(self, label='', code='200', rc=0, expected=0):
+    def run_case(self, label='', code='200', rc=0, expected=0, listing_mode='one', polls=1, listing_failure=False):
         with tempfile.TemporaryDirectory() as d:
             script = HARNESS + readback_block() + "printf 'VALIDATOR_REACHED\\n'\n"
             p = subprocess.run(['bash', '-c', script],
                                env={**os.environ, 'TMPDIR': d, 'FAIL_LABEL': label,
-                                    'FAIL_CODE': code, 'FAIL_RC': str(rc)},
+                                    'FAIL_CODE': code, 'FAIL_RC': str(rc), 'LISTING_MODE': listing_mode},
                                capture_output=True, text=True, timeout=10)
             log = p.stdout + p.stderr
             self.assertEqual(p.returncode, expected, log)
             for secret in ('FAKE_SECRET', 'FAKE_SIGNATURE', 'https://'):
                 self.assertNotIn(secret, log)
             calls = Path(d, 'calls').read_text().splitlines()
-            all_calls = ['artifact-list', 'artifact-zip', 'attempt-jobs']
-            self.assertEqual(calls, all_calls[:all_calls.index(label) + 1] if label else all_calls)
-            if label:
+            all_calls = ['artifact-list'] * polls + ['artifact-zip', 'attempt-jobs']
+            expected_calls = ['artifact-list'] * polls if listing_failure else (
+                all_calls[:all_calls.index(label) + 1] if label else all_calls)
+            self.assertEqual(calls, expected_calls)
+            sleeps = Path(d, 'sleeps')
+            self.assertEqual(len(sleeps.read_text().splitlines()) if sleeps.exists() else 0, polls - 1)
+            if listing_failure:
+                self.assertNotIn('VALIDATOR_REACHED', log)
+                self.assertIn('artifact listing not uniquely available', log)
+            elif label:
                 self.assertNotIn('VALIDATOR_REACHED', log)
                 status = code if len(code) == 3 and code.isascii() and code.isdigit() else 'unknown'
                 self.assertIn(f'endpoint={label} http={status} curl_exit={rc}', log)
@@ -88,6 +118,14 @@ class Readback(unittest.TestCase):
     def test_redirect_without_follow(self): self.run_case('artifact-list', '302', 0, 1)
     def test_invalid_status(self): self.run_case('artifact-zip', 'FAKE_SECRET', 0, 1)
     def test_partial_200(self): self.run_case('artifact-zip', '200', 18, 18)
+    def test_empty_then_one(self): self.run_case(listing_mode='empty_then_one', polls=2)
+    def test_empty_exhausted(self): self.run_case(expected=1, listing_mode='empty', polls=5, listing_failure=True)
+    def test_duplicate_no_retry(self): self.run_case(expected=1, listing_mode='duplicate', listing_failure=True)
+    def test_inconsistent_no_retry(self): self.run_case(expected=1, listing_mode='inconsistent', listing_failure=True)
+    def test_malformed_no_retry(self): self.run_case(expected=1, listing_mode='malformed', listing_failure=True)
+    def test_boolean_no_retry(self): self.run_case(expected=1, listing_mode='boolean', listing_failure=True)
+    def test_wrong_type_no_retry(self): self.run_case(expected=1, listing_mode='wrong_type', listing_failure=True)
+    def test_one_missing_no_retry(self): self.run_case(expected=1, listing_mode='one_missing', listing_failure=True)
 
 
 if __name__ == '__main__':

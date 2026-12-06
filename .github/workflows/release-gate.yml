@@ -201,8 +201,35 @@ jobs:
             fi
             printf 'Runtime retirement readback: endpoint=%s http=200\n' "$label"
           }
-          readback artifact-list --retry 2 --retry-delay 2 \
-            "$api/runs/$GITHUB_RUN_ID/artifacts?name=$name&per_page=100" --output "$output/listing.json" || exit $?
+          # An HTTP 200 empty list immediately after upload may be transient.
+          # Poll only a well-formed empty response; never retry ambiguity or malformed evidence.
+          for poll in 1 2 3 4 5; do
+            readback artifact-list --retry 2 --retry-delay 2 \
+              "$api/runs/$GITHUB_RUN_ID/artifacts?name=$name&per_page=100" --output "$output/listing.json" || exit $?
+            if python3 -B -c 'import json, sys
+          try:
+              with open(sys.argv[1], encoding="utf-8") as f:
+                  data = json.load(f)
+              count, items = data["total_count"], data["artifacts"]
+              if type(count) is int and isinstance(items, list):
+                  if count == 0 and not items:
+                      sys.exit(75)
+                  if count == 1 and len(items) == 1:
+                      sys.exit(0)
+          except (ValueError, KeyError, TypeError, OSError):
+              pass
+          sys.exit(1)' "$output/listing.json"; then
+              break
+            else
+              rc=$?
+            fi
+            if [[ "$rc" != 75 || "$poll" == 5 ]]; then
+              printf '::error title=Runtime retirement readback::artifact listing not uniquely available (poll=%s)\n' "$poll" >&2
+              exit 1
+            fi
+            printf 'Runtime retirement readback: empty artifact listing (poll=%s); retrying\n' "$poll"
+            sleep 2
+          done
           readback artifact-zip --location --max-redirs 3 \
             "$api/artifacts/$AUDIT_ARTIFACT_ID/zip" --output "$output/reports.zip" || exit $?
           readback attempt-jobs --retry 2 --retry-delay 2 \
