@@ -154,10 +154,16 @@ def extract_candidate(zip_path, output, sha, run_id, attempt, zip_sha, manifest_
     except BaseException:
         shutil.rmtree(output)
         raise
-    print(f'Verified VK candidate: {len(snapshots)} files; manifest SHA-256 {manifest_sha}')
+    return manifest_bytes
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 8:
-        raise SystemExit('Usage: extract-vk-production-candidate.py ZIP OUTPUT SHA RUN ATTEMPT ZIP_SHA256 MANIFEST_SHA256')
-    extract_candidate(Path(sys.argv[1]), Path(sys.argv[2]), *sys.argv[3:])
+    emit_manifest = len(sys.argv) == 9 and sys.argv[8] == '--emit-manifest'
+    if len(sys.argv) != 8 and not emit_manifest:
+        raise SystemExit('Usage: extract-vk-production-candidate.py ZIP OUTPUT SHA RUN ATTEMPT ZIP_SHA256 MANIFEST_SHA256 [--emit-manifest]')
+    manifest_bytes = extract_candidate(Path(sys.argv[1]), Path(sys.argv[2]), *sys.argv[3:8])
+    if emit_manifest:
+        # Exact already-authenticated bytes, not a second archive read.
+        sys.stdout.buffer.write(manifest_bytes)
+    else:
+        print(f'Verified VK candidate: {json.loads(manifest_bytes)["fileCount"]} files; manifest SHA-256 {sys.argv[7]}')
