@@ -453,6 +453,51 @@ jobs:
           node --check scripts/railway-ensure-production-secrets.mjs
           node scripts/railway-ensure-production-secrets.mjs --check
 
+      # Produce a candidate artifact before Railway dispatch, but never publish it here.
+      # Consumers must authenticate the completed successful run and immutable upload digest.
+      - name: Build and verify exact production VK artifact
+        if: >-
+          github.event_name == 'workflow_dispatch' &&
+          github.ref == 'refs/heads/main' &&
+          inputs.release_sha == github.sha &&
+          inputs.release_confirm == 'DEPLOY_PIVNIK_PRODUCTION'
+        env:
+          PIVNIK_VK_API_BASE: https://139.100.238.159.nip.io
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_CONFIRM: ${{ inputs.release_confirm }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          current_main="$(git ls-remote --exit-code --heads origin refs/heads/main | cut -f1)"
+          test "$current_main" = "$RELEASE_SHA"
+          test "$(git rev-parse --verify HEAD)" = "$RELEASE_SHA"
+          test ! -e vk-hosting-build
+          test ! -L vk-hosting-build
+          trap 'rm -rf -- vk-hosting-build' EXIT
+          node scripts/build-vk-hosting.mjs
+          node --check vk-hosting-build/app.js
+          node --check vk-hosting-build/vk-platform.js
+          node --check vk-hosting-build/account-link.js
+          python3 scripts/create-vk-production-bundle.py vk-hosting-build "$RUNNER_TEMP/pivnik-vk-production-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test "$(git ls-remote --exit-code --heads origin refs/heads/main | cut -f1)" = "$RELEASE_SHA"
+
+      - name: Upload immutable production VK candidate
+        if: >-
+          github.event_name == 'workflow_dispatch' &&
+          github.ref == 'refs/heads/main' &&
+          inputs.release_sha == github.sha &&
+          inputs.release_confirm == 'DEPLOY_PIVNIK_PRODUCTION'
+        uses: actions/upload-artifact@v4
+        with:
+          name: vk-production-bundle-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/pivnik-vk-production-${{ github.run_id }}-${{ github.run_attempt }}/manifest.json
+            ${{ runner.temp }}/pivnik-vk-production-${{ github.run_id }}-${{ github.run_attempt }}/bundle.tar.gz
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
       - name: Deploy exact commit and verify both production services
         if: >-
           github.event_name == 'workflow_dispatch' &&
