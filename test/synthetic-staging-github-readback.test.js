@@ -26,7 +26,7 @@ function zipOf(entries,deflate=true,descriptor=true){
   return Buffer.concat([...blocks,cd,end]);
 }
 const required=['Verify release materialization is idempotent','Check JavaScript syntax','Run automated tests','Run Business tests with Vitest','Audit Business dependencies','Audit production dependencies','Verify package contents','Build and verify static VK bundle','Upload VK fixture bundle verification evidence','Upload VK fixture bundle bytes (not for publication)'];
-const skipped=['Verify effective main branch rules before production release','Verify existing production secrets without changing them','Deploy exact commit and verify both production services','Upload production dispatch recovery journal','Probe production documents and public endpoints','Verify separate Telegram and VK production accounts','Verify signed Telegram and VK production sessions'];
+const skipped=['Verify effective main branch rules before production release','Verify existing production secrets without changing them','Build and verify exact production VK artifact','Upload immutable production VK candidate','Deploy exact commit and verify both production services','Upload production dispatch recovery journal','Probe production documents and public endpoints','Verify separate Telegram and VK production accounts','Verify signed Telegram and VK production sessions'];
 const done={status:'completed',conclusion:'success'};
 function fixture(){
   const identity={id:repoId,full_name:repo};
@@ -55,7 +55,7 @@ function fixture(){
 }
 test('GitHub readback yields non-authorizing claim evidence from exact two workflows',async()=>{
   const x=fixture(),r=await acquireSyntheticGitHubReadback(x.readers,head);
-  assert.deepEqual(r.raw,x.raw);assert.equal(r.evidence.fixtureSha256,hash(x.raw));assert.equal(r.evidence.artifactId,31);assert.equal(r.evidence.requiredStepsVerified,10);assert.equal(r.evidence.productionStepsSkipped,7);assert.equal(r.deploymentAuthorized,false);
+  assert.deepEqual(r.raw,x.raw);assert.equal(r.evidence.fixtureSha256,hash(x.raw));assert.equal(r.evidence.artifactId,31);assert.equal(r.evidence.requiredStepsVerified,10);assert.equal(r.evidence.productionStepsSkipped,9);assert.equal(r.deploymentAuthorized,false);
 });
 test('rejects foreign PR, merge tree mismatch and incomplete or duplicate runs',async()=>{
   for(const mutate of [x=>x.p.head.repo={id:1,full_name:repo},x=>x.responses.get('git/commits/'+merge).tree.sha=base,x=>x.responses.get('actions/runs').total_count=4,x=>{const r=x.responses.get('actions/runs');r.workflow_runs.push({...x.release,id:99});r.total_count=4;}]){
@@ -367,3 +367,18 @@ test('combined readback accepts stable command-free config without exposing it i
   assert.equal(Object.hasOwn(result.evidence.staging,'configuration'),false);
   assert.equal(Object.hasOwn(result.claim,'configuration'),false);
 });
+
+for (const name of ["Build and verify exact production VK artifact","Upload immutable production VK candidate"]) {
+  for (const mode of ['success','failure','missing','duplicate','in_progress']) {
+    test('GitHub readback denies production VK step '+mode+': '+name, async()=>{
+      const x=fixture();
+      const i=x.j1.steps.findIndex(step=>step.name===name);
+      assert.ok(i>=0);
+      if(mode==='missing') x.j1.steps.splice(i,1);
+      else if(mode==='duplicate') x.j1.steps.push({...x.j1.steps[i]});
+      else if(mode==='in_progress') x.j1.steps[i].status=mode;
+      else x.j1.steps[i].conclusion=mode;
+      await assert.rejects(acquireSyntheticGitHubReadback(x.readers,head), /missing or duplicate step|step conclusion/);
+    });
+  }
+}

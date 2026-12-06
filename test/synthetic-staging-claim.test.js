@@ -17,7 +17,7 @@ function setup() {
   const id = '11f068a1-ef4a-4af9-adf3-da0a6d2621bf';
   const e = { ...f, target:{...target}, artifactId:104, observedAt:Date.now(),
     releaseConclusion:'success', fixtureConclusion:'success', requiredStepsVerified:10,
-    productionStepsSkipped:7, checkAppId:15368, openDraft:true, artifactExpired:false,
+    productionStepsSkipped:9, checkAppId:15368, openDraft:true, artifactExpired:false,
     expectedDeploymentId:id, staging:{ image:'docker.io/nginxinc/nginx-unprivileged@sha256:ce7786ca8aeaa99d6633bc65346b2dca33b098d41a1b670dcf78bb8f1489eded',
       repo:null, branch:null, staged:null, serviceCount:1, state:'live', status:'SUCCESS',
       deploymentId:id, variableNames:['PORT'], sharedVariables:[], volumes:[], buckets:[],
@@ -42,7 +42,7 @@ test('rejects altered bytes, forged permission, wrong target and stale SHA',()=>
 test('rejects retried runs, wrong app, missing step and expired evidence',()=>{
   const {e,bytes}=setup(); const raw=bytes();
   for(const [key,value] of [['releaseRunAttempt',2],['fixtureRunAttempt','2'],['checkAppId',1],
-    ['requiredStepsVerified',9],['productionStepsSkipped',6],['artifactExpired',true],
+    ['requiredStepsVerified',9],['productionStepsSkipped',7],['productionStepsSkipped',8],['productionStepsSkipped',10],['artifactExpired',true],
     ['observedAt',Date.now()-31000]]) {
     assert.throws(()=>validateSyntheticClaim(raw,{...e,[key]:value}),/blocked/);
   }

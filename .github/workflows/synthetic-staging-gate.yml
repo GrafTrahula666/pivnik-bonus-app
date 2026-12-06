@@ -53,6 +53,8 @@ jobs:
           SKIPPED = (
               'Verify effective main branch rules before production release',
               'Verify existing production secrets without changing them',
+              'Build and verify exact production VK artifact',
+              'Upload immutable production VK candidate',
               'Deploy exact commit and verify both production services',
               'Upload production dispatch recovery journal',
               'Probe production documents and public endpoints',
