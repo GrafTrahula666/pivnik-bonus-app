@@ -172,6 +172,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -B test/runtime-retirement-artifact-binding.py
+          python3 -B test/runtime-retirement-readback.py
           [[ "$GITHUB_REPOSITORY" == GrafTrahula666/pivnik-bonus-app ]]
           [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
           [[ "$AUDIT_ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$AUDIT_ARTIFACT_DIGEST" =~ ^[0-9a-f]{64}$ ]]
@@ -186,13 +187,26 @@ jobs:
             --header "Authorization: Bearer $GITHUB_TOKEN"
             --header 'Accept: application/vnd.github+json'
             --header 'X-GitHub-Api-Version: 2022-11-28')
-          curl -q "${request[@]}" --retry 2 --retry-delay 2 \
-            "$api/runs/$GITHUB_RUN_ID/artifacts?name=$name&per_page=100" --output "$output/listing.json"
-          curl -q "${request[@]}" --location --max-redirs 3 \
-            "$api/artifacts/$AUDIT_ARTIFACT_ID/zip" --output "$output/reports.zip"
-          # Correlate with the exact attempt's successful upload step; no job write permission.
-          curl -q "${request[@]}" --retry 2 --retry-delay 2 \
-            "$api/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" --output "$output/jobs.json"
+          readback() {
+            local label="$1" code rc=0
+            shift
+            case "$label" in artifact-list|artifact-zip|attempt-jobs) ;; *) return 64 ;; esac
+            # Do not log raw stderr, URLs, response headers, body, or credentials.
+            code=$(curl -q "${request[@]}" "$@" --write-out '%{http_code}' 2>/dev/null) || rc=$?
+            if [[ ! "$code" =~ ^[0-9]{3}$ ]]; then code=unknown; fi
+            if (( rc != 0 )) || [[ "$code" != 200 ]]; then
+              printf '::error title=Runtime retirement readback::endpoint=%s http=%s curl_exit=%d\n' "$label" "$code" "$rc" >&2
+              if (( rc != 0 )); then return "$rc"; fi
+              return 1
+            fi
+            printf 'Runtime retirement readback: endpoint=%s http=200\n' "$label"
+          }
+          readback artifact-list --retry 2 --retry-delay 2 \
+            "$api/runs/$GITHUB_RUN_ID/artifacts?name=$name&per_page=100" --output "$output/listing.json" || exit $?
+          readback artifact-zip --location --max-redirs 3 \
+            "$api/artifacts/$AUDIT_ARTIFACT_ID/zip" --output "$output/reports.zip" || exit $?
+          readback attempt-jobs --retry 2 --retry-delay 2 \
+            "$api/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" --output "$output/jobs.json" || exit $?
           python3 -B scripts/verify-runtime-retirement-artifact.py \
             "$output/listing.json" "$output/reports.zip" artifacts/runtime-retirement "$output/manifest.json" "$output/jobs.json"
 
