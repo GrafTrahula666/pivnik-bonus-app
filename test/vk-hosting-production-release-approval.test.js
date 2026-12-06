@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -142,7 +144,7 @@ function approvedArtifact(overrides = {}) {
   };
 }
 
-async function evaluate({ run = approvedRun(), runs = run ? [run] : [], currentRuns = runs, jobs = approvedJobs(), totalJobs = jobs.length, artifacts = [approvedArtifact()], totalArtifacts = artifacts?.length, rejectCall = 0, httpStatus = 403, invalidJsonCall = 0, redirectCall = 0, zip = ZIP, signedUrl = 'https://test.blob.core.windows.net/signed', zipStatus = 302, bodyStatus = 200, retirementRecords = retirementArtifacts(), retirementTotal = retirementRecords?.length, retirementBodyFault = 0 } = {}) {
+async function evaluate({ run = approvedRun(), runs = run ? [run] : [], currentRuns = runs, jobs = approvedJobs(), totalJobs = jobs.length, artifacts = [approvedArtifact()], totalArtifacts = artifacts?.length, rejectCall = 0, httpStatus = 403, invalidJsonCall = 0, redirectCall = 0, zip = ZIP, signedUrl = 'https://test.blob.core.windows.net/signed', zipStatus = 302, bodyStatus = 200, retirementRecords = retirementArtifacts(), retirementTotal = retirementRecords?.length, retirementBodyFault = 0, manifestSha256 = 'c'.repeat(64) } = {}) {
   const { execute } = await readGuard();
   const calls = [];
   const logs = [];
@@ -186,18 +188,24 @@ async function evaluate({ run = approvedRun(), runs = run ? [run] : [], currentR
     if (calls.length === 4) return { ok: true, json: async () => ({ workflow_runs: currentRuns }) };
     throw Error('Unexpected fifth API call');
   };
-  let error;
+  let error, context;
+  const temp = await mkdtemp(join(tmpdir(), 'vk-approved-context-'));
   try {
     await execute(fetch, { cwd: () => fileURLToPath(new URL('../', import.meta.url)), env: {
       GITHUB_API_URL: 'https://api.github.com',
       GITHUB_REPOSITORY: 'GrafTrahula666/pivnik-bonus-app',
       GH_TOKEN: 'mock-token',
       RELEASE_SHA: SHA,
+      VK_MANIFEST_SHA256: manifestSha256,
+      RUNNER_TEMP: temp,
     } }, { log: msg => logs.push(msg) }, URLSearchParams, AbortSignal);
+    context = JSON.parse(await readFile(join(temp, 'pivnik-vk-approved-context.json'), 'utf8'));
   } catch (cause) {
     error = cause;
+  } finally {
+    await rm(temp, { recursive: true, force: true });
   }
-  return { error, calls, logs, downloadCalls, retirementCalls };
+  return { error, calls, logs, downloadCalls, retirementCalls, context };
 }
 
 test('VK production publishing is manual only and requires an exact SHA approval check', async () => {
@@ -210,10 +218,15 @@ test('VK production publishing is manual only and requires an exact SHA approval
   const build = workflow.indexOf('      - name: Verify bundle boundaries');
   const approval = workflow.indexOf('      - name: Verify the approved PIVNIK release for this SHA');
   const publish = workflow.indexOf('      - name: Deploy to VK Mini Apps production Hosting');
-  assert.ok(build >= 0 && build < approval && approval < publish,
-    'production approval check must run after bundle build and immediately before VK publication');
-  assert.equal(workflow.slice(approval, publish).match(/^      - name:/gm)?.length, 1,
-    'no intervening workflow step may separate approval from publication');
+  const prepare = workflow.indexOf('      - name: Prepare immutable approved VK candidate');
+  const recheck = workflow.indexOf('      - name: Recheck approved VK candidate immediately before publication');
+  assert.ok(approval >= 0 && approval < prepare && prepare < build && build < recheck && recheck < publish);
+  assert.equal(workflow.slice(recheck, publish).match(/^      - name:/gm)?.length, 1);
+  assert.match(workflow, /manifest_sha256:\s*\n\s*description:[^\n]+\n\s*required: true/);
+  assert.doesNotMatch(workflow, /node scripts\/build-vk-hosting\.mjs/);
+  const deployment = workflow.slice(publish);
+  assert.ok(deployment.indexOf('node scripts/vk-production-handoff.mjs verify') >= 0);
+  assert.ok(deployment.indexOf('node scripts/vk-production-handoff.mjs verify') < deployment.indexOf('npx -y @vkontakte/vk-miniapps-deploy@1.0.2'));
 });
 
 test('approved common release succeeds and verifies the exact run attempt', async () => {
@@ -229,6 +242,21 @@ test('approved common release succeeds and verifies the exact run attempt', asyn
   assert.equal(lookup.searchParams.get('per_page'), '1');
   assert.match(result.calls[1].url, /\/actions\/runs\/42001\/attempts\/3\/jobs\?per_page=100$/);
   assert.match(result.logs.join('\n'), /Verified PIVNIK release run 42001/);
+  assert.equal(result.context.run.id, 42001);
+  assert.equal(result.context.run.run_attempt, 3);
+  assert.equal(result.context.job.id, 9010);
+  assert.equal(result.context.sha, SHA);
+  assert.equal(result.context.manifestSha256, 'c'.repeat(64));
+  assert.doesNotMatch(JSON.stringify(result.context), /mock-token/);
+});
+
+test('missing or malformed independent VK manifest digest denies before API calls', async () => {
+  for (const manifestSha256 of ['', 'bad', 'A'.repeat(64), 'c'.repeat(63)]) {
+    const result = await evaluate({ manifestSha256 });
+    assert.match(result.error?.message || '', /manifest SHA-256 is required/);
+    assert.equal(result.calls.length, 0);
+    assert.equal(result.context, undefined);
+  }
 });
 
 test('no approved release and a failed or cancelled common release must deny publishing', async () => {

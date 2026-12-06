@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { prepareVkProductionCandidate } from '../scripts/prepare-vk-production-candidate.mjs';
 import { verifyVkProductionBundle } from '../scripts/verify-vk-production-bundle.mjs';
+import { stageVkProductionHandoff, verifyVkProductionHandoff, recheckVkProductionHandoff } from '../scripts/vk-production-handoff.mjs';
 
 const sha = 'a'.repeat(40), repository = 'GrafTrahula666/pivnik-bonus-app';
 const apiBase = 'https://139.100.238.159.nip.io';
@@ -113,4 +114,80 @@ test('VK candidate preparation rejects a symlink work parent before downloading'
   await assert.rejects(() => prepareVkProductionCandidate({ ...f, workParent: alias }), /Invalid isolated work parent/);
   assert.equal(f.calls.length, 0);
   assert.deepEqual(readdirSync(f.workParent), []);
+});
+
+function handoffFixture(t, { staleAt = 0 } = {}) {
+  const f = fixture(t);
+  const workspace = join(f.dir, 'workspace'), temp = join(f.dir, 'runner-temp');
+  mkdirSync(workspace); mkdirSync(temp);
+  f.job.id = 789;
+  writeFileSync(join(workspace, 'vk-hosting-config.json'),
+    JSON.stringify({ static_path: 'vk-hosting-build', app_id: 54694987 }));
+  writeFileSync(join(temp, 'pivnik-vk-approved-context.json'),
+    JSON.stringify({ run: f.run, job: f.job, sha, manifestSha256: f.manifestSha256 }));
+  let checks = 0;
+  const options = { workspace, temp, sha, manifestSha256: f.manifestSha256, token: f.token,
+    fetchImpl: async (url, opts) => {
+      if (String(url).includes('/actions/workflows/release-gate.yml/runs?')) {
+        checks++;
+        assert.equal(opts.redirect, 'error');
+        assert.equal(opts.headers.authorization, 'Bearer fixture-token');
+        return new Response(JSON.stringify({ workflow_runs: [
+          { ...f.run, run_attempt: checks === staleAt ? 3 : f.run.run_attempt },
+        ] }));
+      }
+      return f.fetchImpl(url, opts);
+    } };
+  return { ...f, options, workspace, temp, root: join(workspace, 'vk-hosting-build'),
+    checks: () => checks };
+}
+
+test('VK workflow handoff stages actual immutable candidate, then rechecks and verifies CLI input', async t => {
+  const f = handoffFixture(t);
+  assert.equal((await stageVkProductionHandoff(f.options)).artifactId, 56);
+  assert.equal(f.checks(), 2);
+  assert.equal(f.calls.length, 3);
+  assert.equal(verifyVkProductionHandoff(f.options).fileCount, 8);
+  assert.equal((await recheckVkProductionHandoff(f.options)).fileCount, 8);
+  assert.equal(f.checks(), 3);
+  assert.deepEqual(readdirSync(f.workspace).sort(), ['vk-hosting-build', 'vk-hosting-config.json']);
+  assert.deepEqual(readdirSync(f.temp).sort(), ['pivnik-vk-approved-context.json', 'pivnik-vk-approved-manifest.json']);
+  assert.equal(existsSync(join(f.root, 'manifest.json')), false);
+  assert.deepEqual(readFileSync(join(f.temp, 'pivnik-vk-approved-manifest.json')), f.manifest);
+});
+
+test('VK handoff rejects stale approval after download and leaves no publishing directory', async t => {
+  const f = handoffFixture(t, { staleAt: 2 });
+  await assert.rejects(() => stageVkProductionHandoff(f.options), /release evidence changed/);
+  assert.equal(f.calls.length, 3);
+  assert.deepEqual(readdirSync(f.workspace), ['vk-hosting-config.json']);
+  assert.deepEqual(readdirSync(f.temp), ['pivnik-vk-approved-context.json']);
+});
+
+test('VK handoff rejects latest approval changing again immediately before publication', async t => {
+  const f = handoffFixture(t, { staleAt: 3 });
+  await stageVkProductionHandoff(f.options);
+  await assert.rejects(() => recheckVkProductionHandoff(f.options), /release evidence changed/);
+});
+
+test('VK handoff never replaces an existing build or accepts a different configured target', async t => {
+  const f = handoffFixture(t);
+  mkdirSync(f.root);
+  writeFileSync(join(f.root, 'sentinel'), 'preserve');
+  await assert.rejects(() => stageVkProductionHandoff(f.options), /destination already exists/);
+  assert.equal(readFileSync(join(f.root, 'sentinel'), 'utf8'), 'preserve');
+  rmSync(f.root, { recursive: true });
+  writeFileSync(join(f.workspace, 'vk-hosting-config.json'),
+    JSON.stringify({ static_path: 'other', app_id: 54694987 }));
+  await assert.rejects(() => stageVkProductionHandoff(f.options), /Unexpected VK publication target/);
+  assert.equal(f.checks(), 0);
+  assert.equal(f.calls.length, 0);
+});
+
+test('VK handoff re-verification rejects tampering after preparation and a substituted trusted digest', async t => {
+  const f = handoffFixture(t);
+  await stageVkProductionHandoff(f.options);
+  assert.throws(() => verifyVkProductionHandoff({ ...f.options, manifestSha256: 'b'.repeat(64) }), /Invalid approved VK handoff context/);
+  writeFileSync(join(f.root, 'app.js'), 'tampered');
+  assert.throws(() => verifyVkProductionHandoff(f.options), /Bundle file list or content mismatch/);
 });
