@@ -222,7 +222,10 @@ test('REL-02: actual preflight shell refuses absent or blank read token before i
   const step = tail.slice(0, end);
   const run = step.match(/\n        run: \|\n([\s\S]*)$/);
   assert.ok(run);
-  const body = run[1].split('\n').map(line => line.slice(10)).join('\n');
+  // YAML comments between steps are outside the literal shell block.
+  const lines = run[1].split('\n');
+  const dedent = lines.findIndex(line => line.trim() && !line.startsWith('          '));
+  const body = lines.slice(0, dedent === -1 ? lines.length : dedent).map(line => line.slice(10)).join('\n');
   const fixture = 'node() { printf "FIXTURE_NODE_CALLED\\n"; }\n';
   for (const token of ['', '  \t ']) {
     const result = spawnSync('bash', ['-e', '-c', fixture + body], {
