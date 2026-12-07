@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'scripts/test-vk-cli-multipart.py'
+      - '.github/fixtures/vk-cli/**'
       - '.github/workflows/vk-cli-multipart-fixture.yml'
       - 'scripts/create-vk-production-bundle.py'
       - 'vk-hosting-config.json'
@@ -26,24 +27,25 @@ jobs:
           node-version: '24'
       - name: Test fixture byte comparison and negative cases
         run: python3 scripts/test-vk-cli-multipart.py --self-test
-      - name: Generate npm lock and verify two clean CLI installs
+      - name: Install committed npm lock twice and verify CLI dependency tree
         shell: bash
         run: |
           set -euo pipefail
           probe="$RUNNER_TEMP/vk-cli-probe"
           mkdir "$probe"
+          fixture="$GITHUB_WORKSPACE/.github/fixtures/vk-cli"
+          cp "$fixture/package.json" "$fixture/package-lock.json" "$probe/"
           cd "$probe"
-          printf '%s\n' '{"name":"pivnik-vk-cli-fixture","version":"1.0.0","private":true,"dependencies":{"@vkontakte/vk-miniapps-deploy":"1.0.2"}}' > package.json
           node --version
           npm --version
-          npm install --package-lock-only --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
-          cp package-lock.json "$RUNNER_TEMP/vk-cli-lock.before.json"
           npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
           npm ls --all --json > "$RUNNER_TEMP/vk-cli-tree.first.json"
-          cmp package-lock.json "$RUNNER_TEMP/vk-cli-lock.before.json"
+          cmp package-lock.json "$fixture/package-lock.json"
+          cmp package.json "$fixture/package.json"
           npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
           npm ls --all --json > "$RUNNER_TEMP/vk-cli-tree.second.json"
-          cmp package-lock.json "$RUNNER_TEMP/vk-cli-lock.before.json"
+          cmp package-lock.json "$fixture/package-lock.json"
+          cmp package.json "$fixture/package.json"
           cmp "$RUNNER_TEMP/vk-cli-tree.first.json" "$RUNNER_TEMP/vk-cli-tree.second.json"
           sha256sum package.json package-lock.json
           echo 'PASS: same lock bytes and npm dependency tree after two npm ci installs'
@@ -54,7 +56,7 @@ jobs:
           sudo unshare --net -- bash -c 'set -euo pipefail; ip link set lo up; exec runuser -u "$1" -- python3 "$2" --cli "$3" "$4"' _ \
             "$(id -un)" "$GITHUB_WORKSPACE/scripts/test-vk-cli-multipart.py" \
             "$RUNNER_TEMP/vk-cli-probe/node_modules/@vkontakte/vk-miniapps-deploy/bin/vk-miniapps-deploy" "$(command -v node)"
-      - name: Preserve npm-generated fixture lock for independent review
+      - name: Preserve committed fixture lock for independent review
         uses: actions/upload-artifact@v4
         with:
           name: vk-cli-fixture-lock-${{ github.run_id }}-${{ github.run_attempt }}
