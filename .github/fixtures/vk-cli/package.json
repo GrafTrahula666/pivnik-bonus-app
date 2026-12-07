@@ -1,1 +1,13 @@
-{"name":"pivnik-vk-cli-fixture","version":"1.0.0","private":true,"dependencies":{"@vkontakte/vk-miniapps-deploy":"1.0.2"}}
+{
+  "name": "pivnik-vk-cli-fixture",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "@vkontakte/vk-miniapps-deploy": "1.0.2"
+  },
+  "overrides": {
+    "@vkontakte/vk-miniapps-deploy@1.0.2": {
+      "zip-a-folder": "7.4.1"
+    }
+  }
+}
