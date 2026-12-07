@@ -192,3 +192,141 @@ jobs:
             ${{ runner.temp }}/production-cli-proof/vk-cli-probe/package-lock.json
           if-no-files-found: error
           retention-days: 7
+
+      - name: Exercise exact production publish shell with isolated sentinels
+        shell: bash
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = "$EXPECTED_HEAD"
+          proof="$RUNNER_TEMP/production-cli-proof"
+          sudo unshare --net -- runuser -u "$(id -un)" -- python3 - "$GITHUB_WORKSPACE" "$proof" "$EXPECTED_HEAD" <<'PY'
+          import hashlib
+          import json
+          import pathlib
+          import shutil
+          import subprocess
+          import sys
+          import tempfile
+
+          workspace, proof = map(pathlib.Path, sys.argv[1:3])
+          head = sys.argv[3]
+          source = (workspace / ".github/workflows/vk-native-hosting-production.yml").read_text()
+          start = "      - name: Deploy to VK Mini Apps production Hosting\n"
+          end = "      - name: Wait for VK Hosting propagation and verify production\n"
+          if source.count(start) != 1 or source.count(end) != 1:
+              raise SystemExit("Missing or ambiguous publish step")
+          block = source.split(start, 1)[1].split(end, 1)[0]
+          marker = "        shell: bash\n        run: |\n"
+          if block.count(marker) != 1:
+              raise SystemExit("Unexpected publish shell boundary")
+          raw = block.split(marker, 1)[1].splitlines()
+          if not raw or any(line.strip() and not line.startswith("          ") for line in raw):
+              raise SystemExit("Unexpected publish shell indentation")
+          script = "\n".join(line[10:] for line in raw).rstrip() + "\n"
+          if not script.startswith("set -euo pipefail\n"):
+              raise SystemExit("Publish shell must fail closed")
+          shell = proof / "production-publish.sh"
+          shell.write_text(script)
+          subprocess.run(["/bin/bash", "-n", str(shell)], check=True)
+          fixture = workspace / ".github/fixtures/vk-cli"
+          # Both git and node are sentinels; cmp, Bash and the committed file bytes are real.
+          stub = '''#!/usr/bin/python3
+          import os, pathlib, sys
+          root = pathlib.Path(os.environ["RUNNER_TEMP"])
+          mode = os.environ["CASE"]
+          sha = os.environ["RELEASE_SHA"]
+          args = sys.argv[1:]
+          if pathlib.Path(sys.argv[0]).name == "git":
+              if args == ["ls-remote", "--heads", "origin", "main"]:
+                  count = root / "remote-count"
+                  n = int(count.read_text()) + 1 if count.exists() else 1
+                  count.write_text(str(n))
+                  stale = mode == "stale-initial" or (mode == "stale-final" and n == 2)
+                  print(("b"*40 if stale else sha) + "\\trefs/heads/main")
+              elif args == ["rev-parse", "HEAD"]:
+                  print("b"*40 if mode == "stale-checkout" else sha)
+              else:
+                  sys.exit(97)
+          elif args == ["scripts/vk-production-handoff.mjs", "verify"]:
+              (root / "handoff-called").touch()
+              sys.exit(9 if mode == "handoff-failure" else 0)
+          elif args == [str(root / "vk-cli-probe/node_modules/@vkontakte/vk-miniapps-deploy/bin/vk-miniapps-deploy")]:
+              (root / "cli-called").touch()
+              if os.environ.get("MINI_APPS_ACCESS_TOKEN") != "synthetic-only":
+                  sys.exit(98)
+              if mode == "cli-failure":
+                  sys.exit(8)
+              if mode != "missing-urls":
+                  print("iframe_secure_url: https://fixture.invalid/index.html")
+          else:
+              sys.exit(99)
+          '''
+          cases = [
+              "valid", "manifest-changed", "lock-changed", "lock-missing",
+              "stale-initial", "stale-checkout", "stale-final", "token-missing",
+              "handoff-failure", "cli-failure", "missing-urls",
+          ]
+          results = []
+          with tempfile.TemporaryDirectory(prefix="publish-sentinel-", dir=proof) as td:
+              for mode in cases:
+                  root = pathlib.Path(td) / mode
+                  root.mkdir()
+                  probe = root / "vk-cli-probe"
+                  probe.mkdir()
+                  bin_dir = root / "bin"
+                  bin_dir.mkdir()
+                  home = root / "home"
+                  home.mkdir()
+                  for name in ("git", "node"):
+                      exe = bin_dir / name
+                      exe.write_text(stub)
+                      exe.chmod(0o700)
+                  for name in ("package.json", "package-lock.json"):
+                      shutil.copyfile(fixture / name, probe / name)
+                  if mode == "manifest-changed":
+                      with (probe / "package.json").open("ab") as f:
+                          f.write(b" ")
+                  if mode == "lock-changed":
+                      with (probe / "package-lock.json").open("ab") as f:
+                          f.write(b" ")
+                  if mode == "lock-missing":
+                      (probe / "package-lock.json").unlink()
+                  output = root / "output"
+                  env = {
+                      "PATH": str(bin_dir) + ":/usr/bin:/bin",
+                      "HOME": str(home), "CASE": mode, "RELEASE_SHA": head,
+                      "RUNNER_TEMP": str(root), "GITHUB_WORKSPACE": str(workspace),
+                      "GITHUB_OUTPUT": str(output), "MINI_APPS_ACCESS_TOKEN":
+                          "" if mode == "token-missing" else "synthetic-only",
+                  }
+                  result = subprocess.run(["/bin/bash", "--noprofile", "--norc", str(shell)],
+                                          env=env, cwd=workspace, capture_output=True, text=True, timeout=15)
+                  called = (root / "cli-called").exists()
+                  handoff = (root / "handoff-called").exists()
+                  expected_cli = mode in ("valid", "cli-failure", "missing-urls")
+                  expected_handoff = mode not in ("stale-initial", "stale-checkout", "token-missing")
+                  assert (result.returncode == 0) == (mode == "valid"), (mode, result.returncode, result.stderr)
+                  assert called == expected_cli, (mode, "unexpected CLI sentinel", called)
+                  assert handoff == expected_handoff, (mode, "unexpected handoff sentinel", handoff)
+                  if mode == "valid":
+                      assert output.read_text() == "web_url=https://fixture.invalid/index.html\nmobile_url=\nmvk_url=\n"
+                  if not expected_cli:
+                      assert not output.exists(), (mode, "unexpected publication output")
+                  results.append({"case": mode, "exit": result.returncode, "cli_called": called, "handoff_called": handoff})
+                  print("PASS:", mode, "exit", result.returncode, "CLI sentinel", called, flush=True)
+          (proof / "production-publish-results.json").write_text(json.dumps({
+              "head_sha": head, "shell_sha256": hashlib.sha256(script.encode()).hexdigest(),
+              "cases": results, "transport": "none; isolated sentinels only",
+          }, indent=2) + "\n")
+          PY
+      - name: Preserve production publish shell sentinel evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: vk-cli-production-publish-sentinels-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/production-cli-proof/production-publish.sh
+            ${{ runner.temp }}/production-cli-proof/production-publish-results.json
+          if-no-files-found: error
+          retention-days: 7
