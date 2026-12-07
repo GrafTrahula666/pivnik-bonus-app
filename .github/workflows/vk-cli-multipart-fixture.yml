@@ -101,3 +101,94 @@ jobs:
           path: ${{ runner.temp }}/vk-cli-audit/
           if-no-files-found: error
           retention-days: 7
+
+  production-install:
+    # Execute the actual production install step, not a second hand-written copy.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact PR head without credentials
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - name: Execute production CLI installation and audit without credentials
+        shell: bash
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = "$EXPECTED_HEAD"
+          proof="$RUNNER_TEMP/production-cli-proof"
+          mkdir -m 700 "$proof"
+          python3 - "$proof" <<'PY'
+          import hashlib
+          import os
+          import pathlib
+          import subprocess
+          import sys
+
+          proof = pathlib.Path(sys.argv[1])
+          workspace = pathlib.Path(os.environ["GITHUB_WORKSPACE"])
+          source = (workspace / ".github/workflows/vk-native-hosting-production.yml").read_text()
+          marker = "      - name: Install and audit locked VK publishing CLI\n        shell: bash\n        run: |\n"
+          following = "      - name: Run focused VK regressions\n"
+          if source.count(marker) != 1 or source.count(following) != 1:
+              raise SystemExit("Missing or ambiguous production install step")
+          rest = source.split(marker, 1)[1]
+          if following not in rest:
+              raise SystemExit("Unexpected production install step boundary")
+          raw = rest.split(following, 1)[0].splitlines()
+          if not raw or any(line.strip() and not line.startswith("          ") for line in raw):
+              raise SystemExit("Unexpected production install step indentation")
+          script = "\n".join(line[10:] for line in raw).rstrip() + "\n"
+          if not script.startswith("set -euo pipefail\n"):
+              raise SystemExit("Production install step lost fail-closed shell options")
+          script_path = proof / "production-install.sh"
+          script_path.write_text(script)
+          home = proof / "home"
+          home.mkdir(mode=0o700)
+          # Deliberately do not inherit GitHub, VK or npm credentials.
+          clean_env = {
+              "PATH": os.environ["PATH"], "HOME": str(home), "CI": "true",
+              "GITHUB_WORKSPACE": str(workspace), "RUNNER_TEMP": str(proof),
+          }
+          context = (
+              f"head_sha={os.environ['EXPECTED_HEAD']}\n"
+              f"run_id={os.environ['GITHUB_RUN_ID']}\n"
+              f"run_attempt={os.environ['GITHUB_RUN_ATTEMPT']}\n"
+              f"shell_sha256={hashlib.sha256(script.encode()).hexdigest()}\n"
+          )
+          (proof / "context.txt").write_text(context)
+          print(context, flush=True)
+          subprocess.run(["bash", "--noprofile", "--norc", "-n", str(script_path)],
+                         env=clean_env, check=True)
+          subprocess.run(["bash", "--noprofile", "--norc", str(script_path)],
+                         env=clean_env, cwd=workspace, check=True)
+          PY
+          cmp "$proof/vk-cli-probe/package.json" "$GITHUB_WORKSPACE/.github/fixtures/vk-cli/package.json"
+          cmp "$proof/vk-cli-probe/package-lock.json" "$GITHUB_WORKSPACE/.github/fixtures/vk-cli/package-lock.json"
+          echo 'PASS: executed the exact production install shell and verified committed lock bytes'
+      - name: Capture actual production-installed CLI multipart on loopback only
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- bash -c 'set -euo pipefail; ip link set lo up; exec runuser -u "$1" -- python3 "$2" --cli "$3" "$4"' _ \
+            "$(id -un)" "$GITHUB_WORKSPACE/scripts/test-vk-cli-multipart.py" \
+            "$RUNNER_TEMP/production-cli-proof/vk-cli-probe/node_modules/@vkontakte/vk-miniapps-deploy/bin/vk-miniapps-deploy" "$(command -v node)"
+      - name: Preserve exact production install evidence (not release approval)
+        uses: actions/upload-artifact@v4
+        with:
+          name: vk-cli-production-install-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/production-cli-proof/context.txt
+            ${{ runner.temp }}/production-cli-proof/production-install.sh
+            ${{ runner.temp }}/production-cli-proof/vk-cli-production-tree.json
+            ${{ runner.temp }}/production-cli-proof/vk-cli-production-audit.json
+            ${{ runner.temp }}/production-cli-proof/vk-cli-probe/package.json
+            ${{ runner.temp }}/production-cli-proof/vk-cli-probe/package-lock.json
+          if-no-files-found: error
+          retention-days: 7
