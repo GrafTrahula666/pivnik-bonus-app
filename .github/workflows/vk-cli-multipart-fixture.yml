@@ -257,6 +257,8 @@ jobs:
               if os.environ.get("MINI_APPS_ACCESS_TOKEN") != "synthetic-only":
                   sys.exit(98)
               if mode == "cli-failure":
+                  # A partial URL in a failing CLI log must never become a workflow output.
+                  print("iframe_secure_url: https://fixture.invalid/index.html")
                   sys.exit(8)
               if mode != "missing-urls":
                   print("iframe_secure_url: https://fixture.invalid/index.html")
@@ -312,9 +314,10 @@ jobs:
                   assert handoff == expected_handoff, (mode, "unexpected handoff sentinel", handoff)
                   if mode == "valid":
                       assert output.read_text() == "web_url=https://fixture.invalid/index.html\nmobile_url=\nmvk_url=\n"
-                  if not expected_cli:
+                  if mode != "valid":
                       assert not output.exists(), (mode, "unexpected publication output")
-                  results.append({"case": mode, "exit": result.returncode, "cli_called": called, "handoff_called": handoff})
+                  results.append({"case": mode, "exit": result.returncode, "cli_called": called, "handoff_called": handoff,
+                                  "output_written": output.exists()})
                   print("PASS:", mode, "exit", result.returncode, "CLI sentinel", called, flush=True)
           (proof / "production-publish-results.json").write_text(json.dumps({
               "head_sha": head, "shell_sha256": hashlib.sha256(script.encode()).hexdigest(),
