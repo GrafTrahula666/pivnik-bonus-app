@@ -333,3 +333,141 @@ jobs:
             ${{ runner.temp }}/production-cli-proof/production-publish-results.json
           if-no-files-found: error
           retention-days: 7
+
+      - name: Exercise exact VK propagation shell with isolated HTTP responses
+        shell: bash
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = "$EXPECTED_HEAD"
+          proof="$RUNNER_TEMP/production-cli-proof"
+          sudo unshare --net -- runuser -u "$(id -un)" -- python3 - "$GITHUB_WORKSPACE" "$proof" "$EXPECTED_HEAD" <<'PY'
+          import hashlib
+          import json
+          import pathlib
+          import subprocess
+          import sys
+          import tempfile
+
+          workspace, proof = map(pathlib.Path, sys.argv[1:3])
+          head = sys.argv[3]
+          source = (workspace / ".github/workflows/vk-native-hosting-production.yml").read_text()
+          marker = "      - name: Wait for VK Hosting propagation and verify production\n"
+          boundary = "        shell: bash\n        run: |\n"
+          if source.count(marker) != 1:
+              raise SystemExit("Missing or ambiguous propagation step")
+          block = source.split(marker, 1)[1]
+          if block.count(boundary) != 1:
+              raise SystemExit("Unexpected propagation shell boundary")
+          raw = block.split(boundary, 1)[1].splitlines()
+          if not raw or any(line.strip() and not line.startswith("          ") for line in raw):
+              raise SystemExit("Unexpected propagation shell indentation")
+          script = "\n".join(line[10:] for line in raw).rstrip() + "\n"
+          assert script.startswith("set -euo pipefail\n")
+          shell = proof / "production-propagation.sh"
+          shell.write_text(script)
+          subprocess.run(["/bin/bash", "-n", str(shell)], check=True)
+          target = "https://prod-app54694987-fixture.pages-ac.vk-apps.ru/index.html"
+          origin = target.removesuffix("/index.html")
+          stub = '''#!/usr/bin/python3
+          import os, pathlib, sys
+          root = pathlib.Path(os.environ["RUNNER_TEMP"])
+          mode = os.environ["CASE"]
+          target = os.environ["FIXTURE_TARGET"]
+          origin = target.removesuffix("/index.html")
+          args = sys.argv[1:]
+          if pathlib.Path(sys.argv[0]).name == "sleep":
+              assert args == ["5"], args
+              (root / "slept").touch()
+              sys.exit(0)
+          url = args[-1]
+          headers = pathlib.Path(args[args.index("--dump-header")+1])
+          out = pathlib.Path(args[args.index("--output")+1])
+          with (root / "requests").open("a") as log:
+              log.write(url + "\\n")
+          if url == "https://139.100.238.159.nip.io/api/me":
+              assert args[args.index("--request")+1] == "OPTIONS"
+              assert "Origin: " + origin in args
+              headers.write_text("access-control-allow-origin: " +
+                  ("https://wrong.invalid" if mode == "cors-origin" else origin) + "\\r\\n")
+              out.write_bytes(b"")
+              print("403" if mode == "cors-status" else "204", end="")
+          elif url == target:
+              if mode == "retry" and not (root / "first").exists():
+                  (root / "first").touch()
+                  print("503", end="")
+                  sys.exit(0)
+              headers.write_text("content-type: " +
+                  ("text/plain" if mode == "content-type" else "text/html; charset=utf-8") + "\\r\\n")
+              data = (root / "vk-hosting-build/index.html").read_bytes()
+              out.write_bytes(data + b"stale" if mode == "stale-index" else data)
+              print("200", end="")
+          elif url.startswith(origin + "/"):
+              asset = url.removeprefix(origin + "/")
+              assert asset in ("app.js", "vk-platform.js", "vendor/vk-bridge.js", "styles.css"), asset
+              if mode == "asset-http" and asset == "app.js":
+                  sys.exit(22)
+              headers.write_text("content-type: application/octet-stream\\r\\n")
+              data = (root / "vk-hosting-build" / asset).read_bytes()
+              out.write_bytes(data + b"stale" if mode == "stale-asset" and asset == "app.js" else data)
+          else:
+              sys.exit(97)
+          '''
+          # Real bash/grep/cmp/awk; curl and sleep are sentinels. No live network.
+          cases = [
+              ("valid", True, 6), ("retry", True, 7), ("web-fallback", True, 6),
+              ("no-urls", False, 0), ("foreign-url", False, 0),
+              ("content-type", False, 1), ("stale-index", False, 1),
+              ("stale-asset", False, 2), ("html-asset", False, 2),
+              ("asset-http", False, 2), ("cors-status", False, 6),
+              ("cors-origin", False, 6),
+          ]
+          results = []
+          with tempfile.TemporaryDirectory(prefix="propagation-", dir=proof) as td:
+              for mode, ok, expected_requests in cases:
+                  root = pathlib.Path(td) / mode
+                  root.mkdir()
+                  bundle = root / "vk-hosting-build"
+                  (bundle / "vendor").mkdir(parents=True)
+                  (bundle / "index.html").write_text('<html>https://139.100.238.159.nip.io</html>')
+                  for asset in ("app.js", "vk-platform.js", "vendor/vk-bridge.js", "styles.css"):
+                      (bundle / asset).write_text("<html>wrong asset</html>" if mode == "html-asset" and asset == "app.js" else "fixture " + asset)
+                  bin_dir = root / "bin"
+                  bin_dir.mkdir()
+                  home = root / "home"
+                  home.mkdir()
+                  for name in ("curl", "sleep"):
+                      exe = bin_dir / name
+                      exe.write_text(stub)
+                      exe.chmod(0o700)
+                  env = {
+                      "PATH": str(bin_dir) + ":/usr/bin:/bin", "HOME": str(home),
+                      "CASE": mode, "RUNNER_TEMP": str(root), "FIXTURE_TARGET": target,
+                      "MOBILE_URL": "" if mode in ("no-urls", "web-fallback") else
+                          ("https://foreign.invalid/index.html" if mode == "foreign-url" else target),
+                      "WEB_URL": target if mode == "web-fallback" else "", "MVK_URL": "",
+                  }
+                  result = subprocess.run(["/bin/bash", "--noprofile", "--norc", str(shell)],
+                                          env=env, cwd=root, capture_output=True, text=True, timeout=20)
+                  requests = (root / "requests").read_text().splitlines() if (root / "requests").exists() else []
+                  assert (result.returncode == 0) == ok, (mode, result.returncode, result.stdout, result.stderr)
+                  assert len(requests) == expected_requests, (mode, requests)
+                  assert ("VK production deployment verified: " + target in result.stdout) == ok, (mode, result.stdout)
+                  assert (root / "slept").exists() == (mode == "retry"), mode
+                  results.append({"case": mode, "exit": result.returncode, "requests": requests})
+                  print("PASS:", mode, "exit", result.returncode, "HTTP sentinel calls", len(requests), flush=True)
+          (proof / "production-propagation-results.json").write_text(json.dumps({
+              "head_sha": head, "shell_sha256": hashlib.sha256(script.encode()).hexdigest(),
+              "cases": results, "transport": "none; isolated HTTP sentinels only",
+          }, indent=2) + "\n")
+          PY
+      - name: Preserve production propagation shell sentinel evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: vk-cli-production-propagation-sentinels-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/production-cli-proof/production-propagation.sh
+            ${{ runner.temp }}/production-cli-proof/production-propagation-results.json
+          if-no-files-found: error
+          retention-days: 7
