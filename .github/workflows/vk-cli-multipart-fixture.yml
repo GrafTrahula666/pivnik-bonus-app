@@ -422,6 +422,8 @@ jobs:
               ("stale-asset", False, 2), ("html-asset", False, 2),
               ("asset-http", False, 2), ("cors-status", False, 6),
               ("cors-origin", False, 6),
+              ("railway-marker", False, 1), ("telegram-marker", False, 1),
+              ("missing-api-marker", False, 1), ("empty-asset", False, 2),
           ]
           results = []
           with tempfile.TemporaryDirectory(prefix="propagation-", dir=proof) as td:
@@ -430,9 +432,23 @@ jobs:
                   root.mkdir()
                   bundle = root / "vk-hosting-build"
                   (bundle / "vendor").mkdir(parents=True)
-                  (bundle / "index.html").write_text('<html>https://139.100.238.159.nip.io</html>')
+                  # The HTTP sentinel echoes these local bytes unchanged for the new cases.
+                  # A byte match is necessary, but must not override content policy.
+                  index = '<html>https://139.100.238.159.nip.io</html>'
+                  if mode == "railway-marker":
+                      index += '<script src="https://fixture.up.railway.app/app.js"></script>'
+                  elif mode == "telegram-marker":
+                      index += '<script src="https://telegram.org/js/telegram-web-app.js"></script>'
+                  elif mode == "missing-api-marker":
+                      index = '<html>https://fixture.invalid</html>'
+                  (bundle / "index.html").write_text(index)
                   for asset in ("app.js", "vk-platform.js", "vendor/vk-bridge.js", "styles.css"):
-                      (bundle / asset).write_text("<html>wrong asset</html>" if mode == "html-asset" and asset == "app.js" else "fixture " + asset)
+                      content = "fixture " + asset
+                      if asset == "app.js" and mode == "html-asset":
+                          content = "<html>wrong asset</html>"
+                      elif asset == "app.js" and mode == "empty-asset":
+                          content = ""
+                      (bundle / asset).write_text(content)
                   bin_dir = root / "bin"
                   bin_dir.mkdir()
                   home = root / "home"
@@ -453,6 +469,14 @@ jobs:
                   requests = (root / "requests").read_text().splitlines() if (root / "requests").exists() else []
                   assert (result.returncode == 0) == ok, (mode, result.returncode, result.stdout, result.stderr)
                   assert len(requests) == expected_requests, (mode, requests)
+                  if mode in ("railway-marker", "telegram-marker", "missing-api-marker"):
+                      assert requests == [target], (mode, requests)
+                      assert (root / "vk-production-smoke/index.html").read_bytes() == (bundle / "index.html").read_bytes(), mode
+                  if mode in ("railway-marker", "telegram-marker"):
+                      assert "Forbidden content in VK bundle or response" in result.stderr, (mode, result.stderr)
+                  if mode == "empty-asset":
+                      assert requests == [target, origin + "/app.js"], (mode, requests)
+                      assert (root / "vk-production-smoke/app.js").read_bytes() == (bundle / "app.js").read_bytes() == b"", mode
                   assert ("VK production deployment verified: " + target in result.stdout) == ok, (mode, result.stdout)
                   assert (root / "slept").exists() == (mode == "retry"), mode
                   results.append({"case": mode, "exit": result.returncode, "requests": requests})
