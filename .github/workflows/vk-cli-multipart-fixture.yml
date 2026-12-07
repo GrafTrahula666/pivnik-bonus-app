@@ -65,3 +65,39 @@ jobs:
             ${{ runner.temp }}/vk-cli-probe/package-lock.json
           if-no-files-found: error
           retention-days: 7
+
+      - name: Audit locked VK CLI dependencies (all severities)
+        id: vk_cli_audit
+        shell: bash
+        env:
+          AUDIT_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/vk-cli-probe"
+          evidence="$RUNNER_TEMP/vk-cli-audit"
+          mkdir "$evidence"
+          test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = "$AUDIT_SHA"
+          cmp package-lock.json "$GITHUB_WORKSPACE/.github/fixtures/vk-cli/package-lock.json"
+          {
+            printf 'head_sha=%s\nrun_id=%s\nrun_attempt=%s\n' "$AUDIT_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            node --version
+            npm --version
+            sha256sum package-lock.json
+          } > "$evidence/context.txt"
+          rc=0
+          npm audit --json --audit-level=low --registry=https://registry.npmjs.org > "$evidence/audit.json" || rc=$?
+          printf 'audit_exit_code=%s\n' "$rc" >> "$evidence/context.txt"
+          cat "$evidence/context.txt"
+          # Preserve the report even when findings or registry errors fail the check.
+          if [ "$rc" -ne 0 ]; then
+            exit "$rc"
+          fi
+          node -e 'const r = require(process.argv[1]); if (r.error || r.metadata?.vulnerabilities?.total !== 0) process.exit(1); console.log("PASS: npm audit reports zero vulnerabilities");' "$evidence/audit.json"
+      - name: Preserve VK CLI audit result even on failure
+        if: always() && steps.vk_cli_audit.outcome != 'skipped' && steps.vk_cli_audit.outcome != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: vk-cli-audit-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/vk-cli-audit/
+          if-no-files-found: error
+          retention-days: 7
