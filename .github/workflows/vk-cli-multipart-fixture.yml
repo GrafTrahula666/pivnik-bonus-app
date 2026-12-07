@@ -1,0 +1,40 @@
+name: VK CLI multipart bytes fixture
+on:
+  pull_request:
+    paths:
+      - 'scripts/test-vk-cli-multipart.py'
+      - '.github/workflows/vk-cli-multipart-fixture.yml'
+      - 'scripts/create-vk-production-bundle.py'
+      - 'vk-hosting-config.json'
+      - '.github/workflows/vk-native-hosting-production.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact PR head without credentials
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test fixture byte comparison and negative cases
+        run: python3 scripts/test-vk-cli-multipart.py --self-test
+      - name: Install original pinned CLI outside repository
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/vk-cli-probe" --ignore-scripts --no-audit --no-fund --save-exact @vkontakte/vk-miniapps-deploy@1.0.2
+      - name: Capture actual multipart with network namespace restricted to loopback
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- bash -c 'set -euo pipefail; ip link set lo up; exec runuser -u "$1" -- python3 "$2" --cli "$3" "$4"' _ \
+            "$(id -un)" "$GITHUB_WORKSPACE/scripts/test-vk-cli-multipart.py" \
+            "$RUNNER_TEMP/vk-cli-probe/node_modules/@vkontakte/vk-miniapps-deploy/bin/vk-miniapps-deploy" "$(command -v node)"
