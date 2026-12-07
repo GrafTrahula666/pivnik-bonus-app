@@ -46,11 +46,30 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: '24.22.3'
           cache: npm
 
       - name: Install exact dependencies
         run: npm ci
+
+      - name: Install and audit locked VK publishing CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "${MINI_APPS_ACCESS_TOKEN:-}"
+          probe="$RUNNER_TEMP/vk-cli-probe"
+          fixture="$GITHUB_WORKSPACE/.github/fixtures/vk-cli"
+          mkdir -m 700 "$probe"
+          cp "$fixture/package.json" "$fixture/package-lock.json" "$probe/"
+          cd "$probe"
+          npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+          npm ls --all --json > "$RUNNER_TEMP/vk-cli-production-tree.json"
+          cmp package.json "$fixture/package.json"
+          cmp package-lock.json "$fixture/package-lock.json"
+          npm audit --json --audit-level=low --registry=https://registry.npmjs.org > "$RUNNER_TEMP/vk-cli-production-audit.json"
+          node -e 'const r = require(process.argv[1]); if (r.error || r.metadata?.vulnerabilities?.total !== 0) process.exit(1); console.log("PASS: npm audit reports zero vulnerabilities");' "$RUNNER_TEMP/vk-cli-production-audit.json"
+          cmp package-lock.json "$fixture/package-lock.json"
+          sha256sum package.json package-lock.json
 
       - name: Run focused VK regressions
         run: |
@@ -269,7 +288,9 @@ jobs:
           node scripts/vk-production-handoff.mjs verify
           test "$RELEASE_SHA" = "$(git ls-remote --heads origin main | cut -f1)"
           log="$RUNNER_TEMP/vk-miniapps-production-deploy.log"
-          npx -y @vkontakte/vk-miniapps-deploy@1.0.2 2>&1 | tee "$log"
+          cmp "$RUNNER_TEMP/vk-cli-probe/package.json" "$GITHUB_WORKSPACE/.github/fixtures/vk-cli/package.json"
+          cmp "$RUNNER_TEMP/vk-cli-probe/package-lock.json" "$GITHUB_WORKSPACE/.github/fixtures/vk-cli/package-lock.json"
+          node "$RUNNER_TEMP/vk-cli-probe/node_modules/@vkontakte/vk-miniapps-deploy/bin/vk-miniapps-deploy" 2>&1 | tee "$log"
           web_url="$(sed -n 's/^iframe_secure_url:[[:space:]]*//p' "$log" | tail -n 1 | tr -d '\r')"
           mobile_url="$(sed -n 's/^m_iframe_secure_url:[[:space:]]*//p' "$log" | tail -n 1 | tr -d '\r')"
           mvk_url="$(sed -n 's/^vk_mini_app_mvk_url:[[:space:]]*//p' "$log" | tail -n 1 | tr -d '\r')"

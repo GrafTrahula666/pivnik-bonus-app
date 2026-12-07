@@ -226,7 +226,19 @@ test('VK production publishing is manual only and requires an exact SHA approval
   assert.doesNotMatch(workflow, /node scripts\/build-vk-hosting\.mjs/);
   const deployment = workflow.slice(publish);
   assert.ok(deployment.indexOf('node scripts/vk-production-handoff.mjs verify') >= 0);
-  assert.ok(deployment.indexOf('node scripts/vk-production-handoff.mjs verify') < deployment.indexOf('npx -y @vkontakte/vk-miniapps-deploy@1.0.2'));
+  const cli = 'node "$RUNNER_TEMP/vk-cli-probe/node_modules/@vkontakte/vk-miniapps-deploy/bin/vk-miniapps-deploy"';
+  assert.ok(deployment.includes(cli));
+  assert.ok(deployment.indexOf('node scripts/vk-production-handoff.mjs verify') < deployment.indexOf(cli));
+  assert.doesNotMatch(deployment, /\\b(?:npx|npm)\\s/);
+  const install = workflow.indexOf('      - name: Install and audit locked VK publishing CLI');
+  assert.ok(install >= 0 && install < approval);
+  const setup = workflow.slice(install, approval);
+  assert.match(workflow, /node-version: '24\\.22\\.3'/);
+  assert.match(setup, /npm ci --ignore-scripts --no-audit --no-fund/);
+  assert.match(setup, /npm audit --json --audit-level=low/);
+  assert.match(setup, /vulnerabilities\\?\\.total !== 0/);
+  assert.doesNotMatch(setup, /secrets\\.VK_MINI_APPS_ACCESS_TOKEN/);
+  assert.match(deployment, /cmp "\\$RUNNER_TEMP\\/vk-cli-probe\\/package-lock\\.json"/);
 });
 
 test('approved common release succeeds and verifies the exact run attempt', async () => {
