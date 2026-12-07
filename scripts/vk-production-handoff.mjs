@@ -46,6 +46,9 @@ function binding({ workspace, temp, sha, manifestSha256 }) {
   const config = JSON.parse(readRegular(join(workspace, 'vk-hosting-config.json'), 64 * 1024));
   require(config.static_path === 'vk-hosting-build' && config.app_id === 54694987,
     'Unexpected VK publication target configuration');
+  // vk-miniapps-deploy@1.0.2 uses a truthy bundleFile instead of zipping static_path.
+  // Do not allow an unchecked archive override in the directory-bound handoff.
+  require(!Object.hasOwn(config, 'bundleFile'), 'Unexpected VK publication archive override');
   return { run, job, root: join(workspace, 'vk-hosting-build'),
     manifest: join(temp, manifestName),
     expected: { sha, runId: String(run.id), runAttempt: String(run.run_attempt), manifestSha256 } };

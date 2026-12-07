@@ -191,3 +191,25 @@ test('VK handoff re-verification rejects tampering after preparation and a subst
   writeFileSync(join(f.root, 'app.js'), 'tampered');
   assert.throws(() => verifyVkProductionHandoff(f.options), /Bundle file list or content mismatch/);
 });
+
+test('VK handoff rejects CLI archive override before staging or final verification', async t => {
+  const f = handoffFixture(t);
+  const configPath = join(f.workspace, 'vk-hosting-config.json');
+  const config = JSON.parse(readFileSync(configPath, 'utf8'));
+  const alternate = { ...config, bundleFile: './unchecked.zip' };
+  writeFileSync(join(f.workspace, 'unchecked.zip'), 'unapproved archive');
+  writeFileSync(configPath, JSON.stringify(alternate));
+  await assert.rejects(() => stageVkProductionHandoff(f.options), /Unexpected VK publication archive override/);
+  assert.equal(f.checks(), 0);
+  assert.equal(f.calls.length, 0);
+  assert.equal(existsSync(f.root), false);
+  writeFileSync(configPath, JSON.stringify(config));
+  await stageVkProductionHandoff(f.options);
+  assert.equal(verifyVkProductionHandoff(f.options).fileCount, 8);
+  for (const bundleFile of ['./unchecked.zip', '', null]) {
+    writeFileSync(configPath, JSON.stringify({ ...config, bundleFile }));
+    assert.throws(() => verifyVkProductionHandoff(f.options), /Unexpected VK publication archive override/);
+  }
+  writeFileSync(configPath, JSON.stringify(config));
+  assert.equal(verifyVkProductionHandoff(f.options).fileCount, 8);
+});
