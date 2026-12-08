@@ -188,18 +188,31 @@ jobs:
             --header 'Accept: application/vnd.github+json'
             --header 'X-GitHub-Api-Version: 2022-11-28')
           readback() {
-            local label="$1" code rc=0
+            local label="$1" code rc attempt=1 max_attempts=1
             shift
-            case "$label" in artifact-list|artifact-zip|attempt-jobs) ;; *) return 64 ;; esac
+            case "$label" in artifact-list|attempt-jobs) ;; artifact-zip) max_attempts=3 ;; *) return 64 ;; esac
+            # Retry only a 404/22 on the exact freshly uploaded archive; never accept missing evidence.
             # Do not log raw stderr, URLs, response headers, body, or credentials.
-            code=$(curl -q "${request[@]}" "$@" --write-out '%{http_code}' 2>/dev/null) || rc=$?
-            if [[ ! "$code" =~ ^[0-9]{3}$ ]]; then code=unknown; fi
-            if (( rc != 0 )) || [[ "$code" != 200 ]]; then
+            while :; do
+              rc=0
+              code=$(curl -q "${request[@]}" "$@" --write-out '%{http_code}' 2>/dev/null) || rc=$?
+              if [[ ! "$code" =~ ^[0-9]{3}$ ]]; then code=unknown; fi
+              if (( rc == 0 )) && [[ "$code" == 200 ]]; then
+                printf 'Runtime retirement readback: endpoint=%s http=200\n' "$label"
+                return 0
+              fi
+              if [[ "$label" == artifact-zip && "$code" == 404 && "$rc" == 22 ]] && (( attempt < max_attempts )); then
+                printf 'Runtime retirement readback: endpoint=%s http=404 curl_exit=22 (attempt=%d); retrying\n' "$label" "$attempt"
+                # Only the temporary archive in the unique runner directory may be discarded.
+                rm -f -- "$output/reports.zip" || return 1
+                sleep 2 || return 1
+                attempt=$((attempt + 1))
+                continue
+              fi
               printf '::error title=Runtime retirement readback::endpoint=%s http=%s curl_exit=%d\n' "$label" "$code" "$rc" >&2
               if (( rc != 0 )); then return "$rc"; fi
               return 1
-            fi
-            printf 'Runtime retirement readback: endpoint=%s http=200\n' "$label"
+            done
           }
           # An HTTP 200 empty list immediately after upload may be transient.
           # Poll only a well-formed empty response; never retry ambiguity or malformed evidence.

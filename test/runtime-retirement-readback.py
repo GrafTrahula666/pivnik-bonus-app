@@ -48,10 +48,14 @@ curl() {
     [[ "$args" == *' --retry 2 --retry-delay 2 '* && "$args" != *' --location '* ]] || return 98
   fi
   printf '%s\n' "$label" >> "$TMPDIR/calls"
+  if [[ "$label" == artifact-zip && -e "$dest" ]]; then return 97; fi
   if [[ "$label" == "$FAIL_LABEL" ]]; then
-    echo 'FAKE_SECRET https://signed.example/private?signature=FAKE_SIGNATURE' >&2
-    printf '%s' "$FAIL_CODE"
-    return "$FAIL_RC"
+    if [[ "$label" != artifact-zip ]] || (( $(grep -c '^artifact-zip$' "$TMPDIR/calls") <= ZIP_FAIL_COUNT )); then
+      if [[ "$label" == artifact-zip ]]; then printf 'partial' > "$dest"; fi
+      echo 'FAKE_SECRET https://signed.example/private?signature=FAKE_SIGNATURE' >&2
+      printf '%s' "$FAIL_CODE"
+      return "$FAIL_RC"
+    fi
   fi
   if [[ "$label" == artifact-list ]]; then
     case "$LISTING_MODE" in
@@ -79,28 +83,30 @@ curl() {
 
 
 class Readback(unittest.TestCase):
-    def run_case(self, label='', code='200', rc=0, expected=0, listing_mode='one', polls=1, listing_failure=False):
+    def run_case(self, label='', code='200', rc=0, expected=0, listing_mode='one', polls=1, listing_failure=False, zip_attempts=1, zip_fail_count=3):
         with tempfile.TemporaryDirectory() as d:
             script = HARNESS + readback_block() + "printf 'VALIDATOR_REACHED\\n'\n"
             p = subprocess.run(['bash', '-c', script],
                                env={**os.environ, 'TMPDIR': d, 'FAIL_LABEL': label,
-                                    'FAIL_CODE': code, 'FAIL_RC': str(rc), 'LISTING_MODE': listing_mode},
+                                    'FAIL_CODE': code, 'FAIL_RC': str(rc), 'LISTING_MODE': listing_mode,
+                                    'ZIP_FAIL_COUNT': str(zip_fail_count)},
                                capture_output=True, text=True, timeout=10)
             log = p.stdout + p.stderr
             self.assertEqual(p.returncode, expected, log)
             for secret in ('FAKE_SECRET', 'FAKE_SIGNATURE', 'https://'):
                 self.assertNotIn(secret, log)
             calls = Path(d, 'calls').read_text().splitlines()
-            all_calls = ['artifact-list'] * polls + ['artifact-zip', 'attempt-jobs']
+            all_calls = ['artifact-list'] * polls + ['artifact-zip'] * zip_attempts + ['attempt-jobs']
             expected_calls = ['artifact-list'] * polls if listing_failure else (
-                all_calls[:all_calls.index(label) + 1] if label else all_calls)
+                all_calls[:-1] if label == 'artifact-zip' and expected else (
+                    all_calls[:all_calls.index(label) + 1] if label and expected else all_calls))
             self.assertEqual(calls, expected_calls)
             sleeps = Path(d, 'sleeps')
-            self.assertEqual(len(sleeps.read_text().splitlines()) if sleeps.exists() else 0, polls - 1)
+            self.assertEqual(len(sleeps.read_text().splitlines()) if sleeps.exists() else 0, polls - 1 + zip_attempts - 1)
             if listing_failure:
                 self.assertNotIn('VALIDATOR_REACHED', log)
                 self.assertIn('artifact listing not uniquely available', log)
-            elif label:
+            elif label and expected:
                 self.assertNotIn('VALIDATOR_REACHED', log)
                 status = code if len(code) == 3 and code.isascii() and code.isdigit() else 'unknown'
                 self.assertIn(f'endpoint={label} http={status} curl_exit={rc}', log)
@@ -111,7 +117,10 @@ class Readback(unittest.TestCase):
 
     def test_success(self): self.run_case()
     def test_list_404(self): self.run_case('artifact-list', '404', 22, 22)
-    def test_zip_404(self): self.run_case('artifact-zip', '404', 22, 22)
+    def test_zip_404(self): self.run_case('artifact-zip', '404', 22, 22, zip_attempts=3)
+    def test_zip_404_recovers(self): self.run_case('artifact-zip', '404', 22, zip_attempts=2, zip_fail_count=1)
+    def test_zip_404_recovers_last_attempt(self): self.run_case('artifact-zip', '404', 22, zip_attempts=3, zip_fail_count=2)
+    def test_zip_403_no_retry(self): self.run_case('artifact-zip', '403', 22, 22)
     def test_jobs_404(self): self.run_case('attempt-jobs', '404', 22, 22)
     def test_timeout(self): self.run_case('artifact-zip', '000', 28, 28)
     def test_403(self): self.run_case('attempt-jobs', '403', 22, 22)
