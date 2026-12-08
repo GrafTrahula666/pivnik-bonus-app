@@ -14,18 +14,18 @@ function setup() {
   const data={
     describeEnvironment:{project:{id:projectId},environment:{...env},region:null,staged:null,
       volumes:[],buckets:[],sharedVariableNames:[],services:[{id:serviceId,name,state:'live',
-        stagedChangeCount:0,numReplicas:1,cronSchedule:null,volumeMounts:[],
+        stagedChangeCount:0,numReplicas:1,regions:['sfo'],cronSchedule:null,volumeMounts:[],
         source:{image,repo:null,branch:null},latestDeployment:{...deployment}}]},
     describeService:{environment:{...env},service:{id:serviceId,name,state:'live'},staged:null,
       stagedChanges:[],volumes:[],variableNames:['PORT'],domains:{serviceDomains:[],customDomains:[]},
-      tcpProxies:[],config:{source:{image},deploy:{healthcheckPath:'/',healthcheckTimeout:60}},
+      tcpProxies:[],config:{source:{image},deploy:{healthcheckPath:'/',healthcheckTimeout:60,multiRegionConfig:{sfo:{numReplicas:1}}}},
       latestDeployment:{...deployment}},
     environmentStatus:{environment:{...env},pendingWork:[],summary:{totalServices:1,servicesWithIssues:0},
       services:[{serviceId,serviceName:name,state:'online',hasIssues:false,hasVolume:false,isCronJob:false,
         activeDeployments:[{...deployment}],replicaStatus:{running:1,total:1,crashed:0},
         issues:{warningCount:0,criticalCount:0}}]},
     listDeployments:{deployments:[{...deployment,serviceId,environmentId,
-      snapshotId:'97cfac59-b736-4832-a0d4-d677f6256471',meta:{image}}]}
+      snapshotId:'97cfac59-b736-4832-a0d4-d677f6256471',regions:['sfo'],meta:{image}}]}
   };
   const calls=[];
   const readers=Object.fromEntries(Object.keys(data).map(k=>[k,async args=>{
@@ -122,4 +122,18 @@ for (const [label,change] of [
 ]) test('blocks canary config override: '+label,async()=>{
   const {data,readers}=setup(); change(data.describeService.config);
   await assert.rejects(acquireSyntheticRailwayReadback(readers,id),/blocked/);
+});
+
+for (const [label, change] of [
+  ['configured two replicas',d=>d.describeService.config.deploy.multiRegionConfig.sfo.numReplicas=2],
+  ['extra configured region',d=>d.describeService.config.deploy.multiRegionConfig.iad={numReplicas:1}],
+  ['configured foreign region',d=>d.describeService.config.deploy.multiRegionConfig={iad:{numReplicas:1}}],
+  ['foreign deployment region',d=>d.listDeployments.deployments[0].regions=['iad']],
+  ['foreign inventory region',d=>d.describeEnvironment.services[0].regions=['iad']],
+  ['string replica count',d=>d.describeService.config.deploy.multiRegionConfig.sfo.numReplicas='1'],
+  ['missing region evidence',d=>delete d.describeService.config.deploy.multiRegionConfig],
+  ['unknown region setting',d=>d.describeService.config.deploy.multiRegionConfig.sfo.futureHook='fixture']
+]) test('blocks inconsistent canary placement: '+label,async()=>{
+  const {data,readers}=setup(); change(data);
+  await assert.rejects(acquireSyntheticRailwayReadback(readers,id),/region or configured replica mismatch/);
 });

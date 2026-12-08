@@ -109,6 +109,14 @@ export async function acquireSyntheticRailwayReadback(readers, expectedDeploymen
     latest.url === null && typeof latest.snapshotId === 'string' && UUID.test(latest.snapshotId) &&
     imageOnly(latest.meta && {image:latest.meta.image, branch:latest.meta.branch,
       commitSha:latest.meta.commitHash, repo:latest.meta.repo}), 'deployment image or identity');
+  const regionConfig = detail.config.deploy.multiRegionConfig;
+  const regions = item.regions;
+  requireReadback(one(regions) && typeof regions[0] === 'string' && regions[0].length > 0 &&
+    one(latest.regions) && latest.regions[0] === regions[0] &&
+    regionConfig && typeof regionConfig === 'object' && !Array.isArray(regionConfig) &&
+    Object.keys(regionConfig).length === 1 && Object.hasOwn(regionConfig, regions[0]) &&
+    regionConfig[regions[0]] && Object.keys(regionConfig[regions[0]]).length === 1 &&
+    regionConfig[regions[0]].numReplicas === 1, 'region or configured replica mismatch');
   // observedAt is the START of acquisition, not an optimistic completion time.
   // The combined adapter must use the oldest GitHub/Railway observation.
   return { target: { ...TARGET }, expectedDeploymentId, observedAt,

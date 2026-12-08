@@ -151,18 +151,18 @@ function combinedRailwayFixture() {
     const data={
       describeEnvironment:{project:{id:projectId},environment:{...env},region:null,staged:null,
         volumes:[],buckets:[],sharedVariableNames:[],services:[{id:serviceId,name,state:'live',
-          stagedChangeCount:0,numReplicas:1,cronSchedule:null,volumeMounts:[],
+          stagedChangeCount:0,numReplicas:1,regions:['sfo'],cronSchedule:null,volumeMounts:[],
           source:{image,repo:null,branch:null},latestDeployment:{...deployment}}]},
       describeService:{environment:{...env},service:{id:serviceId,name,state:'live'},staged:null,
         stagedChanges:[],volumes:[],variableNames:['PORT'],domains:{serviceDomains:[],customDomains:[]},
-        tcpProxies:[],config:{source:{image},deploy:{healthcheckPath:'/',healthcheckTimeout:60}},
+        tcpProxies:[],config:{source:{image},deploy:{healthcheckPath:'/',healthcheckTimeout:60,multiRegionConfig:{sfo:{numReplicas:1}}}},
         latestDeployment:{...deployment}},
       environmentStatus:{environment:{...env},pendingWork:[],summary:{totalServices:1,servicesWithIssues:0},
         services:[{serviceId,serviceName:name,state:'online',hasIssues:false,hasVolume:false,isCronJob:false,
           activeDeployments:[{...deployment}],replicaStatus:{running:1,total:1,crashed:0},
           issues:{warningCount:0,criticalCount:0}}]},
       listDeployments:{deployments:[{...deployment,serviceId,environmentId,
-        snapshotId:'97cfac59-b736-4832-a0d4-d677f6256471',meta:{image}}]}
+        snapshotId:'97cfac59-b736-4832-a0d4-d677f6256471',regions:['sfo'],meta:{image}}]}
     };
     const calls=[];
     const readers=Object.fromEntries(Object.keys(data).map(k=>[k,async args=>{
@@ -335,7 +335,6 @@ test('GitHub readback rejects duplicate fixture keys even with a matching ZIP di
 test('combined readback rejects command-free config drift with unchanged deployment and snapshot',async()=>{
   for(const change of [
     c=>c.deploy.ipv6EgressEnabled=true,
-    c=>c.deploy.multiRegionConfig={iad:{numReplicas:1}},
     c=>c.build.builder='NIXPACKS',
     c=>c.deploy.runtime='V1'
   ]){
@@ -382,3 +381,18 @@ for (const name of ["Build and verify exact production VK artifact","Upload immu
     });
   }
 }
+
+test('combined readback rejects even a consistent region change between rounds',async()=>{
+  const g=fixture(),r=combinedRailwayFixture();
+  const read=r.readers.describeEnvironment;let count=0;
+  r.readers.describeEnvironment=async args=>{
+    if(++count===2){
+      r.data.describeEnvironment.services[0].regions=['iad'];
+      r.data.describeService.config.deploy.multiRegionConfig={iad:{numReplicas:1}};
+      r.data.listDeployments.deployments[0].regions=['iad'];
+    }
+    return read(args);
+  };
+  await assert.rejects(acquireSyntheticCombinedReadback(combinedInput(g,r)),
+    /Railway evidence changed between rounds/);
+});
