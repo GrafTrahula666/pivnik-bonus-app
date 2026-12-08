@@ -326,21 +326,63 @@ jobs:
           [ -n "$target" ] || target="$WEB_URL"
           [ -n "$target" ] || target="$MVK_URL"
           test -n "$target"
-          case "$target" in
-            https://prod-app54694987-*.pages-ac.vk-apps.ru/index.html|https://prod-app54694987-*.pages-ac.vk-apps.com/index.html) ;;
-            *) echo "Unexpected VK production URL: $target"; exit 1 ;;
-          esac
+          if ! [[ "$target" =~ ^https://prod-app54694987-[a-zA-Z0-9-]+\.pages-ac\.vk-apps\.(ru|com)/index\.html$ ]]; then
+            echo "::error::Unexpected VK production URL" >&2
+            exit 1
+          fi
 
           base="${target%/index.html}"
           dir="$RUNNER_TEMP/vk-production-smoke"
           mkdir -p "$dir"
 
+          # Follow only explicit HTTPS redirects within the exact approved origin.
+          # curl resolves relative Location values, but never sends the next request itself.
+          readback() {
+            local url="$1" body="$2" headers="$3" reply status next hop
+            shift 3
+            for hop in 0 1 2 3 4 5; do
+              if [[ "$url" != "$base/"* || "$url" =~ [[:space:][:cntrl:]] ]]; then
+                echo "::error::VK redirect outside approved origin" >&2
+                return 2
+              fi
+              if ! reply="$(curl --disable --globoff --proto '=https' --silent --show-error \
+                --connect-timeout 10 --max-time 30 "$@" \
+                --dump-header "$headers" --output "$body" \
+                --write-out '%{http_code}\n%{redirect_url}' "$url")"; then
+                return 1
+              fi
+              status="${reply%%$'\n'*}"
+              case "$status" in
+                301|302|303|307|308)
+                  next="${reply#*$'\n'}"
+                  if [[ "$next" == "$reply" || "$next" != "$base/"* || "$next" =~ [[:space:][:cntrl:]] ]]; then
+                    echo "::error::VK redirect outside approved origin or missing Location" >&2
+                    return 2
+                  fi
+                  if [ "$hop" = 5 ]; then
+                    echo "::error::VK redirect limit exceeded" >&2
+                    return 2
+                  fi
+                  url="$next"
+                  ;;
+                3*) echo "::error::Unexpected VK redirect status" >&2; return 2 ;;
+                *) printf '%s' "$status"; return 0 ;;
+              esac
+            done
+            return 2
+          }
+
           ready=0
           for attempt in $(seq 1 180); do
-            code="$(curl --silent --show-error --location               --connect-timeout 10 --max-time 30               --dump-header "$dir/index.headers"               --output "$dir/index.html"               --write-out '%{http_code}' "$target" || true)"
-            if [ "$code" = "200" ]; then
-              ready=1
-              break
+            if code="$(readback "$target" "$dir/index.html" "$dir/index.headers")"; then
+              if [ "$code" = "200" ]; then
+                ready=1
+                break
+              fi
+            else
+              rc=$?
+              [ "$rc" = 1 ] || exit "$rc"
+              code=transport-error
             fi
             echo "VK production host not ready: HTTP $code (attempt $attempt/180)"
             sleep 5
@@ -353,13 +395,10 @@ jobs:
           assert_no_match -q 'telegram.org/js/telegram-web-app.js' "$dir/index.html"
           cmp -s vk-hosting-build/index.html "$dir/index.html" || { echo '::error::VK readback differs: index.html' >&2; exit 1; }
 
-          fetch() {
-            curl --fail --silent --show-error --location               --retry 4 --retry-delay 2 --retry-all-errors               --connect-timeout 10 --max-time 30               --dump-header "$3" --output "$2" "$1"
-          }
-
           for asset in app.js vk-platform.js vendor/vk-bridge.js styles.css; do
             safe="${asset//\//_}"
-            fetch "$base/$asset" "$dir/$safe" "$dir/$safe.headers"
+            code="$(readback "$base/$asset" "$dir/$safe" "$dir/$safe.headers" --fail --retry 4 --retry-delay 2 --retry-all-errors)"
+            test "$code" = "200"
             test -s "$dir/$safe"
             cmp -s "vk-hosting-build/$asset" "$dir/$safe" || { echo "::error::VK readback differs: $asset" >&2; exit 1; }
             assert_no_match -Eiq '<!doctype[[:space:]]+html|<html([[:space:]>])' "$dir/$safe"

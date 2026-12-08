@@ -393,7 +393,26 @@ jobs:
                   ("https://wrong.invalid" if mode == "cors-origin" else origin) + "\\r\\n")
               out.write_bytes(b"")
               print("403" if mode == "cors-status" else "204", end="")
-          elif url == target:
+          elif url.startswith(origin + "/"):
+              assert "--location" not in args and "-L" not in args, args
+              assert args[:1] == ["--disable"] and "--globoff" in args, args
+              assert args[args.index("--proto")+1] == "=https", args
+              assert args[args.index("--write-out")+1] == "%{http_code}\\\\n%{redirect_url}", args
+              redirects = {
+                  ("relative-index", target): target + "?v=1",
+                  ("relative-asset", origin + "/app.js"): origin + "/app.js?v=1",
+                  ("foreign-index", target): "https://foreign.invalid/index.html",
+                  ("foreign-asset", origin + "/app.js"): "https://foreign.invalid/app.js",
+                  ("foreign-second-hop", target): target + "?v=1",
+                  ("foreign-second-hop", target + "?v=1"): "https://foreign.invalid/index.html",
+                  ("downgrade", target): target.replace("https:", "http:", 1),
+                  ("redirect-loop", target): target,
+                  ("missing-location", target): "",
+              }
+              if (mode, url) in redirects:
+                  print("302\\n" + redirects[(mode, url)], end="")
+                  sys.exit(0)
+          if url.split("?", 1)[0] == target:
               if mode == "retry" and not (root / "first").exists():
                   (root / "first").touch()
                   print("503", end="")
@@ -404,14 +423,15 @@ jobs:
               out.write_bytes(data + b"stale" if mode == "stale-index" else data)
               print("200", end="")
           elif url.startswith(origin + "/"):
-              asset = url.removeprefix(origin + "/")
+              asset = url.split("?", 1)[0].removeprefix(origin + "/")
               assert asset in ("app.js", "vk-platform.js", "vendor/vk-bridge.js", "styles.css"), asset
               if mode == "asset-http" and asset == "app.js":
                   sys.exit(22)
               headers.write_text("content-type: application/octet-stream\\r\\n")
               data = (root / "vk-hosting-build" / asset).read_bytes()
               out.write_bytes(data + b"stale" if mode == "stale-asset" and asset == "app.js" else data)
-          else:
+              print("200", end="")
+          elif url != "https://139.100.238.159.nip.io/api/me":
               sys.exit(97)
           '''
           # Real bash/grep/cmp/awk; curl and sleep are sentinels. No live network.
@@ -424,6 +444,10 @@ jobs:
               ("cors-origin", False, 6),
               ("railway-marker", False, 1), ("telegram-marker", False, 1),
               ("missing-api-marker", False, 1), ("empty-asset", False, 2),
+              ("relative-index", True, 7), ("relative-asset", True, 7),
+              ("foreign-index", False, 1), ("foreign-asset", False, 2),
+              ("foreign-second-hop", False, 2), ("downgrade", False, 1),
+              ("redirect-loop", False, 6), ("missing-location", False, 1),
           ]
           results = []
           with tempfile.TemporaryDirectory(prefix="propagation-", dir=proof) as td:
@@ -469,6 +493,9 @@ jobs:
                   requests = (root / "requests").read_text().splitlines() if (root / "requests").exists() else []
                   assert (result.returncode == 0) == ok, (mode, result.returncode, result.stdout, result.stderr)
                   assert len(requests) == expected_requests, (mode, requests)
+                  assert all(url.startswith(origin + "/") or url == "https://139.100.238.159.nip.io/api/me" for url in requests), (mode, requests)
+                  if mode in ("foreign-index", "foreign-asset", "foreign-second-hop", "downgrade", "missing-location", "redirect-loop"):
+                      assert result.returncode == 2 and "VK redirect" in result.stderr, (mode, result.stderr)
                   if mode in ("railway-marker", "telegram-marker", "missing-api-marker"):
                       assert requests == [target], (mode, requests)
                       assert (root / "vk-production-smoke/index.html").read_bytes() == (bundle / "index.html").read_bytes(), mode
