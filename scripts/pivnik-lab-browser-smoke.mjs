@@ -59,6 +59,19 @@ try {
         await context.addInitScript((tier) => {
           Object.defineProperty(navigator, 'deviceMemory', { configurable: true, get: () => tier === 'low' ? 2 : 8 });
           Object.defineProperty(navigator, 'hardwareConcurrency', { configurable: true, get: () => tier === 'low' ? 4 : 8 });
+          if (tier === 'low') {
+            // Simulate a real Android failure: context exists but fragment
+            // shader compilation is rejected by its GPU/WebView driver.
+            const originalShaderStatus = WebGLRenderingContext.prototype.getShaderParameter;
+            WebGLRenderingContext.prototype.getShaderParameter = function(shader, param) {
+              if (param === this.COMPILE_STATUS && this.canvas.closest('.mazut-fluid')) return false;
+              return originalShaderStatus.call(this, shader, param);
+            };
+            // Older Android WebViews have MediaQueryList.addListener only.
+            if (typeof MediaQueryList !== 'undefined') {
+              MediaQueryList.prototype.addEventListener = undefined;
+            }
+          }
         }, androidTier);
       }
       const page = await context.newPage();
@@ -81,7 +94,16 @@ try {
       const profile = { id: '4242', provider: platform, firstName: 'Lab', lastName: 'QA', role: 'user', balance: 321, termsAccepted: true, onboardingComplete: true, avatarSource: 'preset_male', profileFrame: 'none', totalLiters: 12.5, beerProgressLiters: 3, beerGiftLiters: 0, status: { name: 'Путник', bonusPercent: 5 }, privacy: {} };
       const payload = { token: 'fixture-session', profile, statuses: [], design: null };
       await page.addInitScript(() => {
-        window.Telegram = { WebApp: { initData: 'fixture-init', ready() {}, expand() {}, setHeaderColor(color) { window.fixtureHeaderColor = color; }, setBackgroundColor(color) { window.fixtureBackgroundColor = color; }, setBottomBarColor(color) { window.fixtureBottomBarColor = color; }, BackButton: { onClick(handler) { window.fixtureTelegramBack = handler; }, show() {}, hide() {} } } };
+        window.fixtureTelegramSwipesEnabled = true;
+        window.Telegram = { WebApp: {
+          initData: 'fixture-init',
+          ready() {}, expand() {}, setHeaderColor(color) { window.fixtureHeaderColor = color; }, setBackgroundColor(color) { window.fixtureBackgroundColor = color; }, setBottomBarColor(color) { window.fixtureBottomBarColor = color; },
+          isVersionAtLeast() { return true; },
+          get isVerticalSwipesEnabled() { return window.fixtureTelegramSwipesEnabled; },
+          disableVerticalSwipes() { window.fixtureTelegramSwipesEnabled = false; },
+          enableVerticalSwipes() { window.fixtureTelegramSwipesEnabled = true; },
+          BackButton: { onClick(handler) { window.fixtureTelegramBack = handler; }, show() {}, hide() {} }
+        } };
       });
       await page.route('**/*', async route => {
         const request = route.request();
@@ -137,6 +159,16 @@ try {
           return {
             tier: document.documentElement.dataset.pivnikPerformance,
             renderer: canvas.dataset.mazutQuality,
+            engine: canvas.dataset.mazutRenderer,
+            inkVisible: (() => {
+              if (canvas.dataset.mazutRenderer !== 'software') return null;
+              const data = canvas.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height).data;
+              if (!data) return false;
+              for (let i = 3; i < data.length; i += 64 * 4) {
+                if (data[i] > 30) return true;
+              }
+              return false;
+            })(),
             pixels: canvas.width * canvas.height,
             android: document.documentElement.classList.contains('android-webview'),
             reduced: document.documentElement.classList.contains('reduce-effects'),
@@ -148,6 +180,12 @@ try {
         assert.equal(probe.android, true, `${name}: Android WebView class missing`);
         assert.equal(probe.tier, androidTier, `${name}: bootstrap performance tier mismatch`);
         assert.equal(probe.renderer, androidTier, `${name}: Mazut performance tier mismatch`);
+        if (androidTier === 'low') {
+          assert.equal(probe.engine, 'software', `${name}: failed Android WebGL shader did not switch to 2D`);
+          assert.equal(probe.inkVisible, true, `${name}: fallback engine paints no visible Mazut`);
+        } else {
+          assert.equal(probe.engine, 'webgl', `${name}: powerful Android did not retain GPU Mazut`);
+        }
         assert.equal(probe.reduced, androidTier === 'low', `${name}: motion fallback mismatch`);
         assert.equal(probe.motion, false, `${name}: simulated motion unexpectedly reduced`);
         assert(probe.pixels > 0 && probe.canvasBounds.width > 0, `${name}: fluid renderer has no canvas`);
@@ -228,8 +266,14 @@ try {
       };
       const screenshot = async (section) => page.screenshot({ path: path.join(output, `${name}-${section}.png`) });
 
+      const guardExpected = platform === 'telegram' && Boolean(androidTier);
+      const waitForTelegramSwipes = (enabled) => page.waitForFunction(
+        expected => window.fixtureTelegramSwipesEnabled === expected, enabled
+      );
+      await waitForTelegramSwipes(!guardExpected);
       await page.locator('#heroQrButton').click();
       await page.waitForFunction(() => document.querySelector('#qrModal').classList.contains('open') && document.querySelector('#qrToken').textContent === 'QA4242');
+      await waitForTelegramSwipes(true);
       await page.locator('#qrImage').evaluate(image => image.decode());
       const sheet = page.locator('#qrModal .qr-sheet');
       await sheet.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
@@ -277,7 +321,27 @@ try {
         assert.equal((await download).suggestedFilename(), 'pivnik-card.png');
       }
       await page.locator('#qrModal [data-close="qrModal"]').click();
+      await waitForTelegramSwipes(!guardExpected);
       await page.screenshot({ path: path.join(output, `${name}-home.png`), fullPage: false });
+      if (androidTier === 'high') {
+        // Chrome's real WEBGL_lose_context extension is not guaranteed in CI;
+        // dispatch the standard event to test recovery logic and navigation.
+        await page.locator('.mazut-fluid canvas').evaluate(canvas => {
+          canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+        });
+        await page.waitForFunction(() => {
+          const canvas = document.querySelector('.mazut-fluid canvas');
+          return canvas?.dataset.mazutRenderer === 'software' && canvas.width > 0;
+        });
+        const recovered = await page.evaluate(() => {
+          const canvas = document.querySelector('.mazut-fluid canvas');
+          const rgba = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+          for (let i = 3; i < rgba.length; i += 64 * 4) if (rgba[i] > 30) return true;
+          return false;
+        });
+        assert.equal(recovered, true, `${name}: WebGL context loss left the liquid invisible`);
+        await page.screenshot({ path: path.join(output, `${name}-context-loss-fallback.png`), fullPage: false });
+      }
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, `${name}: horizontal overflow`);
       const waitFor = (selector) => page.locator(selector).waitFor({ state: 'visible' });
       const open = (id) => waitFor(`#${id}[open]`);
@@ -287,8 +351,51 @@ try {
       const authCalls = () => calls.filter(c => c.path === '/api/auth' || c.path === '/api/bootstrap').length;
       const initialAuthCalls = authCalls();
 
+      if (androidTier === 'low') {
+        // Observe the actual software canvas move without any pointer input.
+        const baseline = await page.locator('.mazut-fluid canvas').evaluate(canvas => {
+          const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+          const alpha = [];
+          for (let i = 3; i < data.length; i += 256) alpha.push(data[i]);
+          return alpha;
+        });
+        await page.waitForFunction(alpha => {
+          const canvas = document.querySelector('.mazut-fluid canvas');
+          const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+          return alpha.filter((value, i) => Math.abs(value - data[3 + i * 256]) > 35).length > 12;
+        }, baseline, { polling: 250, timeout: 5000 });
+      }
+
+      if (androidTier === 'high') {
+        await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+        const start = await page.locator('.mazut-gesture').evaluate(gesture => {
+          const rect = gesture.getBoundingClientRect();
+          const start = { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + 8) };
+          const probe = window.fixtureMazutTouch = { moved: false, cancelled: false };
+          const stage = gesture.closest('.mazut-stage');
+          stage.addEventListener('pointerdown', event => {
+            probe.startedOnGesture = event.target === gesture;
+          }, { once: true });
+          stage.addEventListener('pointermove', event => {
+            if (event.pointerType === 'touch' && stage.hasPointerCapture(event.pointerId)) probe.moved = true;
+          });
+          stage.addEventListener('pointercancel', () => { probe.cancelled = true; }, { once: true });
+          return start;
+        });
+        const cdp = await context.newCDPSession(page);
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+        for (const offset of [24, 62, 110]) {
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...start, y: start.y + offset }] });
+        }
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await cdp.detach();
+        assert.deepEqual(await page.evaluate(() => window.fixtureMazutTouch),
+          { startedOnGesture: true, moved: true, cancelled: false }, `${name}: vertical touch must reach Mazut from its top`);
+      }
+
       await page.locator('.mazut-lab').click();
       await screen('spaceverse-lab');
+      await waitForTelegramSwipes(true);
       assert.equal(await page.locator('.lab-projector:visible').count(), 5);
       await page.locator('#labGuide').click();
       await expectBackdrop('dialog.lab-dialog[open]', '::backdrop');
@@ -421,6 +528,7 @@ try {
       await page.screenshot({ path: path.join(output, `${name}-lab.png`) });
       await page.locator('#labBack').click();
       await screen('client');
+      await waitForTelegramSwipes(!guardExpected);
       await page.waitForFunction(() => !history.state?.pivnikLab);
       await page.locator('.mazut-lab').click();
       await screen('spaceverse-lab');
