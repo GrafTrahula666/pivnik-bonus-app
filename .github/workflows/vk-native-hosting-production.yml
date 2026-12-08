@@ -85,7 +85,8 @@ jobs:
         run: |
           set -euo pipefail
           for path in healthz readyz; do
-            curl --fail --silent --show-error --location               --retry 4 --retry-delay 2 --retry-all-errors               --connect-timeout 10 --max-time 20               "https://139.100.238.159.nip.io/$path" >/dev/null
+            code=$(curl -q --fail --silent --show-error --proto '=https' --retry 4 --retry-delay 2 --retry-all-errors --connect-timeout 10 --max-time 20 --write-out '%{http_code}' --output /dev/null "https://139.100.238.159.nip.io/$path")
+            [[ "$code" == 200 ]]
           done
 
       - name: Verify the approved PIVNIK release for this SHA
