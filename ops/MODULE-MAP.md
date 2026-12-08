@@ -1,3 +1,48 @@
+## 2026-11-09: Android Mazut renderer compatibility fallback (Draft, not deployed)
+
+The existing production Mazut on `main` can mount its stage and leave it
+transparent when Android WebGL is present but its shader compilation/link or
+framebuffer allocation fails: `createRenderer()` threw into the outer
+`enableMazutHome()` warning handler with no canvas fallback. It also relied
+on `MediaQueryList.addEventListener` and unguarded observer constructors,
+which are absent on some older WebViews. Root cause on any specific phone
+remains unconfirmed without device logs.
+
+`assets/home-mazut/fluid.js` now switches to the existing CPU/2D liquid
+renderer upon WebGL initialization or framebuffer failure, allocating a fresh
+canvas when WebGL already owns the old one. The ink overlay is rebound to
+that new canvas. A WebGL context-loss event also activates 2D instead of
+leaving the old canvas transparent. Missing MediaQueryList modern listeners,
+ResizeObserver or IntersectionObserver no longer abort initialization.
+A static dark liquid silhouette is the last fallback only when both graphics
+contexts are unavailable. Android-only CPU fallback limits offscreen width to
+260/300/340 px for LOW/balanced/HIGH, throttles software paints to at most
+roughly 18 fps, and further reduces backing resolution if sustained paints
+exceed 24 ms. **The existing iOS and desktop budgets are byte-for-byte
+preserved in the policy**, and the normal Android GPU render loop and fluid
+physics, shader, viscosity `1.265`, status, QR, bonuses, navigation and server
+routes remain unchanged. The new pure `getMazutSoftwareBudget` is covered
+by separate explicit Android/iOS policy assertions.
+
+The existing Telegram/VK Lab smoke injects a broken Android GPU shader and
+legacy MediaQueryList implementation, then asserts the actual 2D canvas
+contains painted pixels; HIGH Android must still use WebGL. Cache-versioned
+assets ensure old WebView copies do not mask a subsequent approved release.
+Full CI and **physical Android tests** are required before merge/deploy.
+
+## Mazut idle circulation and touch region (2026-11-09)
+
+The Mazut simulation applies a low-frequency circulation when the user is
+idle, using the existing physics step, viscosity, touch strength and paint
+budgets. The gesture region starts at the top of the stage and keeps the
+side gutters and lower controls available. With motion enabled, the live
+Mazut home temporarily disables Telegram's vertical minimization gesture
+inside the app on SDK 7.7+. It restores the prior enabled state on leaving
+home, opening a modal or pausing interaction. The Telegram header still
+handles its native gesture. VK uses the same touch region without calling
+Telegram APIs. The browser smoke checks canvas motion, downward touch
+capture near the top, and the Telegram gesture settings around QR and Lab.
+
 ## 2026-11-08: Mazut home mobile layout correction (dependent Draft)
 
 The approved Mazut home relocates the original `#heroQrButton`, profile
@@ -738,6 +783,8 @@ retains discovery, initialization and historical period controls. After an initi
 save the UI opens the tracked list. Refresh stays at 120 seconds; sync quality
 and warnings remain visible, with detailed watermarks in a disclosure. This is a
 UI-only view: no second counter, migration, provider write or importer change.
+
+The owner action **«Изменить остаток»** uses the existing audited `count` baseline to replace a negative or stale calculated value with the owner's chosen nonnegative actual liters (including zero). The previous receipts and journal remain unchanged, and future sales still deduct from the new baseline. The count form prefills a nonnegative current balance, leaves negative balances blank for explicit correction, and provides a default human-readable audit note. It never sends product quantity to Evotor. The existing server write flag, owner authorization, and confirmation gates remain unchanged. Browser regression: `admin-platform/e2e/beer-inventory.spec.ts`.
 
 ### Evotor stock intake safety (2026-10-25)
 
