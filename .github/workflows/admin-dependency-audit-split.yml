@@ -3,6 +3,8 @@ name: Admin dependency audit split (diagnostic)
 on:
   pull_request:
     paths:
+      - 'package.json'
+      - 'package-lock.json'
       - 'admin-platform/package.json'
       - 'admin-platform/package-lock.json'
       - 'test/admin-dependency-audit-evidence.test.js'
@@ -89,5 +91,48 @@ jobs:
         with:
           name: admin-audit-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/admin-audit/*.json
+          if-no-files-found: error
+          retention-days: 14
+
+  root_audit:
+    name: Root full dependency audit (diagnostic)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install locked root dependencies including dev
+        run: |
+          npm ci --include=dev --ignore-scripts --no-audit
+          git diff --exit-code -- package.json package-lock.json
+      - name: Audit root full dependency graph
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/root-audit"
+          npm audit --include=dev --json > "$RUNNER_TEMP/root-audit/full.json"
+          node --input-type=module - "$RUNNER_TEMP/root-audit/full.json" <<'NODE'
+          import fs from 'node:fs';
+          const report = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          const counts = report.metadata?.vulnerabilities;
+          const dev = report.metadata?.dependencies?.dev;
+          if (!Number.isInteger(dev) || dev < 1 || counts?.total !== 0 ||
+              Object.keys(report.vulnerabilities ?? {}).length !== 0 || !report.vulnerabilities) {
+            throw new Error('Root full audit must include dev dependencies and report zero vulnerabilities');
+          }
+          console.log(JSON.stringify({ devDependencies: dev, vulnerabilities: counts }));
+          NODE
+      - name: Upload root full audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: root-full-audit-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/root-audit/full.json
           if-no-files-found: error
           retention-days: 14
