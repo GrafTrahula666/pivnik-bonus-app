@@ -11,6 +11,9 @@ const validator = match[0].split('\n').map(line => line.slice(10)).join('\n');
 const skipMatch = workflow.match(/^ {10}SKIPPED = \(\n(?: {14,}[^\n]*\n)+ {10}\)/m);
 assert.ok(skipMatch, 'missing inline production skip contract');
 const skipContract = skipMatch[0].split('\n').map(line => line.slice(10)).join('\n');
+const requiredMatch = workflow.match(/^ {10}REQUIRED = \(\n(?: {14,}[^\n]*\n)+ {10}\)/m);
+assert.ok(requiredMatch, 'missing inline required regression contract');
+const requiredContract = requiredMatch[0].split('\n').map(line => line.slice(10)).join('\n');
 const harness = `
 import json, sys
 REPO = 'GrafTrahula666/pivnik-bonus-app'
@@ -18,7 +21,7 @@ BRANCH = 'ci/p0-release-gate-integration-20261115'
 WORKFLOW = 326635394
 TARGET = {'projectId': 'synthetic-only'}
 head = 'a' * 40
-REQUIRED = ('Run automated tests',)
+${requiredContract}
 ${skipContract}
 def require(condition, reason):
     if not condition:
@@ -32,7 +35,7 @@ run = {'id': 123, 'workflow_id': WORKFLOW, 'path': '.github/workflows/release-ga
 job = {'id': 456, 'run_id': 123, 'head_sha': head, 'name': 'Syntax, tests and dependency audit',
        'status': 'completed', 'conclusion': 'success',
        'check_run_url': 'https://api.github.com/repos/' + REPO + '/check-runs/456',
-       'steps': [{'name': REQUIRED[0], 'status': 'completed', 'conclusion': 'success'}] +
+       'steps': [{'name': name, 'status': 'completed', 'conclusion': 'success'} for name in REQUIRED] +
                 [{'name': name, 'status': 'completed', 'conclusion': 'skipped'} for name in SKIPPED]}
 check = {'id': 456, 'head_sha': head, 'app': {'id': 15368}, 'check_suite': {'id': 789},
          'status': 'completed', 'conclusion': 'success'}
@@ -82,6 +85,17 @@ for (const step of ["Build and verify exact production VK artifact","Upload immu
       assert.ifError(result.error);
       assert.equal(result.status,mode==='skipped'?0:42,result.stderr||result.stdout);
       if(mode!=='skipped') assert.ok(result.stdout.includes('unexpected step: '+step),result.stdout);
+    });
+  }
+}
+
+for (const step of ["Validate complete runtime retirement audit evidence","Upload runtime retirement audit evidence","Verify uploaded runtime retirement artifact identity and bytes","Upload runtime retirement artifact binding evidence"]) {
+  for (const mode of ['success','skipped','failure','missing','duplicate','in_progress']) {
+    test('inline synthetic workflow retirement step '+mode+': '+step,()=>{
+      const result=spawnSync('python3',['-c',harness,JSON.stringify({runAttempt:1,job:{run_attempt:1},step,mode})],{encoding:'utf8',timeout:5000});
+      assert.ifError(result.error);
+      assert.equal(result.status,mode==='success'?0:42,result.stderr||result.stdout);
+      if(mode!=='success') assert.ok(result.stdout.includes('unexpected step: '+step),result.stdout);
     });
   }
 }
