@@ -42,13 +42,13 @@ async function runBoundary({ stage, forbidden = '', htmlAsset = '', grepError = 
       const smoke = await shellStep('Wait for VK Hosting propagation and verify production');
       const target = smoke.indexOf('\ntarget=');
       const firstCheck = smoke.indexOf("\ngrep -Eiq '^content-type:");
-      const fetchStart = smoke.indexOf('\nfetch() {', firstCheck);
-      const loopStart = smoke.indexOf('\nfor asset in ', fetchStart);
+      const loopStart = smoke.indexOf('\nfor asset in ', firstCheck);
       const end = smoke.indexOf('\ncors=', loopStart);
-      assert.ok(target > 0 && firstCheck > target && fetchStart > firstCheck && loopStart > fetchStart && end > loopStart);
-      // Execute the real production HTML/asset validation; substitute only HTTP download.
-      body = smoke.slice(0, target) + smoke.slice(firstCheck, fetchStart) +
-        '\nfetch() { cp "vk-hosting-build/${1#\"$base/\"}" "$2"; if [[ "${1#\"$base/\"}" == "$STALE_ASSET" ]]; then printf "\\n/* stale */\\n" >> "$2"; fi; }\n' +
+      assert.ok(target > 0 && firstCheck > target && loopStart > firstCheck && end > loopStart);
+      // Exercise the real validation; substitute readback transport only.
+      // The new helper returns the HTTP status on stdout, just like production.
+      body = smoke.slice(0, target) + smoke.slice(firstCheck, loopStart) +
+        '\nreadback() { local asset="${1#"$base/"}"; cp "vk-hosting-build/$asset" "$2" || return 1; if [[ "$asset" == "$STALE_ASSET" ]]; then printf "\\n/* stale */\\n" >> "$2" || return 1; fi; printf 200; }\n' +
         smoke.slice(loopStart, end);
     }
     const prelude = grepError ? `grep() {
