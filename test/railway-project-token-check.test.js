@@ -16,6 +16,7 @@ test('read-only production secret gate supports exact-scoped Railway project tok
     "let requests = 0;",
     "globalThis.fetch = async (_url, options) => {",
     "  requests++;",
+    "  if (options.redirect !== 'error') throw new Error('UNSAFE_REDIRECT_POLICY');",
     "  const { query } = JSON.parse(options.body);",
     "  if (/mutation/i.test(query)) throw new Error('UNEXPECTED_MUTATION');",
     "  if (options.headers.authorization) {",
@@ -29,13 +30,14 @@ test('read-only production secret gate supports exact-scoped Railway project tok
     "    if (mode === 'malformed') return new Response('PRIVATE_PROVIDER_BODY', { status: 200 });",
     "    if (mode === 'graphql_denial') return new Response(JSON.stringify({ errors: [{ message: 'Not Authorized' }] }), { status: 200 });",
     "    if (mode === 'schema_error') return new Response(JSON.stringify({ errors: [{ message: 'PRIVATE_PROVIDER_BODY' }] }), { status: 200 });",
+    "    if (mode === 'mixed_denial') return new Response(JSON.stringify({ errors: [{ message: 'Not Authorized' }, { message: 'PRIVATE_PROVIDER_BODY' }] }), { status: 200 });",
     "    if (['401', '403', '429', '503', '400'].includes(mode)) return new Response('PRIVATE_PROVIDER_BODY', { status: Number(mode) });",
     "    return new Response(JSON.stringify({",
     "    data: { projectToken: {",
     "      projectId: process.env.FIXTURE_MODE === 'wrong_scope' ? 'another-project' : process.env.EXPECTED_PROJECT,",
     "      environmentId: process.env.FIXTURE_MODE === 'wrong_environment' ? 'another-environment' : process.env.EXPECTED_ENVIRONMENT",
     "    } }",
-    "  }), { status: 200 });",
+    "  }), { status: ['201', '202', '206'].includes(mode) ? Number(mode) : 200 });",
     "  }",
     "  if (!query.includes('unrendered: false')) throw new Error('UNRENDERED_SECRETS_PROHIBITED');",
     "  const values = { SESSION_SECRET: 's'.repeat(48), IDENTITY_TOMBSTONE_SECRET: 't'.repeat(48), NODE_ENV: 'production', ALLOW_DEMO: 'false' };",
@@ -72,13 +74,15 @@ test('read-only production secret gate supports exact-scoped Railway project tok
       ['graphql_denial', 'authorization_unresolved'],
       ['429', 'transport_unavailable'], ['503', 'transport_unavailable'],
       ['network', 'transport_unavailable'], ['400', 'api_response_unexpected'],
-      ['malformed', 'api_response_unexpected'], ['schema_error', 'api_response_unexpected']
+      ['malformed', 'api_response_unexpected'], ['schema_error', 'api_response_unexpected'],
+      ['201', 'api_response_unexpected'], ['202', 'api_response_unexpected'],
+      ['206', 'api_response_unexpected'], ['mixed_denial', 'api_response_unexpected']
     ]) {
       assert.throws(() => run(mode), error => {
         assert.equal(error.status, 1, mode);
         assert.match(error.stderr, new RegExp(code), mode);
         assert.match(error.stderr, /operator review required/, mode);
-        assert.doesNotMatch(error.stderr, /fixture-project-token|another-project|another-environment|UNEXPECTED_MUTATION|PRIVATE_PROVIDER_BODY|safe reads, got/, mode);
+        assert.doesNotMatch(error.stderr, /fixture-project-token|another-project|another-environment|UNEXPECTED_MUTATION|UNSAFE_REDIRECT_POLICY|PRIVATE_PROVIDER_BODY|safe reads, got/, mode);
         return true;
       });
     }
@@ -100,6 +104,7 @@ test('read-only variable reads reject malformed and partial responses on either 
     "let reads = 0;",
     "globalThis.fetch = async (_url, options) => {",
     "  requests++;",
+    "  if (options.redirect !== 'error') throw new Error('UNSAFE_REDIRECT_POLICY');",
     "  const { query } = JSON.parse(options.body);",
     "  if (/mutation/i.test(query)) throw new Error('UNEXPECTED_MUTATION');",
     "  if (project && options.headers.authorization) return respond({ errors: [{ message: 'Not Authorized' }] });",
@@ -108,6 +113,7 @@ test('read-only variable reads reject malformed and partial responses on either 
     "  if (mode === 'valid' || (second && reads === 1)) return respond(valid);",
     "  if (mode === 'network') throw new Error('PRIVATE_PROVIDER_BODY');",
     "  if (mode === '503') return respond({ message: 'PRIVATE_PROVIDER_BODY' }, 503);",
+    "  if (['201', '202', '206'].includes(mode)) return respond(valid, Number(mode));",
     "  if (mode === 'null') return respond(null);",
     "  if (mode === 'errors_object') return respond({ ...valid, errors: { message: 'PRIVATE_PROVIDER_BODY' } });",
     "  if (mode === 'errors_null') return respond({ ...valid, errors: null });",
@@ -138,6 +144,7 @@ test('read-only variable reads reject malformed and partial responses on either 
       for (const stage of ['first', 'second']) {
         for (const [mode, code] of [
           ['network', 'transport_unavailable'], ['503', 'transport_unavailable'],
+          ['201', 'api_response_unexpected'], ['202', 'api_response_unexpected'], ['206', 'api_response_unexpected'],
           ['null', 'api_response_unexpected'], ['errors_object', 'api_response_unexpected'],
           ['errors_null', 'api_response_unexpected'], ['partial', 'api_response_unexpected']
         ]) {
@@ -145,7 +152,7 @@ test('read-only variable reads reject malformed and partial responses on either 
           assert.throws(() => run(mode, header, stage), error => {
             assert.equal(error.status, 1, scenario);
             assert.match(error.stderr, new RegExp(code), scenario);
-            assert.doesNotMatch(error.stderr, /PRIVATE_PROVIDER_BODY|fixture-read-token|UNEXPECTED_MUTATION|Unexpected request count|UNEXPECTED_MODE/, scenario);
+            assert.doesNotMatch(error.stderr, /PRIVATE_PROVIDER_BODY|fixture-read-token|UNEXPECTED_MUTATION|UNSAFE_REDIRECT_POLICY|Unexpected request count|UNEXPECTED_MODE/, scenario);
             return true;
           });
         }

@@ -33,6 +33,7 @@ const PROJECT_TOKEN_SCOPE_QUERY = 'query DetectProjectToken { projectToken { pro
 async function railwayRequest(query, variables, headerName) {
   const response = await fetch(ENDPOINT, {
     method: 'POST',
+    ...(checkOnly ? { redirect: 'error' } : {}),
     headers: {
       [headerName]: headerName === 'authorization' ? `Bearer ${TOKEN}` : TOKEN,
       'content-type': 'application/json',
@@ -50,7 +51,7 @@ async function railwayRequest(query, variables, headerName) {
 function readFailure({ response, payload }) {
   if (response.status === 429 || response.status >= 500) return 'transport_unavailable';
   if (response.status === 401 || response.status === 403) return 'authorization_unresolved';
-  if (!response.ok || !payload || typeof payload !== 'object' || Array.isArray(payload)) {
+  if (response.status !== 200 || !response.ok || !payload || typeof payload !== 'object' || Array.isArray(payload)) {
     return 'api_response_unexpected';
   }
   const errors = payload.errors;
@@ -87,19 +88,12 @@ async function graphql(query, variables = {}) {
     } catch {
       throw new Error('Railway CI project-token scope probe transport_unavailable; operator review required.');
     }
-    const status = probe.response.status;
-    if (status === 429 || status >= 500) {
-      throw new Error('Railway CI project-token scope probe transport_unavailable; operator review required.');
+    const probeFailure = readFailure(probe);
+    if (probeFailure) {
+      throw new Error(`Railway CI project-token scope probe ${probeFailure}; operator review required.`);
     }
-    const errors = probe.payload?.errors;
-    if (status === 401 || status === 403
-        || (probe.response.ok && Array.isArray(errors)
-          && errors.some(error => error?.message === 'Not Authorized'))) {
-      throw new Error('Railway CI project-token scope probe authorization_unresolved; operator review required.');
-    }
-    const scope = probe.payload?.data?.projectToken;
-    if (!probe.response.ok || (errors !== undefined && (!Array.isArray(errors) || errors.length))
-        || typeof scope?.projectId !== 'string' || !scope.projectId
+    const scope = probe.payload.data.projectToken;
+    if (typeof scope?.projectId !== 'string' || !scope.projectId
         || typeof scope?.environmentId !== 'string' || !scope.environmentId) {
       throw new Error('Railway CI project-token scope probe api_response_unexpected; operator review required.');
     }
