@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createServer } from 'node:http';
 import { chromium } from 'playwright';
+import QRCode from 'qrcode';
 process.env.NODE_ENV = 'test';
 process.env.PIVNIK_TEST_IMPORT = '1';
 process.env.DATABASE_URL = 'postgres://fixture:fixture@127.0.0.1:1/fixture';
@@ -14,6 +15,7 @@ const output = path.join(root, 'artifacts/pivnik-lab-browser-smoke');
 await fs.mkdir(output, { recursive: true });
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
 const tgIndex = await renderAppIndex('telegram');
+const qrImage = await QRCode.toDataURL('PVK-QA4242', { width: 256 });
 const server = createServer(async (req, res) => {
   try {
     const u = new URL(req.url, 'http://localhost');
@@ -36,7 +38,7 @@ const diagnostics = [];
 let activePage;
 try {
   for (const platform of ['telegram', 'vk']) {
-    for (const width of [320, 390, 430, 1280]) {
+    for (const width of [320, 360, 390, 414, 430, 1280]) {
       const name = `${platform}-${width}`;
       // The normal visual smoke uses reduced motion. Add actual moving-liquid
       // Android profiles for both runtimes, without touching real accounts.
@@ -95,7 +97,7 @@ try {
         window.fixtureTelegramSwipesEnabled = true;
         window.Telegram = { WebApp: {
           initData: 'fixture-init',
-          ready() {}, expand() {}, setHeaderColor() {}, setBackgroundColor() {}, setBottomBarColor() {},
+          ready() {}, expand() {}, setHeaderColor(color) { window.fixtureHeaderColor = color; }, setBackgroundColor(color) { window.fixtureBackgroundColor = color; }, setBottomBarColor(color) { window.fixtureBottomBarColor = color; },
           isVersionAtLeast() { return true; },
           get isVerticalSwipesEnabled() { return window.fixtureTelegramSwipesEnabled; },
           disableVerticalSwipes() { window.fixtureTelegramSwipesEnabled = false; },
@@ -113,7 +115,8 @@ try {
           calls.push({ path: url.pathname, method: request.method(), body: request.postData(), auth: request.headers().authorization });
           let body = {};
           if (['/api/auth', '/api/bootstrap', '/api/me'].includes(url.pathname)) body = payload;
-          if (url.pathname === '/api/me/qr') body = { shortCode: 'QA4242', image: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>' };
+          if (url.pathname === '/api/me/qr') body = { shortCode: 'QA4242', image: qrImage };
+          if (url.pathname === '/api/wallet/config' && width === 320) body = { appleAvailable: true, googleAvailable: true };
           let status = 200;
           if (url.pathname === '/api/achievements') body = { achievements: [earned, locked], profileAchievements: [earned] };
           if (url.pathname === '/api/leaderboard/monthly') {
@@ -238,6 +241,31 @@ try {
         assert.equal(background.color, expectedStone, `${name}: ${element} has the wrong background color`);
         assert.equal(background.image, 'none', `${name}: old background image on ${element}`);
       }
+      const dark = 'rgb(8, 11, 16)';
+      const expectBackdrop = async (selector, pseudo = null) => {
+        const backdrop = await page.locator(selector).evaluate((element, part) => getComputedStyle(element, part).backgroundColor, pseudo);
+        assert.equal(backdrop, dark, `${name}: ${selector} must have an opaque backdrop`);
+      };
+      const expectTelegramChrome = async (expected) => {
+        if (platform === 'telegram') {
+          assert.deepEqual(await page.evaluate(() => [window.fixtureHeaderColor, window.fixtureBackgroundColor, window.fixtureBottomBarColor]), expected);
+        }
+      };
+      const expectLabShell = async () => {
+        const shell = await page.evaluate(() => {
+          const shell = document.querySelector('#appShell');
+          return {
+            surfaces: [document.documentElement, document.body, shell, shell.querySelector('main')]
+              .map(element => [getComputedStyle(element).backgroundColor, getComputedStyle(element).backgroundImage]),
+            layers: ['::before', '::after'].map(part => getComputedStyle(shell, part).display)
+          };
+        });
+        assert.deepEqual(shell.surfaces, Array(4).fill([dark, 'none']), `${name}: Lab surfaces`);
+        assert.deepEqual(shell.layers, ['none', 'none'], `${name}: legacy cloud layers`);
+        await expectTelegramChrome(Array(3).fill('#080b10'));
+      };
+      const screenshot = async (section) => page.screenshot({ path: path.join(output, `${name}-${section}.png`) });
+
       const guardExpected = platform === 'telegram' && Boolean(androidTier);
       const waitForTelegramSwipes = (enabled) => page.waitForFunction(
         expected => window.fixtureTelegramSwipesEnabled === expected, enabled
@@ -246,8 +274,206 @@ try {
       await page.locator('#heroQrButton').click();
       await page.waitForFunction(() => document.querySelector('#qrModal').classList.contains('open') && document.querySelector('#qrToken').textContent === 'QA4242');
       await waitForTelegramSwipes(true);
+      await page.locator('#qrImage').evaluate(image => image.decode());
+      const sheet = page.locator('#qrModal .qr-sheet');
+      await sheet.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
+      const sheetBounds = await sheet.boundingBox();
+      const qrBounds = await page.locator('#qrImage').boundingBox();
+      assert(Math.abs(qrBounds.width - qrBounds.height) < 1, `${name}: QR image must stay square`);
+      assert(sheetBounds.y >= -1 && sheetBounds.y + sheetBounds.height <= 845, `${name}: QR sheet must fit the viewport: ${JSON.stringify(sheetBounds)}`);
+      const art = await sheet.evaluate(async (element) => {
+        const url = getComputedStyle(element).backgroundImage.match(/url\("([^"]+)"\)/)?.[1];
+        const image = new Image();
+        image.src = url || '';
+        await image.decode();
+        return new URL(image.src).pathname;
+      });
+      assert.equal(art, '/assets/home-mazut/qr-sheet-mazut.webp');
+      assert(Math.abs(qrBounds.width - sheetBounds.width * 834 / 1092) < 1, `${name}: QR slot width`);
+      assert(Math.abs(qrBounds.x - sheetBounds.x - sheetBounds.width * 129 / 1092) < 1, `${name}: QR slot x`);
+      assert(Math.abs(qrBounds.y - sheetBounds.y - sheetBounds.width * 255 / 1092) < 1, `${name}: QR slot y`);
+      await expectBackdrop('#qrModal');
+      await expectTelegramChrome(Array(3).fill('#080b10'));
+      if (width !== 320) {
+        assert.equal(await sheet.evaluate(el => el.scrollHeight <= el.clientHeight + 1), true, `${name}: default QR controls must fit without scrolling`);
+      }
+      await screenshot('qr');
+      if (width === 320) {
+        await page.locator('#addAppleWallet').waitFor({ state: 'visible' });
+        await page.locator('#addGoogleWallet').waitFor({ state: 'visible' });
+        await page.setViewportSize({ width, height: 480 });
+        await page.locator('#addGoogleWallet').scrollIntoViewIfNeeded();
+        assert.equal(await sheet.evaluate(el => el.scrollTop > 0), true, `${name}: Wallet controls must scroll on short screens`);
+        await page.setViewportSize({ width, height: 844 });
+      }
+      // Exercise the already-open QR sheet after a short WebView resize.
+      // Keep the 320px Wallet scroll regression above; use normal fixture
+      // profiles here to verify the primary actions without issuing writes.
+      if (width === 360 || width === 414) {
+        const shortHeight = 480;
+        await page.setViewportSize({ width, height: shortHeight });
+        try {
+          await page.waitForFunction(height => window.innerHeight === height, shortHeight);
+          const shortBounds = await sheet.boundingBox();
+          assert(shortBounds && shortBounds.y >= -1 &&
+            shortBounds.y + shortBounds.height <= shortHeight + 1,
+          `${name}: short QR sheet must fit the viewport: ${JSON.stringify(shortBounds)}`);
+          const shortQr = await page.locator('#qrImage').boundingBox();
+          assert(shortQr && shortQr.width > 0 && Math.abs(shortQr.width - shortQr.height) < 1,
+            `${name}: QR must remain square after resize`);
+          assert.equal(await sheet.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true,
+            `${name}: short QR sheet must not scroll horizontally`);
+          await screenshot('qr-short-top');
+          for (const selector of ['#copyQrCode', '#saveQrCard', '#qrModal [data-close="qrModal"]']) {
+            const action = page.locator(selector);
+            await action.scrollIntoViewIfNeeded();
+            await action.click({ trial: true });
+            const bounds = await action.boundingBox();
+            assert(bounds && bounds.x >= -1 && bounds.y >= -1 &&
+              bounds.x + bounds.width <= width + 1 &&
+              bounds.y + bounds.height <= shortHeight + 1,
+            `${name}: short QR action outside viewport: ${selector}`);
+          }
+          assert.equal(await page.locator('#qrToken').textContent(), 'QA4242');
+          await waitForTelegramSwipes(true);
+          await screenshot('qr-short-close');
+          console.log(`PASS ${name} QR resize ${width}x${shortHeight}`);
+        } finally {
+          await page.setViewportSize({ width, height: 844 });
+        }
+      }
+      if (width === 390) {
+        await page.evaluate(() => {
+          Object.defineProperty(navigator, 'clipboard', {
+            configurable: true,
+            value: { async writeText(value) { window.fixtureCopiedQr = value; } }
+          });
+          Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+        });
+        await page.locator('#copyQrCode').click();
+        assert.equal(await page.evaluate(() => window.fixtureCopiedQr), 'QA4242');
+        const download = page.waitForEvent('download');
+        await page.locator('#saveQrCard').click();
+        assert.equal((await download).suggestedFilename(), 'pivnik-card.png');
+      }
       await page.locator('#qrModal [data-close="qrModal"]').click();
       await waitForTelegramSwipes(!guardExpected);
+      // Simulate orientation changes in the browser fixture (not native SDK
+      // orientation events). Exercise a real close in landscape, then reopen
+      // in portrait without losing the authenticated client or QR payload.
+      if (width === 414) {
+        const portraitHeight = 844;
+        const qrModal = page.locator('#qrModal');
+        const closeQr = qrModal.locator('[data-close="qrModal"]');
+        const waitQrOpen = () => page.waitForFunction(() =>
+          document.querySelector('#qrModal').classList.contains('open') &&
+          document.querySelector('#qrToken').textContent === 'QA4242');
+        const countAuth = () => calls.filter(c => c.path === '/api/auth' || c.path === '/api/bootstrap').length;
+        const authBefore = countAuth();
+        await page.locator('#heroQrButton').click();
+        await waitQrOpen();
+        await waitForTelegramSwipes(true);
+        await page.setViewportSize({ width: portraitHeight, height: width });
+        try {
+          await page.waitForFunction(({ w, h }) =>
+            innerWidth === w && innerHeight === h && matchMedia('(orientation: landscape)').matches,
+          { w: portraitHeight, h: width });
+          await waitQrOpen();
+          const rotatedQr = await page.locator('#qrImage').boundingBox();
+          assert(rotatedQr && rotatedQr.width > 0 && Math.abs(rotatedQr.width - rotatedQr.height) < 1,
+            `${name}: landscape QR must stay square`);
+          assert.equal(await sheet.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true,
+            `${name}: landscape QR must not scroll horizontally`);
+          await expectBackdrop('#qrModal');
+          await waitForTelegramSwipes(true);
+          await closeQr.scrollIntoViewIfNeeded();
+          await screenshot('qr-landscape');
+          await closeQr.click();
+          await page.waitForFunction(() => !document.querySelector('#qrModal').classList.contains('open'));
+          await waitForTelegramSwipes(!guardExpected);
+        } finally {
+          await page.setViewportSize({ width, height: portraitHeight });
+        }
+        await page.waitForFunction(({ w, h }) =>
+          innerWidth === w && innerHeight === h && matchMedia('(orientation: portrait)').matches,
+        { w: width, h: portraitHeight });
+        await page.locator('#heroQrButton').click();
+        await waitQrOpen();
+        await waitForTelegramSwipes(true);
+        await screenshot('qr-portrait-restored');
+        await closeQr.click();
+        await page.waitForFunction(() => !document.querySelector('#qrModal').classList.contains('open'));
+        await waitForTelegramSwipes(!guardExpected);
+        assert.equal(countAuth(), authBefore, `${name}: QR rotation must not restart auth`);
+        console.log(`PASS ${name} QR rotation ${width}x${portraitHeight} -> ${portraitHeight}x${width} -> portrait`);
+      }
+      // Override the actual CSS env() values, not the application's padding.
+      // This is a Chromium fixture for vertical system insets, not native SDK
+      // safe-area events or a physical notch/keyboard acceptance test.
+      if (width === 414) {
+        const height = 480;
+        const insets = { top: 47, bottom: 34, left: 0, right: 0 };
+        const cdp = await context.newCDPSession(page);
+        const readInsets = () => page.evaluate(() => {
+          const probe = document.createElement('div');
+          probe.style.position = 'absolute';
+          probe.style.paddingTop = 'env(safe-area-inset-top)';
+          probe.style.paddingBottom = 'env(safe-area-inset-bottom)';
+          document.body.append(probe);
+          try {
+            const css = getComputedStyle(probe);
+            return [parseFloat(css.paddingTop), parseFloat(css.paddingBottom)];
+          } finally {
+            probe.remove();
+          }
+        });
+        try {
+          assert.deepEqual(await readInsets(), [0, 0], `${name}: baseline safe-area`);
+          await page.locator('#heroQrButton').click();
+          await page.waitForFunction(() => document.querySelector('#qrModal').classList.contains('open') &&
+            document.querySelector('#qrToken').textContent === 'QA4242');
+          await page.setViewportSize({ width, height });
+          await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets });
+          assert.deepEqual(await readInsets(), [insets.top, insets.bottom],
+            `${name}: actual CSS safe-area values must be nonzero`);
+          await sheet.evaluate(el => { el.scrollTop = 0; });
+          const bounds = await sheet.boundingBox();
+          assert(bounds && bounds.y >= insets.top - 1 &&
+            bounds.y + bounds.height <= height - insets.bottom + 1,
+          `${name}: QR sheet outside safe area: ${JSON.stringify(bounds)}`);
+          const image = await page.locator('#qrImage').boundingBox();
+          assert(image && image.width > 0 && Math.abs(image.width - image.height) < 1,
+            `${name}: safe-area QR must stay square`);
+          assert.equal(await sheet.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true,
+            `${name}: safe-area QR must not scroll horizontally`);
+          await expectBackdrop('#qrModal');
+          await waitForTelegramSwipes(true);
+          await screenshot('qr-safe-area-top');
+          for (const selector of ['#copyQrCode', '#saveQrCard', '#qrModal [data-close="qrModal"]']) {
+            const action = page.locator(selector);
+            await action.scrollIntoViewIfNeeded();
+            await action.click({ trial: true });
+            const rect = await action.boundingBox();
+            assert(rect && rect.x >= -1 && rect.x + rect.width <= width + 1 &&
+              rect.y >= insets.top - 1 && rect.y + rect.height <= height - insets.bottom + 1,
+            `${name}: QR action outside safe area: ${selector} ${JSON.stringify(rect)}`);
+          }
+          assert.equal(await page.locator('#qrToken').textContent(), 'QA4242');
+          await screenshot('qr-safe-area-close');
+          await page.locator('#qrModal [data-close="qrModal"]').click();
+          await page.waitForFunction(() => !document.querySelector('#qrModal').classList.contains('open'));
+          await waitForTelegramSwipes(!guardExpected);
+        } finally {
+          try {
+            await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, bottom: 0, left: 0, right: 0 } });
+            assert.deepEqual(await readInsets(), [0, 0], `${name}: safe-area reset`);
+          } finally {
+            await cdp.detach();
+            await page.setViewportSize({ width, height: 844 });
+          }
+        }
+        console.log(`PASS ${name} QR vertical safe-area ${width}x${height} top=${insets.top} bottom=${insets.bottom}`);
+      }
       await page.screenshot({ path: path.join(output, `${name}-home.png`), fullPage: false });
       if (androidTier === 'high') {
         // Chrome's real WEBGL_lose_context extension is not guaranteed in CI;
@@ -324,19 +550,32 @@ try {
       await waitForTelegramSwipes(true);
       assert.equal(await page.locator('.lab-projector:visible').count(), 5);
       await page.locator('#labGuide').click();
+      await expectBackdrop('dialog.lab-dialog[open]', '::backdrop');
       await page.locator('#labWelcomeContinue').click();
       await page.locator('#labPlayground').click();
+      await expectBackdrop('#labPlaygroundDialog', '::backdrop');
       await page.locator('#labWheel').click();
       await waitFor('#wheelDisk');
+      await expectLabShell();
+      await screenshot('wheel');
       await textIs('#wheelHistory', '20 бонусов');
+      const disk = page.locator('#wheelDisk');
+      await disk.evaluate(image => image.decode());
+      assert.equal(await disk.getAttribute('src'), '/assets/spaceverse/lab-wheel-disc.webp');
+      assert.equal(await disk.evaluate(image => image.naturalWidth === image.naturalHeight), true);
+      assert.equal(await page.locator('.wheel-lab-prize').innerText(), 'Бесплатное пиво 0,5 л');
+      assert.equal(await page.locator('.wheel-page-head h2').evaluate(title => title.scrollWidth <= title.clientWidth), true);
       await page.locator('#openWheelRulesButton').click();
       await waitFor('#wheelRulesModal.open');
+      await expectBackdrop('#wheelRulesModal');
       if (platform === 'telegram') await page.evaluate(() => window.fixtureTelegramBack());
       else await page.keyboard.press('Escape');
       await page.locator('#wheelRulesModal.open').waitFor({ state: 'hidden' });
       if (width === 390) {
         await page.locator('#wheelSpinButton').click();
         await textIs('#wheelResultTitle', '20 бонусов');
+        const rotation = await disk.evaluate(image => Number(image.style.transform.match(/rotate\((\d+)deg\)/)?.[1]));
+        assert([92, 268].includes((360 - rotation % 360) % 360), 'The pointer must stop on a 20-bonus sector');
         assert.equal(await page.locator('#wheelSpinButton').isDisabled(), true);
         const spins = calls.filter(c => c.path === '/api/wheel/spin');
         assert.equal(spins.length, 1);
@@ -389,9 +628,13 @@ try {
         leagueMode = 'full';
         await page.locator('#labLeague').click();
       }
+      await expectLabShell();
+      await screenshot('league');
       await textIs('#leaderboardList', 'Лидер QA');
       await page.locator('#openLeagueSeasons').click();
       await textIs('#leagueSeasonsList', 'октябрь 2026 г.');
+      await expectLabShell();
+      await screenshot('seasons');
       await page.locator('#leagueSeasonsBackButton').click();
       await screen('league');
       await page.locator('#leagueBackButton').click();
@@ -400,6 +643,8 @@ try {
       await page.locator('#labPantheon').click();
       await page.locator('#labAchievements').click();
       await waitFor('#achievementCatalog .earned[data-achievement-code=first]');
+      await expectBackdrop('#achievementsModal');
+      await screenshot('achievements');
       await textIs('#achievementCatalog .locked[data-achievement-code=next]', '25%');
       await page.locator('[data-achievement-code=first] summary').click();
       await textIs('[data-achievement-code=first] details[open] p', 'Условие первой покупки');
@@ -410,15 +655,21 @@ try {
 
       await page.locator('#labShop').click();
       await textIs('#labShopDialog', 'Мы в скором времени добавим ассортимент');
+      await expectBackdrop('#labShopDialog', '::backdrop');
+      await screenshot('shop');
       await page.goBack();
       await page.locator('#labShopDialog[open]').waitFor({ state: 'hidden' });
       await screen('spaceverse-lab');
 
       await page.locator('#labBusiness').click();
+      await expectLabShell();
+      await screenshot('business');
       await waitFor('#spaceverseBusinessDetails');
       await page.locator('#spaceverseBusinessBack').click();
       await screen('spaceverse-lab');
       await page.locator('#labPartner').click();
+      await expectLabShell();
+      await screenshot('partner');
       await waitFor('#spaceversePartnerDetails');
       if (width === 390) {
         await page.locator('#spaceverseLeadSubmit').click();
@@ -444,6 +695,9 @@ try {
       if (platform === 'telegram') await page.evaluate(() => window.fixtureTelegramBack());
       else await page.goBack();
       await screen('client');
+      assert.equal(await page.locator('html.lab-session').count(), 0);
+      assert.equal(await page.locator('#appShell').evaluate(el => getComputedStyle(el).backgroundColor), expectedStone);
+      await expectTelegramChrome(['#fbf6ef', '#efe7dc', '#f8f3eb']);
       assert.equal(authCalls(), initialAuthCalls, 'Lab navigation must keep the session');
       assert.equal(context.pages().length, 1, 'Lab navigation must stay in the current page');
       assert.equal(await page.locator('video[data-src*="lab"]').count(), 0);
