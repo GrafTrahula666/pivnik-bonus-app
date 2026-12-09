@@ -1,5 +1,6 @@
 import type { QueryResultRow } from 'pg'
 import { pool } from './db.js'
+import { config } from './config.js'
 import { HttpError, type AdminPrincipal, type VenueScope } from './types.js'
 
 interface VenueScopeRow extends QueryResultRow {
@@ -33,10 +34,25 @@ export function trustedDirectorCanRead(resource: string, child: string, grandchi
   return !child && !grandchild && ['dashboard', 'pos', 'operations', 'achievements', 'wheel', 'shop', 'promotions', 'capabilities', 'audit'].includes(resource)
 }
 
+// No company-level grant is required or permitted when provisioning this account.
+// Without this configuration (including on rollback) a standalone account sees no venues.
+export function isReadonlyDirector(admin: AdminPrincipal): boolean {
+  return Boolean(config.readonlyDirectorId) && admin.id === config.readonlyDirectorId
+}
+
+export function readonlyDirectorCanAccessVenue(admin: AdminPrincipal, scope: VenueScope): boolean {
+  return isReadonlyDirector(admin) && admin.role === 'VENUE_ADMIN' && scope.id === config.readonlyDirectorVenueId
+    && scope.companyCode === 'pivnik' && scope.code === 'pivnik'
+}
+
 export async function requireVenueAccess(
   admin: AdminPrincipal, scope: VenueScope, method: string,
   resource: string, child: string, grandchild: string,
 ): Promise<void> {
+  if (isReadonlyDirector(admin)) {
+    if (method === 'GET' && readonlyDirectorCanAccessVenue(admin, scope)) return
+    throw new HttpError(403, 'DIRECTOR_READ_ONLY', 'Доступно только чтение данных «Пивника».')
+  }
   if (admin.role === 'SUPER_ADMIN') return
   const result = await pool.query<{access_kind:string}>(
     'SELECT access_kind FROM admin_company_access WHERE admin_id=$1::bigint AND company_id=$2::bigint',
@@ -66,7 +82,12 @@ export function buildVenueScopeQuery(
   const venueId = parsePositiveId(rawVenueId, 'venue_id')
   const params: string[] = [venueId]
   let accessClause = ''
-  if (admin.role !== 'SUPER_ADMIN') {
+  if (isReadonlyDirector(admin)) {
+    if (admin.role !== 'VENUE_ADMIN' || venueId !== config.readonlyDirectorVenueId) {
+      throw new HttpError(404, 'VENUE_NOT_FOUND', 'Заведение не найдено или недоступно.')
+    }
+    accessClause = " AND c.code = 'pivnik' AND v.code = 'pivnik'"
+  } else if (admin.role !== 'SUPER_ADMIN') {
     params.push(admin.id)
     accessClause = `
       AND EXISTS (
@@ -120,10 +141,16 @@ export async function resolveVenueScope(
     name: row.name,
     address: row.address,
     legacyBarId: row.legacy_bar_id,
+    ...(isReadonlyDirector(admin) ? {accessKind:'viewer' as const} : {}),
   }
 }
 
 export async function listAuthorizedVenues(admin: AdminPrincipal): Promise<VenueScope[]> {
+  if (isReadonlyDirector(admin)) {
+    if (!config.readonlyDirectorVenueId) return []
+    try { return [await resolveVenueScope(admin, config.readonlyDirectorVenueId)] }
+    catch (error) { if (error instanceof HttpError && error.statusCode === 404) return []; throw error }
+  }
   const params: string[] = []
   let accessClause = ''
   if (admin.role !== 'SUPER_ADMIN') {

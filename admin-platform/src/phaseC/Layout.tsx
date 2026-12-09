@@ -87,7 +87,7 @@ export function TenantDangerContext({role,mode,venue,onBack}:{role:AdminRole;mod
   if(mode==='demo')return <div className="admin-context demo-context"><Sparkles size={16}/>ДЕМО-РЕЖИМ · изменения не сохраняются</div>
   if(!venue)return null
   return <div className="admin-context">
-    <ShieldCheck size={16}/>{role==='SUPER_ADMIN'?'Главный администратор':venue.accessKind==='trusted'?'Директор':'Владелец'} → {venue.companyName} → {venue.name}
+    <ShieldCheck size={16}/>{role==='SUPER_ADMIN'?'Главный администратор':venue.accessKind==='viewer'?'Только просмотр':venue.accessKind==='trusted'?'Директор':'Владелец'} → {venue.companyName} → {venue.name}
     {role==='SUPER_ADMIN'&&<button onClick={onBack}>Вернуться к платформе</button>}
   </div>
 }

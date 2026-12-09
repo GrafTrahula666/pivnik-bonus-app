@@ -24,6 +24,8 @@ export const config = {
   trustProxy: bool('ADMIN_TRUST_PROXY', true),
   allowMigrations: bool('ADMIN_ALLOW_MIGRATIONS', false),
   enableWrites: bool('ADMIN_ENABLE_WRITES', false),
+  readonlyDirectorId: String(process.env.ADMIN_READONLY_DIRECTOR_ID || '').trim(),
+  readonlyDirectorVenueId: String(process.env.ADMIN_READONLY_DIRECTOR_VENUE_ID || '').trim(),
   enableOnboardingDrafts: bool('ADMIN_ENABLE_ONBOARDING_DRAFTS', false),
   enableOnboardingIntegrations: bool('ADMIN_ENABLE_ONBOARDING_INTEGRATIONS', false),
   enableOnboardingInvitations: bool('ADMIN_ENABLE_ONBOARDING_INVITATIONS', false),
@@ -52,6 +54,11 @@ export const config = {
 export const isProduction = config.nodeEnv === 'production'
 
 export function validateRuntimeConfig(): void {
+  const {readonlyDirectorId,readonlyDirectorVenueId}=config
+  const validId=(id:string)=>/^[1-9]\d{0,18}$/.test(id)&&BigInt(id)<=9223372036854775807n
+  if ((readonlyDirectorId||readonlyDirectorVenueId)&&(!validId(readonlyDirectorId)||!validId(readonlyDirectorVenueId))) {
+    throw new HttpError(500,'ADMIN_READONLY_DIRECTOR_CONFIG','Director account and venue must both be valid database IDs.')
+  }
   if (!config.databaseUrl) throw new HttpError(500,'ADMIN_DATABASE_URL_MISSING','ADMIN_DATABASE_URL is required.')
   if(config.enableOnboardingIntegrations)onboardingSecretBox()
   if(config.enableOnboardingProvisioning||config.enableTenantCrmReads||config.enableTenantCrmContactCreate||config.enableTenantCrmActivationChecks)validateOnboardingTargetRegistry()
