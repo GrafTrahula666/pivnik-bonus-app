@@ -25,6 +25,7 @@ import {
   requireVenueAccess,
   requireSuperAdmin,
   resolveVenueScope,
+  scopedDirectorCanMarket,
 } from './tenant.js'
 import { adjustPivnikBonusPilot } from './bonus-pilot-writer.js'
 import { getAppLoyalty,saveAppLoyalty } from './pivnik-app-loyalty.js'
@@ -116,7 +117,8 @@ async function capabilitiesFor(admin:import('./types.js').AdminPrincipal){
   const capabilities=sessionCapabilities()
   if(isReadonlyDirector(admin))return {
     writes:false, productionBonusWrites:false, productionAchievementWrites:false,
-    productionEntitlementWrites:false, demo:false, readOnly:true,
+    productionEntitlementWrites:false, demo:false, limitedDirector:true,
+    directorMarketing:admin.role==='VENUE_ADMIN'&&capabilities.writes,
     beerInventory:capabilities.beerInventory, beerIntake:capabilities.beerIntake,
     onboardingWorkflow:capabilities.onboardingWorkflow,
   }
@@ -185,7 +187,7 @@ export async function handleApi(req:IncomingMessage,res:ServerResponse,url:URL):
     let existing:Awaited<ReturnType<typeof loadSession>>|null=null
     try{existing=await loadSession(req)}catch(error){if(!(error instanceof HttpError&&error.statusCode===401))throw error}
     if(existing && isReadonlyDirector(existing.admin)) {
-      throw new HttpError(403,'DIRECTOR_READ_ONLY','Доступно только чтение данных «Пивника».')
+      throw new HttpError(403,'DIRECTOR_READ_ONLY','Эта операция недоступна директору «Пивника».')
     }
     if(existing)requireCsrf(req,existing.rawToken)
     const body=await readJsonBody<{token?:unknown;email?:unknown;displayName?:unknown;password?:unknown}>(req,4*1024)
@@ -202,7 +204,10 @@ export async function handleApi(req:IncomingMessage,res:ServerResponse,url:URL):
   if(readonlyDirector) {
     const venueRead=isMethod(req,'GET')&&(url.pathname==='/api/admin/venues'||url.pathname.startsWith('/api/admin/venues/'))
     const ownSession=isMethod(req,'POST')&&['/api/admin/auth/logout','/api/admin/auth/password'].includes(url.pathname)
-    if(!venueRead&&!ownSession)throw new HttpError(403,'DIRECTOR_READ_ONLY','Доступно только чтение данных «Пивника».')
+    const m=/^\/api\/admin\/venues\/([1-9]\d{0,18})\/(broadcast|app)(?:\/(promotions)\/([1-9]\d{0,18}))?$/.exec(url.pathname)
+    const marketing=Boolean(m && m[1]===config.readonlyDirectorVenueId
+      && scopedDirectorCanMarket(String(req.method||'GET').toUpperCase(),m[2]!,m[3]||'',m[4]||''))
+    if(!venueRead&&!ownSession&&!marketing)throw new HttpError(403,'DIRECTOR_READ_ONLY','Эта операция недоступна директору «Пивника».')
   }
   const invitation=/^\/api\/admin\/onboarding\/invitations(?:\/([^/]+)\/(revoke|link))?$/.exec(url.pathname)
   if(invitation){

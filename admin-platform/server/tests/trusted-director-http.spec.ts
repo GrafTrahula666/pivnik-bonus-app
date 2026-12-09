@@ -73,7 +73,7 @@ describe('trusted director through actual HTTP router and disposable PostgreSQL'
     expect(r.status).toBe(200)
     expect(await r.json()).toMatchObject({venues:[{id:'101',companyCode:'pivnik',accessKind:'viewer'}]})
     const s=await request('viewer','GET','/api/admin/auth/session')
-    expect(await s.json()).toMatchObject({capabilities:{readOnly:true,writes:false,productionBonusWrites:false}})
+    expect(await s.json()).toMatchObject({capabilities:{limitedDirector:true,directorMarketing:true,writes:false,productionBonusWrites:false}})
     expect((await request('viewer','GET','/api/admin/venues/101/app/promotions')).status).toBe(200)
     await state.db!.exec("INSERT INTO venues VALUES(102,10,'sibling','Same company',NULL,3,TRUE)")
     try { expect((await request('viewer','GET','/api/admin/venues/102/app/promotions')).status).toBe(404) }
@@ -83,8 +83,8 @@ describe('trusted director through actual HTTP router and disposable PostgreSQL'
   })
 
   it.each([
-    ['POST','venues/101/broadcast'],['POST','venues/101/app/promotions'],
-    ['PUT','venues/101/app/promotions/1'],['DELETE','venues/101/app/promotions/1'],
+    ['POST','venues/101/app/promotions'],['DELETE','venues/101/app/promotions/1'],
+    ['POST','venues/202/broadcast'],['PUT','venues/101/promotions/manage'],
     ['POST','venues/101/clients/1/bonus-adjustments'],['POST','venues/101/beer-intake'],
     ['POST','venues/101/beer-inventory'],['POST','onboarding/invitations'],
     ['POST','onboarding/invitations/accept'],['PUT','venues/101/features/manage'],
@@ -92,6 +92,27 @@ describe('trusted director through actual HTTP router and disposable PostgreSQL'
     const r=await request('viewer',method,'/api/admin/'+path)
     expect(r.status).toBe(403)
     expect(await r.json()).toMatchObject({code:'DIRECTOR_READ_ONLY'})
+  })
+
+  it('permits editing existing app promotions and sending fixture broadcasts, each with valid CSRF',async()=>{
+    const created=await request('owner','POST','/api/admin/venues/101/app/promotions',{title:'Original',active:false})
+    expect(created.status).toBe(200)
+    const {id}=await created.json() as {id:string}
+    const path='/api/admin/venues/101/app/promotions/'+id
+    const edited=await request('viewer','PUT',path,{title:'Edited',active:true})
+    expect(edited.status).toBe(200)
+    expect(await edited.json()).toMatchObject({title:'Edited',active:true})
+    expect((await request('viewer','PUT',path,{title:'Not saved'},false)).status).toBe(403)
+    const {setBroadcastFetchForTests}=await import('../pivnik-broadcast.js')
+    const appFetch=vi.fn(async()=>new Response(JSON.stringify({ok:true,campaignId:'viewer-fixture',deduplicated:false,totalUsers:0,telegram:{attempted:0,delivered:0,failed:0},vk:{attempted:0,delivered:0,failed:0}}),{status:200}))
+    setBroadcastFetchForTests(appFetch)
+    try{
+      const payload={channel:'telegram',message:'Director synthetic test'}
+      expect((await request('viewer','POST','/api/admin/venues/101/broadcast',payload,false)).status).toBe(403)
+      expect((await request('viewer','POST','/api/admin/venues/101/broadcast',payload)).status).toBe(200)
+      expect(appFetch).toHaveBeenCalledOnce()
+    }finally{setBroadcastFetchForTests(null)}
+    expect((await request('owner','DELETE',path)).status).toBe(200)
   })
 
   it('lists only the assigned company with trusted access kind',async()=>{

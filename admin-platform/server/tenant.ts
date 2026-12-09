@@ -45,13 +45,18 @@ export function readonlyDirectorCanAccessVenue(admin: AdminPrincipal, scope: Ven
     && scope.companyCode === 'pivnik' && scope.code === 'pivnik'
 }
 
+export function scopedDirectorCanMarket(method: string, resource: string, child: string, grandchild: string): boolean {
+  return (method === 'POST' && resource === 'broadcast' && !child && !grandchild)
+    || (method === 'PUT' && resource === 'app' && child === 'promotions' && /^[1-9]\d{0,18}$/.test(grandchild))
+}
+
 export async function requireVenueAccess(
   admin: AdminPrincipal, scope: VenueScope, method: string,
   resource: string, child: string, grandchild: string,
 ): Promise<void> {
   if (isReadonlyDirector(admin)) {
-    if (method === 'GET' && readonlyDirectorCanAccessVenue(admin, scope)) return
-    throw new HttpError(403, 'DIRECTOR_READ_ONLY', 'Доступно только чтение данных «Пивника».')
+    if (readonlyDirectorCanAccessVenue(admin, scope) && (method === 'GET' || scopedDirectorCanMarket(method, resource, child, grandchild))) return
+    throw new HttpError(403, 'DIRECTOR_READ_ONLY', 'Эта операция недоступна директору «Пивника».')
   }
   if (admin.role === 'SUPER_ADMIN') return
   const result = await pool.query<{access_kind:string}>(

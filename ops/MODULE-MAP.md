@@ -1674,16 +1674,16 @@ What actually ships after `npm run materialize` / `prestart`:
   `vk.ru/app54694987` is served from VK Hosting, it shows whatever bundle was
   last uploaded until someone redeploys it.
 
-## PIVNIK CRM read-only director
+## PIVNIK CRM scoped director
 
 An optional pair of trusted deployment settings binds one existing admin ID
 to one active canonical PIVNIK venue ID. Provision the account as VENUE_ADMIN
 with no legacy company, owner, trusted or onboarding grants. Without the
 binding, including on rollback, that account has no venue access. The router
-allows venue GET routes, own session/password management and logout only;
+allows venue GET routes, own session/password management, logout, sending
+broadcasts, and editing existing app promotions only;
 the venue lookup checks both canonical codes and the configured venue ID.
-Never turn on global write settings or use an owner account to provision a
-viewer. Keep credentials and the actual account ID out of the repository.
+Never turn on global write settings or use an owner account to provision this director. Keep credentials and the actual account ID out of the repository.
 
 ## "Do not break" — invariants the test suite already enforces
 
