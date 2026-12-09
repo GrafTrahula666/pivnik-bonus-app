@@ -38,7 +38,7 @@ const diagnostics = [];
 let activePage;
 try {
   for (const platform of ['telegram', 'vk']) {
-    for (const width of [320, 390, 430, 1280]) {
+    for (const width of [320, 360, 390, 414, 430, 1280]) {
       const name = `${platform}-${width}`;
       // The normal visual smoke uses reduced motion. Add actual moving-liquid
       // Android profiles for both runtimes, without touching real accounts.
