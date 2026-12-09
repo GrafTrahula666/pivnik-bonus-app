@@ -15,7 +15,7 @@ const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const run = new AsyncFunction('RAILWAY_PRODUCTION', 'process', 'fetch', 'console', 'writeSync', 'appendFileSync', 'setTimeout', 'AbortSignal', 'Buffer', 'execFileSync', body);
 const sha = 'a'.repeat(40);
 
-async function scenario({ failDispatch = 0, failSnapshot = 0, emptySnapshot = 0, failJournal = '', journalPath = '', failPersist = '', invalidRollback = null, rollbackSha = 'b'.repeat(40), pollOverride = null, readinessOverride = null, readinessRedirect = false, graphqlRedirect = null, verifyUrls = { telegram: 'https://telegram.invalid', vk: 'https://vk.invalid' }, domainOverrides = {}, autoDeployStatuses = {}, autoDeployErrorAt = '', autoDeployChangedAt = '', mutationResponses = {}, mainOutputs = [], mainReadErrorAt = 0, guardOverrides = {} } = {}) {
+async function scenario({ failDispatch = 0, failSnapshot = 0, emptySnapshot = 0, failJournal = '', journalPath = '', failPersist = '', invalidRollback = null, rollbackSha = 'b'.repeat(40), pollOverride = null, readinessOverride = null, readinessRedirect = false, graphqlRedirect = null, verifyUrls = { telegram: 'https://telegram.invalid', vk: 'https://vk.invalid' }, domainOverrides = {}, autoDeployStatuses = {}, autoDeployErrorAt = '', autoDeployChangedAt = '', finalAutoDeployStatuses = {}, finalAutoDeployErrorAt = '', mutationResponses = {}, mainOutputs = [], mainReadErrorAt = 0, guardOverrides = {} } = {}) {
   const events = [], calls = [];
   let snapshots = 0, dispatches = 0, polls = 0, readiness = 0, statusReads = 0;
   const services = RAILWAY_PRODUCTION.services;
@@ -54,6 +54,13 @@ async function scenario({ failDispatch = 0, failSnapshot = 0, emptySnapshot = 0,
         calls.push('autodeploy:' + name);
         if (graphqlRedirect?.at === 'autodeploy:' + name) return rejectRedirect();
         if (autoDeployErrorAt === name) return { ok: true, json: async () => ({ errors: [{ message: 'Not Authorized' }], data: null }) };
+        // A final-round override is only visible after both dispatches and readiness.
+        if (dispatches === 2 && readiness === 2) {
+          if (finalAutoDeployErrorAt === name) throw Error('fixture final status unavailable');
+          if (Object.hasOwn(finalAutoDeployStatuses, name)) {
+            return ok({ serviceInstanceAutoDeployStatus: finalAutoDeployStatuses[name] });
+          }
+        }
         const status = autoDeployChangedAt === name && statusReads > 2
           ? { enabled: true, canEnable: true }
           : Object.hasOwn(autoDeployStatuses, name) ? autoDeployStatuses[name] : { enabled: false, canEnable: true };
@@ -382,7 +389,8 @@ test('REL-01 requires live disabled auto-deploy status for both exact services b
   assert.equal(valid.error, undefined);
   assert.deepEqual(valid.calls.filter(call => call.startsWith('autodeploy:') || call.startsWith('mutation:')),
     ['autodeploy:telegram', 'autodeploy:vk', 'mutation:telegram',
-      'autodeploy:telegram', 'autodeploy:vk', 'mutation:vk']);
+      'autodeploy:telegram', 'autodeploy:vk', 'mutation:vk',
+      'autodeploy:telegram', 'autodeploy:vk']);
 });
 
 test('REL-01 loss of isolation after first dispatch stops second mutation and preserves accepted ID', async () => {
@@ -608,4 +616,30 @@ test('REL-01 final inventory blocks late competing deployments and lost exact SU
   assert.equal(clean.dispatches, 2);
   assert.equal(clean.readiness, 2);
   assert.deepEqual(clean.calls.slice(-2), ['competing:2:telegram', 'competing:2:vk']);
+});
+
+test('REL-01 final isolation read rejects re-enabled or unverified sources after readiness', async () => {
+  for (const name of ['telegram', 'vk']) {
+    for (const status of [null, {}, { enabled: true, canEnable: true },
+      { enabled: 'false', canEnable: true }, { enabled: false, canEnable: false }]) {
+      const result = await scenario({ finalAutoDeployStatuses: { [name]: status } });
+      assert.match(result.error?.message, /auto-deploy isolation not confirmed/);
+      assert.equal(result.dispatches, 2);
+      assert.equal(result.polls, 2);
+      assert.equal(result.readiness, 2);
+      assert.deepEqual(result.events.at(-1).acceptedDeployments, { telegram: 'new-telegram', vk: 'new-vk' });
+    }
+    const denied = await scenario({ finalAutoDeployErrorAt: name });
+    assert.match(denied.error?.message, /auto-deploy status unavailable/);
+    assert.equal(denied.dispatches, 2);
+    assert.equal(denied.readiness, 2);
+    assert.deepEqual(denied.events.at(-1).acceptedDeployments, { telegram: 'new-telegram', vk: 'new-vk' });
+  }
+  const clean = await scenario();
+  assert.equal(clean.error, undefined);
+  assert.equal(clean.dispatches, 2);
+  assert.equal(clean.readiness, 2);
+  assert.deepEqual(clean.calls.slice(-4), [
+    'autodeploy:telegram', 'autodeploy:vk', 'competing:2:telegram', 'competing:2:vk'
+  ]);
 });

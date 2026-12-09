@@ -73,10 +73,10 @@ async function verifyAutoDeployDisabled() {
       `, { projectId: PROJECT_ID, environmentId: ENVIRONMENT_ID, serviceId: service.id });
       status = data?.serviceInstanceAutoDeployStatus;
     } catch {
-      throw new Error(name + ': Railway auto-deploy status unavailable; stop and reconcile Railway before dispatch.');
+      throw new Error(name + ': Railway auto-deploy status unavailable; stop and reconcile Railway before continuing.');
     }
     if (status?.enabled !== false || status?.canEnable !== true) {
-      throw new Error(name + ': Railway auto-deploy isolation not confirmed; stop and reconcile Railway before dispatch.');
+      throw new Error(name + ': Railway auto-deploy isolation not confirmed; stop and reconcile Railway before continuing.');
     }
   }
   console.log('Railway reports auto-deploy disabled for both scoped production services.');
@@ -452,6 +452,10 @@ const readiness = await waitForSeparatedReadiness(serviceUrls);
 // Readiness and individual SUCCESS polls are not a common final inventory.
 // A foreign operation may have arrived after the second dispatch. Recheck
 // both exact accepted IDs and scoped terminal state before reporting success.
+// A source may be re-enabled while the deployments are settling without yet
+// creating a competing deployment. Re-read isolation after readiness as well.
+// This narrows the observation window; the readbacks are not an atomic lock.
+await verifyAutoDeployDisabled();
 await verifyNoCompetingDeployments(deploymentIds, previousInventory, true);
 
 console.log(JSON.stringify({
