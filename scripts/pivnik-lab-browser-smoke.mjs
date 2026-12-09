@@ -407,6 +407,73 @@ try {
         assert.equal(countAuth(), authBefore, `${name}: QR rotation must not restart auth`);
         console.log(`PASS ${name} QR rotation ${width}x${portraitHeight} -> ${portraitHeight}x${width} -> portrait`);
       }
+      // Override the actual CSS env() values, not the application's padding.
+      // This is a Chromium fixture for vertical system insets, not native SDK
+      // safe-area events or a physical notch/keyboard acceptance test.
+      if (width === 414) {
+        const height = 480;
+        const insets = { top: 47, bottom: 34, left: 0, right: 0 };
+        const cdp = await context.newCDPSession(page);
+        const readInsets = () => page.evaluate(() => {
+          const probe = document.createElement('div');
+          probe.style.position = 'absolute';
+          probe.style.paddingTop = 'env(safe-area-inset-top)';
+          probe.style.paddingBottom = 'env(safe-area-inset-bottom)';
+          document.body.append(probe);
+          try {
+            const css = getComputedStyle(probe);
+            return [parseFloat(css.paddingTop), parseFloat(css.paddingBottom)];
+          } finally {
+            probe.remove();
+          }
+        });
+        try {
+          assert.deepEqual(await readInsets(), [0, 0], `${name}: baseline safe-area`);
+          await page.locator('#heroQrButton').click();
+          await page.waitForFunction(() => document.querySelector('#qrModal').classList.contains('open') &&
+            document.querySelector('#qrToken').textContent === 'QA4242');
+          await page.setViewportSize({ width, height });
+          await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets });
+          assert.deepEqual(await readInsets(), [insets.top, insets.bottom],
+            `${name}: actual CSS safe-area values must be nonzero`);
+          await sheet.evaluate(el => { el.scrollTop = 0; });
+          const bounds = await sheet.boundingBox();
+          assert(bounds && bounds.y >= insets.top - 1 &&
+            bounds.y + bounds.height <= height - insets.bottom + 1,
+          `${name}: QR sheet outside safe area: ${JSON.stringify(bounds)}`);
+          const image = await page.locator('#qrImage').boundingBox();
+          assert(image && image.width > 0 && Math.abs(image.width - image.height) < 1,
+            `${name}: safe-area QR must stay square`);
+          assert.equal(await sheet.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true,
+            `${name}: safe-area QR must not scroll horizontally`);
+          await expectBackdrop('#qrModal');
+          await waitForTelegramSwipes(true);
+          await screenshot('qr-safe-area-top');
+          for (const selector of ['#copyQrCode', '#saveQrCard', '#qrModal [data-close="qrModal"]']) {
+            const action = page.locator(selector);
+            await action.scrollIntoViewIfNeeded();
+            await action.click({ trial: true });
+            const rect = await action.boundingBox();
+            assert(rect && rect.x >= -1 && rect.x + rect.width <= width + 1 &&
+              rect.y >= insets.top - 1 && rect.y + rect.height <= height - insets.bottom + 1,
+            `${name}: QR action outside safe area: ${selector} ${JSON.stringify(rect)}`);
+          }
+          assert.equal(await page.locator('#qrToken').textContent(), 'QA4242');
+          await screenshot('qr-safe-area-close');
+          await page.locator('#qrModal [data-close="qrModal"]').click();
+          await page.waitForFunction(() => !document.querySelector('#qrModal').classList.contains('open'));
+          await waitForTelegramSwipes(!guardExpected);
+        } finally {
+          try {
+            await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, bottom: 0, left: 0, right: 0 } });
+            assert.deepEqual(await readInsets(), [0, 0], `${name}: safe-area reset`);
+          } finally {
+            await cdp.detach();
+            await page.setViewportSize({ width, height: 844 });
+          }
+        }
+        console.log(`PASS ${name} QR vertical safe-area ${width}x${height} top=${insets.top} bottom=${insets.bottom}`);
+      }
       await page.screenshot({ path: path.join(output, `${name}-home.png`), fullPage: false });
       if (androidTier === 'high') {
         // Chrome's real WEBGL_lose_context extension is not guaranteed in CI;
