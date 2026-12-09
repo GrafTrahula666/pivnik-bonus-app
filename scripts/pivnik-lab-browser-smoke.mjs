@@ -306,6 +306,42 @@ try {
         assert.equal(await sheet.evaluate(el => el.scrollTop > 0), true, `${name}: Wallet controls must scroll on short screens`);
         await page.setViewportSize({ width, height: 844 });
       }
+      // Exercise the already-open QR sheet after a short WebView resize.
+      // Keep the 320px Wallet scroll regression above; use normal fixture
+      // profiles here to verify the primary actions without issuing writes.
+      if (width === 360 || width === 414) {
+        const shortHeight = 480;
+        await page.setViewportSize({ width, height: shortHeight });
+        try {
+          await page.waitForFunction(height => window.innerHeight === height, shortHeight);
+          const shortBounds = await sheet.boundingBox();
+          assert(shortBounds && shortBounds.y >= -1 &&
+            shortBounds.y + shortBounds.height <= shortHeight + 1,
+          `${name}: short QR sheet must fit the viewport: ${JSON.stringify(shortBounds)}`);
+          const shortQr = await page.locator('#qrImage').boundingBox();
+          assert(shortQr && shortQr.width > 0 && Math.abs(shortQr.width - shortQr.height) < 1,
+            `${name}: QR must remain square after resize`);
+          assert.equal(await sheet.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true,
+            `${name}: short QR sheet must not scroll horizontally`);
+          await screenshot('qr-short-top');
+          for (const selector of ['#copyQrCode', '#saveQrCard', '#qrModal [data-close="qrModal"]']) {
+            const action = page.locator(selector);
+            await action.scrollIntoViewIfNeeded();
+            await action.click({ trial: true });
+            const bounds = await action.boundingBox();
+            assert(bounds && bounds.x >= -1 && bounds.y >= -1 &&
+              bounds.x + bounds.width <= width + 1 &&
+              bounds.y + bounds.height <= shortHeight + 1,
+            `${name}: short QR action outside viewport: ${selector}`);
+          }
+          assert.equal(await page.locator('#qrToken').textContent(), 'QA4242');
+          await waitForTelegramSwipes(true);
+          await screenshot('qr-short-close');
+          console.log(`PASS ${name} QR resize ${width}x${shortHeight}`);
+        } finally {
+          await page.setViewportSize({ width, height: 844 });
+        }
+      }
       if (width === 390) {
         await page.evaluate(() => {
           Object.defineProperty(navigator, 'clipboard', {
