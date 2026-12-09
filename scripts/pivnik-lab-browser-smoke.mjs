@@ -358,6 +358,55 @@ try {
       }
       await page.locator('#qrModal [data-close="qrModal"]').click();
       await waitForTelegramSwipes(!guardExpected);
+      // Simulate orientation changes in the browser fixture (not native SDK
+      // orientation events). Exercise a real close in landscape, then reopen
+      // in portrait without losing the authenticated client or QR payload.
+      if (width === 414) {
+        const portraitHeight = 844;
+        const qrModal = page.locator('#qrModal');
+        const closeQr = qrModal.locator('[data-close="qrModal"]');
+        const waitQrOpen = () => page.waitForFunction(() =>
+          document.querySelector('#qrModal').classList.contains('open') &&
+          document.querySelector('#qrToken').textContent === 'QA4242');
+        const countAuth = () => calls.filter(c => c.path === '/api/auth' || c.path === '/api/bootstrap').length;
+        const authBefore = countAuth();
+        await page.locator('#heroQrButton').click();
+        await waitQrOpen();
+        await waitForTelegramSwipes(true);
+        await page.setViewportSize({ width: portraitHeight, height: width });
+        try {
+          await page.waitForFunction(({ w, h }) =>
+            innerWidth === w && innerHeight === h && matchMedia('(orientation: landscape)').matches,
+          { w: portraitHeight, h: width });
+          await waitQrOpen();
+          const rotatedQr = await page.locator('#qrImage').boundingBox();
+          assert(rotatedQr && rotatedQr.width > 0 && Math.abs(rotatedQr.width - rotatedQr.height) < 1,
+            `${name}: landscape QR must stay square`);
+          assert.equal(await sheet.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true,
+            `${name}: landscape QR must not scroll horizontally`);
+          await expectBackdrop('#qrModal');
+          await waitForTelegramSwipes(true);
+          await closeQr.scrollIntoViewIfNeeded();
+          await screenshot('qr-landscape');
+          await closeQr.click();
+          await page.waitForFunction(() => !document.querySelector('#qrModal').classList.contains('open'));
+          await waitForTelegramSwipes(!guardExpected);
+        } finally {
+          await page.setViewportSize({ width, height: portraitHeight });
+        }
+        await page.waitForFunction(({ w, h }) =>
+          innerWidth === w && innerHeight === h && matchMedia('(orientation: portrait)').matches,
+        { w: width, h: portraitHeight });
+        await page.locator('#heroQrButton').click();
+        await waitQrOpen();
+        await waitForTelegramSwipes(true);
+        await screenshot('qr-portrait-restored');
+        await closeQr.click();
+        await page.waitForFunction(() => !document.querySelector('#qrModal').classList.contains('open'));
+        await waitForTelegramSwipes(!guardExpected);
+        assert.equal(countAuth(), authBefore, `${name}: QR rotation must not restart auth`);
+        console.log(`PASS ${name} QR rotation ${width}x${portraitHeight} -> ${portraitHeight}x${width} -> portrait`);
+      }
       await page.screenshot({ path: path.join(output, `${name}-home.png`), fullPage: false });
       if (androidTier === 'high') {
         // Chrome's real WEBGL_lose_context extension is not guaranteed in CI;
