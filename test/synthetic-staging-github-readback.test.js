@@ -489,3 +489,45 @@ for (const workflow of ['release','synthetic']) {
     assert.equal(runReads,2);
   });
 }
+
+for (const [label,mutate,reason] of [
+  ['release check fails',x=>{x.checks[0].conclusion='failure';},'check identity'],
+  ['fixture check cancelled',x=>{x.checks[1].conclusion='cancelled';},'check identity'],
+  ['release job fails',x=>{x.j1.conclusion='failure';},'job identity'],
+  ['fixture job resumes',x=>{x.j2.status='in_progress';},'job identity'],
+  ['release prerequisite skipped',x=>{x.j1.steps[0].conclusion='skipped';},'step conclusion'],
+  ['fixture verification fails',x=>{x.j2.steps[0].conclusion='failure';},'step conclusion']
+]) {
+  test('rejects late job/check drift after fixture download: '+label,async()=>{
+    const x=fixture(),download=x.readers.downloadArchive,read=x.readers.getJson;
+    let checkReads=0,downloads=0;
+    x.readers.getJson=async url=>{
+      if(url.includes('/check-runs?'))++checkReads;
+      return read(url);
+    };
+    x.readers.downloadArchive=async url=>{
+      const archive=await download(url);
+      assert.equal(checkReads,1);
+      ++downloads;
+      mutate(x);
+      return archive;
+    };
+    await assert.rejects(acquireSyntheticGitHubReadback(x.readers,head),
+      new RegExp('Synthetic GitHub readback blocked: '+reason));
+    assert.equal(downloads,1);
+    assert.equal(checkReads,2);
+  });
+}
+test('stable post-download readback verifies both original jobs and checks again',async()=>{
+  const x=fixture(),read=x.readers.getJson,counts=new Map();
+  x.readers.getJson=async url=>{
+    const path=url.split('?')[0];
+    counts.set(path,(counts.get(path)??0)+1);
+    return read(url);
+  };
+  const result=await acquireSyntheticGitHubReadback(x.readers,head);
+  for(const path of ['commits/'+head+'/check-runs','actions/runs/11/attempts/1/jobs','actions/runs/12/attempts/1/jobs']){
+    assert.equal(counts.get(root+path),2);
+  }
+  assert.equal(result.deploymentAuthorized,false);
+});

@@ -198,11 +198,15 @@ export async function acquireSyntheticGitHubReadback(readers, expectedHead) {
       Object.entries(expected).every(([k,v])=>f[k]===v) &&
       Object.keys(f.targetLabelOnly??{}).length===3 &&
       Object.entries(TARGET).every(([k,v])=>f.targetLabelOnly[k]===v),'fixture identity');
-    const [freshGit,[freshRelease,freshFixture],freshArtifact]=await Promise.all([identity(),getRuns(),artifact(fixture)]);
+    const [freshGit,[freshRelease,freshFixture],freshArtifact,freshCheckData]=await Promise.all([identity(),getRuns(),artifact(fixture),read('commits/'+expectedHead+'/check-runs?filter=all&per_page=100')]);
     requireEvidence(Object.keys(git).every(k=>freshGit[k]===git[k]) &&
       [ [release,freshRelease],[fixture,freshFixture] ].every(([old,current])=>old.id===current.id &&
         old.run_attempt===current.run_attempt && old.check_suite_id===current.check_suite_id) &&
       a.id===freshArtifact.id && a.digest===freshArtifact.digest && a.size===freshArtifact.size,'evidence changed during acquisition');
+    // Revalidate both jobs and checks after the download, not just their parent runs.
+    const freshChecks=list(freshCheckData,'check_runs');
+    const [freshReleaseJobId,freshFixtureJobId]=await Promise.all([verifyJob(freshRelease,RELEASE,freshChecks),verifyJob(freshFixture,FIXTURE,freshChecks)]);
+    requireEvidence(freshReleaseJobId===releaseJobId && freshFixtureJobId===fixtureJobId,'job or check changed during acquisition');
     return {raw,evidence:{...git,releaseRunId:release.id,releaseRunAttempt:release.run_attempt,releaseJobId,
       checkRunId:releaseJobId,fixtureRunId:String(fixture.id),fixtureRunAttempt:String(fixture.run_attempt),
       fixtureSha256:hash(raw),artifactId:a.id,releaseConclusion:'success',fixtureConclusion:'success',
