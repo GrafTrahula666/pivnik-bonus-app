@@ -12,7 +12,7 @@ def readback_block():
     step = WORKFLOW.read_text(encoding='utf-8').split(
         '      - name: Verify uploaded runtime retirement artifact identity and bytes\n', 1)[1]
     start = step.index('          request=(')
-    end = step.index('          python3 -B scripts/verify-runtime-retirement-artifact.py', start)
+    end = step.index('\n      - name:', start)
     return '\n'.join(line[10:] for line in step[start:end].splitlines()) + '\n'
 
 
@@ -28,6 +28,18 @@ output="$TMPDIR"
 sleep() {
   [[ "$*" == 2 ]] || return 98
   printf 'sleep\n' >> "$TMPDIR/sleeps"
+}
+python3() {
+  if [[ "$#" -ge 2 && "$1" == -B && "$2" == scripts/verify-runtime-retirement-artifact.py ]]; then
+    printf 'validate\n' >> "$TMPDIR/validations"
+    local n
+    n=$(grep -c '^validate$' "$TMPDIR/validations")
+    if (( n <= JOB_QUEUED_COUNT )); then return 75; fi
+    if (( JOB_FINAL_RC != 0 )); then return "$JOB_FINAL_RC"; fi
+    printf 'VALIDATOR_REACHED\n'
+    return 0
+  fi
+  command python3 "$@"
 }
 curl() {
   local label='' dest='' prev='' args=" $* " arg
@@ -83,26 +95,27 @@ curl() {
 
 
 class Readback(unittest.TestCase):
-    def run_case(self, label='', code='200', rc=0, expected=0, listing_mode='one', polls=1, listing_failure=False, zip_attempts=1, zip_fail_count=3):
+    def run_case(self, label='', code='200', rc=0, expected=0, listing_mode='one', polls=1, listing_failure=False, zip_attempts=1, zip_fail_count=3, job_attempts=1, job_queued_count=0, job_final_rc=0):
         with tempfile.TemporaryDirectory() as d:
-            script = HARNESS + readback_block() + "printf 'VALIDATOR_REACHED\\n'\n"
+            script = HARNESS + readback_block()
             p = subprocess.run(['bash', '-c', script],
                                env={**os.environ, 'TMPDIR': d, 'FAIL_LABEL': label,
                                     'FAIL_CODE': code, 'FAIL_RC': str(rc), 'LISTING_MODE': listing_mode,
-                                    'ZIP_FAIL_COUNT': str(zip_fail_count)},
+                                    'ZIP_FAIL_COUNT': str(zip_fail_count), 'JOB_QUEUED_COUNT': str(job_queued_count),
+                                    'JOB_FINAL_RC': str(job_final_rc)},
                                capture_output=True, text=True, timeout=10)
             log = p.stdout + p.stderr
             self.assertEqual(p.returncode, expected, log)
             for secret in ('FAKE_SECRET', 'FAKE_SIGNATURE', 'https://'):
                 self.assertNotIn(secret, log)
             calls = Path(d, 'calls').read_text().splitlines()
-            all_calls = ['artifact-list'] * polls + ['artifact-zip'] * zip_attempts + ['attempt-jobs']
+            all_calls = ['artifact-list'] * polls + ['artifact-zip'] * zip_attempts + ['attempt-jobs'] * job_attempts
             expected_calls = ['artifact-list'] * polls if listing_failure else (
                 all_calls[:-1] if label == 'artifact-zip' and expected else (
                     all_calls[:all_calls.index(label) + 1] if label and expected else all_calls))
             self.assertEqual(calls, expected_calls)
             sleeps = Path(d, 'sleeps')
-            self.assertEqual(len(sleeps.read_text().splitlines()) if sleeps.exists() else 0, polls - 1 + zip_attempts - 1)
+            self.assertEqual(len(sleeps.read_text().splitlines()) if sleeps.exists() else 0, polls - 1 + zip_attempts - 1 + job_attempts - 1)
             if listing_failure:
                 self.assertNotIn('VALIDATOR_REACHED', log)
                 self.assertIn('artifact listing not uniquely available', log)
@@ -110,12 +123,21 @@ class Readback(unittest.TestCase):
                 self.assertNotIn('VALIDATOR_REACHED', log)
                 status = code if len(code) == 3 and code.isascii() and code.isdigit() else 'unknown'
                 self.assertIn(f'endpoint={label} http={status} curl_exit={rc}', log)
+            elif expected:
+                self.assertNotIn('VALIDATOR_REACHED', log)
+                if job_queued_count >= 5:
+                    self.assertIn('exact release job still queued', log)
             else:
                 self.assertIn('VALIDATOR_REACHED', log)
                 for name in all_calls:
                     self.assertIn(f'endpoint={name} http=200', log)
 
     def test_success(self): self.run_case()
+    def test_queued_job_recovers(self): self.run_case(job_attempts=2, job_queued_count=1)
+    def test_queued_job_recovers_last_poll(self): self.run_case(job_attempts=5, job_queued_count=4)
+    def test_queued_job_exhausted(self): self.run_case(expected=1, job_attempts=5, job_queued_count=5)
+    def test_invalid_job_no_retry(self): self.run_case(expected=1, job_final_rc=1)
+    def test_invalid_job_after_queue(self): self.run_case(expected=1, job_attempts=2, job_queued_count=1, job_final_rc=1)
     def test_list_404(self): self.run_case('artifact-list', '404', 22, 22)
     def test_zip_404(self): self.run_case('artifact-zip', '404', 22, 22, zip_attempts=3)
     def test_zip_404_recovers(self): self.run_case('artifact-zip', '404', 22, zip_attempts=2, zip_fail_count=1)

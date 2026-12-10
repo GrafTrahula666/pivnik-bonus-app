@@ -245,10 +245,24 @@ jobs:
           done
           readback artifact-zip --location --max-redirs 3 \
             "$api/artifacts/$AUDIT_ARTIFACT_ID/zip" --output "$output/reports.zip" || exit $?
-          readback attempt-jobs --retry 2 --retry-delay 2 \
-            "$api/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" --output "$output/jobs.json" || exit $?
-          python3 -B scripts/verify-runtime-retirement-artifact.py \
-            "$output/listing.json" "$output/reports.zip" artifacts/runtime-retirement "$output/manifest.json" "$output/jobs.json"
+          # Only the unique exact-attempt job in queued state is retryable; never accept it.
+          for poll in 1 2 3 4 5; do
+            readback attempt-jobs --retry 2 --retry-delay 2 \
+              "$api/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" --output "$output/jobs.json" || exit $?
+            if python3 -B scripts/verify-runtime-retirement-artifact.py \
+              "$output/listing.json" "$output/reports.zip" artifacts/runtime-retirement "$output/manifest.json" "$output/jobs.json"; then
+              break
+            else
+              rc=$?
+            fi
+            if [[ "$rc" != 75 ]]; then exit "$rc"; fi
+            if [[ "$poll" == 5 ]]; then
+              printf '::error title=Runtime retirement readback::exact release job still queued (poll=%s)\n' "$poll" >&2
+              exit 1
+            fi
+            printf 'Runtime retirement readback: exact release job queued (poll=%s); retrying\n' "$poll"
+            sleep 2
+          done
 
       - name: Upload runtime retirement artifact binding evidence
         uses: actions/upload-artifact@v4

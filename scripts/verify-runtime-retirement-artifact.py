@@ -16,6 +16,10 @@ LIMIT = 1024 * 1024
 EXPECTED = {f'runtime-retirement-{p}.{ext}' for p in ('canonical', 'materialized') for ext in ('json', 'md')}
 
 
+class RetryableQueuedJob(ValueError):
+    """The exact, unique job is queued; do not authorize any evidence yet."""
+
+
 def require(condition, message):
     if not condition:
         raise ValueError(message)
@@ -60,13 +64,17 @@ def verify_job(ctx, item, jobs):
             'invalid evidence timestamp')
         return datetime.fromisoformat(value.replace('Z', '+00:00')).replace(microsecond=0)
 
-    require(jobs['total_count'] == 1 and len(jobs['jobs']) == 1, 'release job not unique')
+    require(type(jobs['total_count']) is int and jobs['total_count'] == 1 and
+            isinstance(jobs['jobs'], list) and len(jobs['jobs']) == 1, 'release job not unique')
     job = jobs['jobs'][0]
     require(type(job['id']) is int and job['id'] > 0, 'invalid release job ID')
-    require((job['run_id'], job['run_attempt'], job['head_sha']) ==
+    require(type(job['run_id']) is int and type(job['run_attempt']) is int and
+            (job['run_id'], job['run_attempt'], job['head_sha']) ==
             (ctx['runId'], ctx['runAttempt'], ctx['headSha']), 'release job identity mismatch')
     require(job['name'] == 'Syntax, tests and dependency audit' and
             job['workflow_name'] == 'Pivnik release gate', 'unexpected release job')
+    if job['status'] == 'queued':
+        raise RetryableQueuedJob('exact release job queued')
     require(job['status'] in ('in_progress', 'completed'), 'release job not started')
     steps = [step for step in job['steps'] if step['name'] == 'Upload runtime retirement audit evidence']
     require(len(steps) == 1, 'audit upload step not unique')
@@ -134,6 +142,9 @@ def main():
 if __name__ == '__main__':
     try:
         main()
+    except RetryableQueuedJob:
+        print('RETRY: exact release job queued', file=sys.stderr)
+        sys.exit(75)
     except (ValueError, KeyError, TypeError, OSError, AttributeError, zipfile.BadZipFile, subprocess.CalledProcessError) as error:
         print(f'FAIL: {error}', file=sys.stderr)
         sys.exit(1)

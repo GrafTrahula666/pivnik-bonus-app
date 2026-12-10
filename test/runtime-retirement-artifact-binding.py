@@ -99,6 +99,33 @@ class Binding(unittest.TestCase):
             with self.subTest(count=count), self.assertRaises(ValueError):
                 self.verify(jobs=dict(total_count=count, jobs=values))
 
+    def test_only_exact_queued_job_is_retryable(self):
+        queued = copy.deepcopy(self.jobs)
+        queued['jobs'][0]['status'] = 'queued'
+        with self.assertRaises(binding.RetryableQueuedJob):
+            self.verify(jobs=queued)
+        for key, value in [('id', 0), ('run_id', 43), ('run_attempt', 1), ('head_sha', 'a'*40),
+                           ('name', 'other'), ('workflow_name', 'other'), ('run_id', True), ('run_attempt', True)]:
+            bad = copy.deepcopy(queued)
+            bad['jobs'][0][key] = value
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError) as error:
+                self.verify(jobs=bad)
+            self.assertNotIsInstance(error.exception, binding.RetryableQueuedJob)
+        for status in ('waiting', 'requested', 'pending', 'cancelled', 'unknown', None, False):
+            bad = copy.deepcopy(queued)
+            bad['jobs'][0]['status'] = status
+            with self.subTest(status=status), self.assertRaises(ValueError) as error:
+                self.verify(jobs=bad)
+            self.assertNotIsInstance(error.exception, binding.RetryableQueuedJob)
+        for bad in (dict(total_count=True, jobs=queued['jobs']),
+                    dict(total_count=1, jobs={}),
+                    dict(total_count=0, jobs=[]),
+                    dict(total_count=2, jobs=queued['jobs']*2)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError) as error:
+                self.verify(jobs=bad)
+            self.assertNotIsInstance(error.exception, binding.RetryableQueuedJob)
+        self.assertEqual(self.verify()['jobEvidence']['jobId'], 12345)
+
     def test_upload_step_must_succeed_and_be_unique(self):
         for key, value in [('number', 0), ('status', 'in_progress'), ('conclusion', 'skipped'),
                            ('conclusion', 'failure'), ('name', 'other')]:
