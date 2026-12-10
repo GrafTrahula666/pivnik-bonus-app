@@ -466,3 +466,26 @@ for (const stage of ['Checkout repository','Set up Node.js','Install exact depen
     });
   }
 }
+
+for (const workflow of ['release','synthetic']) {
+  test('rejects workflow attempt advancement after fixture download: '+workflow,async()=>{
+    const x=fixture(),download=x.readers.downloadArchive,read=x.readers.getJson;
+    let runReads=0,downloads=0;
+    x.readers.getJson=async url=>{
+      if(url.includes('/actions/runs?'))++runReads;
+      return read(url);
+    };
+    x.readers.downloadArchive=async url=>{
+      const archive=await download(url);
+      assert.equal(runReads,1);
+      ++downloads;
+      // Same run ID, head, suite and success; only the latest attempt advances.
+      x[workflow].run_attempt=2;
+      return archive;
+    };
+    await assert.rejects(acquireSyntheticGitHubReadback(x.readers,head),
+      /Synthetic GitHub readback blocked: evidence changed during acquisition/);
+    assert.equal(downloads,1);
+    assert.equal(runReads,2);
+  });
+}
