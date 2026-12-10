@@ -135,6 +135,44 @@ test('rejects changes during readback and sanitizes transport errors',async()=>{
   await assert.rejects(acquireSyntheticGitHubReadback(y.readers,head),e=>/provider read failed/.test(e.message)&&!e.message.includes('private token'));
 });
 
+test('rejects main ref drift after fixture archive download',async()=>{
+  const x=fixture(),download=x.readers.downloadArchive,read=x.readers.getJson;
+  let mainReads=0,downloads=0;
+  x.readers.getJson=async url=>{
+    if(url.endsWith('git/ref/heads/main'))++mainReads;
+    return read(url);
+  };
+  x.readers.downloadArchive=async url=>{
+    const archive=await download(url);
+    assert.equal(mainReads,1);
+    ++downloads;
+    x.responses.get('git/ref/heads/main').object.sha='f'.repeat(40);
+    return archive;
+  };
+  await assert.rejects(acquireSyntheticGitHubReadback(x.readers,head),
+    /Synthetic GitHub readback blocked: PR or main changed/);
+  assert.equal(downloads,1);
+  assert.equal(mainReads,2);
+});
+
+test('rejects coherent PR base and main advancement after fixture download',async()=>{
+  const x=fixture(),download=x.readers.downloadArchive;
+  const newBase='f'.repeat(40),newMerge='e'.repeat(40);
+  let downloads=0;
+  x.readers.downloadArchive=async url=>{
+    const archive=await download(url);
+    ++downloads;
+    x.p.base.sha=newBase;
+    x.p.merge_commit_sha=newMerge;
+    x.responses.get('git/ref/heads/main').object.sha=newBase;
+    x.responses.set('git/commits/'+newMerge,{sha:newMerge,tree:{sha:tree},parents:[{sha:newBase},{sha:head}]});
+    return archive;
+  };
+  await assert.rejects(acquireSyntheticGitHubReadback(x.readers,head),
+    /Synthetic GitHub readback blocked: evidence changed during acquisition/);
+  assert.equal(downloads,1);
+});
+
 import {acquireSyntheticCombinedReadback} from '../scripts/synthetic-staging-combined-readback.mjs';
 
 // Reuse the exact existing Railway readback fixture shape in an isolated scope.
