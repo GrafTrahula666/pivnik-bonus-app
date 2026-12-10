@@ -22,6 +22,11 @@ test('Release secret check accepts valid config and fails mismatches without any
       if (process.env.FIXTURE === 'mismatch' && calls === 2) values.SESSION_SECRET = 'x'.repeat(48);
       if (process.env.FIXTURE === 'missing') delete values.SESSION_SECRET;
       if (process.env.FIXTURE === 'demo') values.ALLOW_DEMO = 'true';
+      if (process.env.FIXTURE === 'demo_uppercase') values.ALLOW_DEMO = 'FALSE';
+      if (process.env.FIXTURE === 'demo_boolean_first' && calls === 1) values.ALLOW_DEMO = false;
+      if (process.env.FIXTURE === 'demo_array_second' && calls === 2) values.ALLOW_DEMO = ['false'];
+      if (process.env.FIXTURE === 'session_array' && calls === 1) values.SESSION_SECRET = ['s'.repeat(48)];
+      if (process.env.FIXTURE === 'tombstone_null' && calls === 2) values.IDENTITY_TOMBSTONE_SECRET = null;
       return new Response(JSON.stringify({ data: { variables: values } }), { status: 200 });
     };
     process.on('exit', () => { if (calls !== 2) throw new Error('Expected exactly two read-only requests'); });
@@ -35,9 +40,12 @@ test('Release secret check accepts valid config and fails mismatches without any
     const valid = JSON.parse(run('valid'));
     assert.equal(valid.mutations, 0);
     assert.equal(valid.mode, 'check');
-    for (const mode of ['mismatch', 'missing', 'demo']) {
+    assert.deepEqual(JSON.parse(run('demo_uppercase')), valid);
+    for (const mode of ['mismatch', 'missing', 'demo', 'demo_boolean_first', 'demo_array_second', 'session_array', 'tombstone_null']) {
       assert.throws(() => run(mode), (error) => {
-        assert.match(error.stderr, /operator review/);
+        assert.equal(error.status, 1, mode);
+        assert.equal(error.stdout, '', mode);
+        assert.match(error.stderr, /operator review/, mode);
         assert.doesNotMatch(error.stderr, /FORBIDDEN_MUTATION|WRONG_READ_CREDENTIAL|ssssssssssss|xxxxxxxxxxxx|fixture-token|unused-operator-token/);
         return true;
       });

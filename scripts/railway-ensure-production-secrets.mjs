@@ -201,12 +201,15 @@ if (checkOnly) {
   // Normal releases verify the existing configuration and must never rotate a
   // session/tombstone secret. Provisioning remains a separate operator action.
   for (const [name, values] of Object.entries(before)) {
-    const session = String(values.SESSION_SECRET || '');
-    const tombstone = String(values.IDENTITY_TOMBSTONE_SECRET || '');
-    if (session.trim().length < 32 || tombstone.trim().length < 32 || session === tombstone) {
+    // Railway environment values must be strings, never coerced JSON scalars/containers.
+    const session = values.SESSION_SECRET;
+    const tombstone = values.IDENTITY_TOMBSTONE_SECRET;
+    if (typeof session !== 'string' || typeof tombstone !== 'string'
+        || session.trim().length < 32 || tombstone.trim().length < 32 || session === tombstone) {
       throw new Error(`${name}: existing production secrets are missing, weak or identical; operator review required.`);
     }
-    if (values.NODE_ENV !== 'production' || String(values.ALLOW_DEMO).toLowerCase() !== 'false') {
+    if (values.NODE_ENV !== 'production' || typeof values.ALLOW_DEMO !== 'string'
+        || values.ALLOW_DEMO.toLowerCase() !== 'false') {
       throw new Error(`${name}: production environment/demo settings require operator review.`);
     }
   }
