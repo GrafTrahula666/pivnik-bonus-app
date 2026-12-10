@@ -42,6 +42,12 @@ jobs:
               'serviceId': '97569d66-6716-47fd-9a52-53a6b264d237',
           }
           REQUIRED = (
+              'Checkout repository',
+              'Set up Node.js',
+              'Install exact dependencies',
+              'Install exact Business dependencies',
+              'Materialize release sources',
+              'Verify materialized release state',
               'Verify release materialization is idempotent',
               'Validate complete runtime retirement audit evidence',
               'Upload runtime retirement audit evidence',

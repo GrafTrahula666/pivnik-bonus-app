@@ -99,3 +99,14 @@ for (const step of ["Validate complete runtime retirement audit evidence","Uploa
     });
   }
 }
+
+for (const step of ['Checkout repository','Set up Node.js','Install exact dependencies','Install exact Business dependencies','Materialize release sources','Verify materialized release state']) {
+  for (const mode of ['success','skipped','failure','missing','duplicate','in_progress']) {
+    test('inline synthetic workflow build prerequisite '+mode+': '+step,()=>{
+      const result=spawnSync('python3',['-c',harness,JSON.stringify({runAttempt:1,job:{run_attempt:1},step,mode})],{encoding:'utf8',timeout:5000});
+      assert.ifError(result.error);
+      assert.equal(result.status,mode==='success'?0:42,result.stderr||result.stdout);
+      if(mode!=='success') assert.ok(result.stdout.includes('unexpected step: '+step),result.stdout);
+    });
+  }
+}

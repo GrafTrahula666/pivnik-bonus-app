@@ -93,7 +93,7 @@ export function validateSyntheticClaim(raw, evidence, now = Date.now()) {
     f.fixtureRunId === evidence.fixtureRunId && f.fixtureRunAttempt === evidence.fixtureRunAttempt &&
     f.negativeControlsPassed === 6 && positive(evidence.artifactId), 'run identity or attempt');
   requireEvidence(evidence.releaseConclusion === 'success' && evidence.fixtureConclusion === 'success' &&
-    evidence.requiredStepsVerified === 14 && evidence.productionStepsSkipped === 9 &&
+    evidence.requiredStepsVerified === 20 && evidence.productionStepsSkipped === 9 &&
     evidence.checkAppId === 15368 && evidence.openDraft === true &&
     evidence.artifactExpired === false, 'CI evidence');
   requireEvidence(Number.isSafeInteger(now) && Number.isSafeInteger(evidence.observedAt) &&
