@@ -227,3 +227,72 @@ jobs:
           path: ${{ runner.temp }}/synthetic-staging-fixture/
           if-no-files-found: error
           retention-days: 14
+
+      # Observation only: this must never authorize a release or change policy.
+      - name: Observe effective main rules (diagnostic only)
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'RULES_DIAGNOSTIC'
+          import json, os
+          from pathlib import Path
+          from urllib.request import Request, build_opener, HTTPRedirectHandler
+          from urllib.error import HTTPError
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+
+          def unique(pairs):
+              result = {}
+              for key, value in pairs:
+                  if key in result:
+                      raise ValueError('duplicate key')
+                  result[key] = value
+              return result
+
+          root = 'https://api.github.com/repos/GrafTrahula666/pivnik-bonus-app/'
+          opener = build_opener(NoRedirect())
+          def get(path):
+              req = Request(root + path, headers={
+                  'Authorization': 'Bearer ' + os.environ['GH_TOKEN'],
+                  'Accept': 'application/vnd.github+json',
+                  'X-GitHub-Api-Version': '2022-11-28'})
+              with opener.open(req, timeout=10) as response:
+                  if response.status != 200:
+                      raise ValueError('unexpected HTTP status')
+                  data = response.read(1048577)
+                  if len(data) > 1048576:
+                      raise ValueError('response too large')
+                  return json.loads(data.decode('utf-8'), object_pairs_hook=unique)
+
+          try:
+              event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
+              expected = event['pull_request']['base']['sha']
+              before = get('branches/main')
+              if before['commit']['sha'] != expected:
+                  raise ValueError('main changed before observation')
+              rules = get('rules/branches/main?per_page=100&page=1')
+              if not isinstance(rules, list) or len(rules) >= 100:
+                  raise ValueError('malformed or potentially incomplete rules')
+              if any(not isinstance(rule, dict) for rule in rules):
+                  raise ValueError('malformed rule')
+              after = get('branches/main')
+              if after['commit']['sha'] != expected:
+                  raise ValueError('main changed during observation')
+              types = ('pull_request', 'required_status_checks', 'deletion', 'non_fast_forward')
+              counts = {kind: sum(rule.get('type') == kind for rule in rules) for kind in types}
+              print(json.dumps({'diagnosticOnly': True, 'releaseAuthorized': False,
+                  'httpStatus': 200, 'effectiveRuleCount': len(rules),
+                  'ruleTypeCounts': counts, 'mainProtected': before.get('protected') is True,
+                  'mainSha': expected}, sort_keys=True))
+          except HTTPError as error:
+              print(json.dumps({'diagnosticOnly': True, 'releaseAuthorized': False,
+                  'effectiveRulesVerified': False, 'httpStatus': error.code}))
+          except Exception:
+              print(json.dumps({'diagnosticOnly': True, 'releaseAuthorized': False,
+                  'effectiveRulesVerified': False, 'reason': 'read or validation failed'}))
+          RULES_DIAGNOSTIC
