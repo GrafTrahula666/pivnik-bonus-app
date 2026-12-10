@@ -1,40 +1,36 @@
 name: VK native hosting PRODUCTION deploy
 
 on:
-  workflow_run:
-    workflows: [VK native hosting main parity]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
     inputs:
       confirm:
         description: "Type DEPLOY_VK_PRODUCTION"
         required: true
         type: string
+      manifest_sha256:
+        description: "Manifest SHA-256 from the exact successful Release Gate producer log"
+        required: true
+        type: string
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: vk-hosting-production
+  # Share the main release-gate lock: Railway release and VK publish must not overlap.
+  group: release-gate-${{ github.ref }}
+  queue: max
   cancel-in-progress: false
 
 jobs:
   deploy:
-    if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_run' &&
-       github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.head_branch == 'main' &&
-       github.event.workflow_run.head_repository.full_name == github.repository)
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      RELEASE_SHA: ${{ github.sha }}
     steps:
       - name: Check manual release confirmation
-        if: github.event_name == 'workflow_dispatch'
         env:
           RELEASE_CONFIRM: ${{ inputs.confirm }}
         shell: bash
@@ -50,11 +46,30 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: '24.22.3'
           cache: npm
 
       - name: Install exact dependencies
         run: npm ci
+
+      - name: Install and audit locked VK publishing CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "${MINI_APPS_ACCESS_TOKEN:-}"
+          probe="$RUNNER_TEMP/vk-cli-probe"
+          fixture="$GITHUB_WORKSPACE/.github/fixtures/vk-cli"
+          mkdir -m 700 "$probe"
+          cp "$fixture/package.json" "$fixture/package-lock.json" "$probe/"
+          cd "$probe"
+          npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+          npm ls --all --json > "$RUNNER_TEMP/vk-cli-production-tree.json"
+          cmp package.json "$fixture/package.json"
+          cmp package-lock.json "$fixture/package-lock.json"
+          npm audit --json --audit-level=low --registry=https://registry.npmjs.org > "$RUNNER_TEMP/vk-cli-production-audit.json"
+          node -e 'const r = require(process.argv[1]); if (r.error || r.metadata?.vulnerabilities?.total !== 0) process.exit(1); console.log("PASS: npm audit reports zero vulnerabilities");' "$RUNNER_TEMP/vk-cli-production-audit.json"
+          cmp package-lock.json "$fixture/package-lock.json"
+          sha256sum package.json package-lock.json
 
       - name: Run focused VK regressions
         run: |
@@ -70,32 +85,195 @@ jobs:
         run: |
           set -euo pipefail
           for path in healthz readyz; do
-            curl --fail --silent --show-error --location               --retry 4 --retry-delay 2 --retry-all-errors               --connect-timeout 10 --max-time 20               "https://139.100.238.159.nip.io/$path" >/dev/null
+            code=$(curl -q --fail --silent --show-error --proto '=https' --retry 4 --retry-delay 2 --retry-all-errors --connect-timeout 10 --max-time 20 --write-out '%{http_code}' --output /dev/null "https://139.100.238.159.nip.io/$path")
+            [[ "$code" == 200 ]]
           done
 
-      - name: Build VK production bundle
+      - name: Verify the approved PIVNIK release for this SHA
         env:
-          PIVNIK_VK_API_BASE: https://139.100.238.159.nip.io
-        run: node scripts/build-vk-hosting.mjs
+          GH_TOKEN: ${{ github.token }}
+          VK_MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          const { GITHUB_API_URL, GITHUB_REPOSITORY, GH_TOKEN, RELEASE_SHA, VK_MANIFEST_SHA256, RUNNER_TEMP } = process.env;
+          if (!/^[0-9a-f]{64}$/.test(VK_MANIFEST_SHA256 || '')) {
+            throw new Error('Exact producer manifest SHA-256 is required.');
+          }
+          const params = new URLSearchParams({
+            branch: 'main', event: 'workflow_dispatch', head_sha: RELEASE_SHA, per_page: '1',
+          });
+          const url = `${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/workflows/release-gate.yml/runs?${params}`;
+          async function getJson(url) {
+            const response = await fetch(url, {
+              headers: { authorization: `Bearer ${GH_TOKEN}`, accept: 'application/vnd.github+json' },
+              // GitHub evidence must never be silently taken from a redirected host.
+              redirect: 'error',
+              signal: AbortSignal.timeout(15_000),
+            });
+            if (!response.ok) throw new Error(`Cannot verify PIVNIK release (HTTP ${response.status}).`);
+            return response.json();
+          }
+          async function readApprovedRun() {
+            const { workflow_runs: runs } = await getJson(url);
+            if (!Array.isArray(runs) || runs.length !== 1) {
+              throw new Error('Missing or ambiguous PIVNIK release run evidence.');
+            }
+            const [run] = runs;
+            if (run?.head_sha !== RELEASE_SHA || run?.head_branch !== 'main' ||
+                run?.event !== 'workflow_dispatch' || run?.status !== 'completed' ||
+                run?.repository?.full_name !== GITHUB_REPOSITORY ||
+                run?.path !== '.github/workflows/release-gate.yml' ||
+                run?.conclusion !== 'success' || !Number.isSafeInteger(run?.run_attempt) ||
+                run.run_attempt < 1 || !Number.isSafeInteger(run?.id) || run.id < 1) {
+              throw new Error('VK publishing requires a successful manually approved PIVNIK release for this SHA.');
+            }
+            return run;
+          }
+          const run = await readApprovedRun();
+          const jobsUrl = `${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`;
+          const { total_count: totalJobs, jobs } = await getJson(`${jobsUrl}?per_page=100`);
+          if (!Number.isSafeInteger(totalJobs) || totalJobs < 1 || totalJobs > 100 ||
+              !Array.isArray(jobs) || jobs.length !== totalJobs) {
+            throw new Error('Incomplete PIVNIK release job evidence.');
+          }
+          const matchingJobs = jobs.filter(job => job.name === 'Syntax, tests and dependency audit');
+          if (matchingJobs.length !== 1) {
+            throw new Error('Expected exactly one canonical PIVNIK release job.');
+          }
+          const release = matchingJobs.find(job =>
+            job.status === 'completed' && job.conclusion === 'success' && job.head_sha === RELEASE_SHA &&
+            job.run_id === run.id && job.run_attempt === run.run_attempt);
+          const requiredSteps = [
+            'Record manual dispatch inputs for release evidence',
+            'Upload manual dispatch evidence',
+            'Validate complete runtime retirement audit evidence',
+            'Upload runtime retirement audit evidence',
+            'Verify uploaded runtime retirement artifact identity and bytes',
+            'Upload runtime retirement artifact binding evidence',
+            'Verify effective main branch rules before production release',
+            'Verify existing production secrets without changing them',
+            'Deploy exact commit and verify both production services',
+            'Probe production documents and public endpoints',
+            'Verify separate Telegram and VK production accounts',
+            'Verify signed Telegram and VK production sessions',
+          ];
+          const orderedSteps = requiredSteps.map(name => {
+            const found = release?.steps?.filter(step => step.name === name);
+            return found?.length === 1 ? found[0] : null;
+          });
+          if (orderedSteps.some((step, index) =>
+            !step || step.status !== 'completed' || step.conclusion !== 'success' ||
+            !Number.isSafeInteger(step.number) || step.number < 1 ||
+            (index > 0 && (!orderedSteps[index - 1] ||
+              step.number <= orderedSteps[index - 1].number)))) {
+            throw new Error('The approved run must have deployed and verified this SHA in order.');
+          }
+          // Require the immutable dispatch artifact for this exact run attempt.
+          // Metadata and the actual immutable archive must both match.
+          const artifactName = `release-dispatch-${run.id}-${run.run_attempt}-DEPLOY_PIVNIK_PRODUCTION-${RELEASE_SHA}`;
+          const artifactParams = new URLSearchParams({ name: artifactName, per_page: '100' });
+          const artifactUrl = `${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${run.id}/artifacts?${artifactParams}`;
+          const { total_count: totalArtifacts, artifacts } = await getJson(artifactUrl);
+          if (totalArtifacts !== 1 || !Array.isArray(artifacts) || artifacts.length !== 1) {
+            throw new Error('Missing or ambiguous manual release dispatch artifact.');
+          }
+          const [artifact] = artifacts;
+          const repositoryId = run.repository.id;
+          if (artifact?.name !== artifactName || artifact?.expired !== false ||
+              !Number.isSafeInteger(artifact?.id) || artifact.id < 1 ||
+              !Number.isSafeInteger(artifact?.size_in_bytes) || artifact.size_in_bytes < 1 ||
+              artifact.size_in_bytes > 65_536 ||
+              typeof artifact?.digest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(artifact.digest) ||
+              !Number.isSafeInteger(repositoryId) || repositoryId < 1 ||
+              artifact?.workflow_run?.id !== run.id ||
+              artifact.workflow_run.repository_id !== repositoryId ||
+              artifact.workflow_run.head_repository_id !== repositoryId ||
+              artifact.workflow_run.head_branch !== 'main' || artifact.workflow_run.head_sha !== RELEASE_SHA) {
+            throw new Error('Invalid manual release dispatch artifact metadata.');
+          }
+          const { pathToFileURL } = await import('node:url');
+          const { resolve } = await import('node:path');
+          const { verifyDispatchArtifact } = await import(pathToFileURL(resolve(process.cwd(),
+            'scripts/verify-vk-release-dispatch.mjs')).href);
+          await verifyDispatchArtifact({ fetch, apiUrl: GITHUB_API_URL, repository: GITHUB_REPOSITORY,
+            token: GH_TOKEN, artifact, run, sha: RELEASE_SHA });
+          // Green upload steps are not enough: authenticate both retirement archives.
+          const api = `${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}`;
+          const retirement = await getJson(`${api}/actions/runs/${run.id}/artifacts?per_page=100`);
+          if (!Number.isSafeInteger(retirement.total_count) || retirement.total_count < 2 ||
+              retirement.total_count > 100 || !Array.isArray(retirement.artifacts) ||
+              retirement.artifacts.length !== retirement.total_count) {
+            throw new Error('Incomplete PIVNIK retirement artifact evidence.');
+          }
+          const { verifyGithubRetirementArchives } = await import(pathToFileURL(resolve(process.cwd(),
+            'scripts/validate-release-evidence.mjs')).href);
+          const retirementSignal = AbortSignal.timeout(30_000);
+          await verifyGithubRetirementArchives({ artifacts: retirement.artifacts, run, job: release,
+            rulesStepNumber: orderedSteps[6].number, api,
+            headers: { authorization: `Bearer ${GH_TOKEN}`, accept: 'application/vnd.github+json' },
+            fetchImpl: (url, options) => fetch(url, { ...options, signal: retirementSignal }) });
+          // Re-read the latest matching dispatch after its immutable job attempt.
+          // A new run or rerun may have invalidated the earlier approval.
+          const current = await readApprovedRun();
+          if (current.id !== run.id || current.run_attempt !== run.run_attempt) {
+            throw new Error('PIVNIK release evidence changed during verification.');
+          }
+          // Private, exclusive handoff of the already authenticated job evidence; never a token.
+          const { writeFileSync } = await import('node:fs');
+          const { join, isAbsolute } = await import('node:path');
+          if (!RUNNER_TEMP || !isAbsolute(RUNNER_TEMP)) throw new Error('Missing isolated runner temp.');
+          writeFileSync(join(RUNNER_TEMP, 'pivnik-vk-approved-context.json'),
+            JSON.stringify({ run, job: release, sha: RELEASE_SHA, manifestSha256: VK_MANIFEST_SHA256 }),
+            { flag: 'wx', mode: 0o600 });
+          console.log(`Verified PIVNIK release run ${run.id} for ${RELEASE_SHA}.`);
+          NODE
+
+      - name: Prepare immutable approved VK candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VK_MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
+        run: node scripts/vk-production-handoff.mjs stage
 
       - name: Verify bundle boundaries
         shell: bash
         run: |
           set -euo pipefail
+          assert_no_match() {
+            local rc
+            if grep "$@"; then
+              echo "::error::Forbidden content in VK bundle or response" >&2
+              return 1
+            else
+              rc=$?
+              if [ "$rc" -ne 1 ]; then
+                echo "::error::Could not verify VK content (grep exit $rc)" >&2
+                return "$rc"
+              fi
+            fi
+            return 0
+          }
           test -f vk-hosting-build/index.html
           test -f vk-hosting-build/app.js
           test -f vk-hosting-build/vk-platform.js
           test -f vk-hosting-build/vendor/vk-bridge.js
           grep -q 'https://139.100.238.159.nip.io' vk-hosting-build/index.html
           grep -q 'resolveGatewayInput' vk-hosting-build/vk-platform.js
-          ! grep -q 'up.railway.app' vk-hosting-build/index.html
-          ! grep -q 'vercel.app' vk-hosting-build/index.html
-          ! grep -q 'telegram.org/js/telegram-web-app.js' vk-hosting-build/index.html
+          assert_no_match -q 'up.railway.app' vk-hosting-build/index.html
+          assert_no_match -q 'vercel.app' vk-hosting-build/index.html
+          assert_no_match -q 'telegram.org/js/telegram-web-app.js' vk-hosting-build/index.html
+
+      - name: Recheck approved VK candidate immediately before publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VK_MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
+        run: node scripts/vk-production-handoff.mjs verify-live
 
       - name: Deploy to VK Mini Apps production Hosting
         id: deploy
         env:
           MINI_APPS_ACCESS_TOKEN: ${{ secrets.VK_MINI_APPS_ACCESS_TOKEN }}
+          VK_MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
           MINI_APPS_ENVIRONMENT: production
           CI_URLS: "true"
         shell: bash
@@ -107,16 +285,21 @@ jobs:
             exit 1
           fi
           test -n "$MINI_APPS_ACCESS_TOKEN"
+          # Reverify the exact directory the pinned CLI is configured to read.
+          node scripts/vk-production-handoff.mjs verify
+          test "$RELEASE_SHA" = "$(git ls-remote --heads origin main | cut -f1)"
           log="$RUNNER_TEMP/vk-miniapps-production-deploy.log"
-          npx -y @vkontakte/vk-miniapps-deploy@1.0.2 2>&1 | tee "$log"
+          cmp "$RUNNER_TEMP/vk-cli-probe/package.json" "$GITHUB_WORKSPACE/.github/fixtures/vk-cli/package.json"
+          cmp "$RUNNER_TEMP/vk-cli-probe/package-lock.json" "$GITHUB_WORKSPACE/.github/fixtures/vk-cli/package-lock.json"
+          node "$RUNNER_TEMP/vk-cli-probe/node_modules/@vkontakte/vk-miniapps-deploy/bin/vk-miniapps-deploy" 2>&1 | tee "$log"
           web_url="$(sed -n 's/^iframe_secure_url:[[:space:]]*//p' "$log" | tail -n 1 | tr -d '\r')"
           mobile_url="$(sed -n 's/^m_iframe_secure_url:[[:space:]]*//p' "$log" | tail -n 1 | tr -d '\r')"
           mvk_url="$(sed -n 's/^vk_mini_app_mvk_url:[[:space:]]*//p' "$log" | tail -n 1 | tr -d '\r')"
-          printf 'web_url=%s\nmobile_url=%s\nmvk_url=%s\n' "$web_url" "$mobile_url" "$mvk_url" >> "$GITHUB_OUTPUT"
           if [ -z "$web_url$mobile_url$mvk_url" ]; then
             echo "VK production deploy returned no production URLs"
             exit 1
           fi
+          printf 'web_url=%s\nmobile_url=%s\nmvk_url=%s\n' "$web_url" "$mobile_url" "$mvk_url" >> "$GITHUB_OUTPUT"
 
       - name: Wait for VK Hosting propagation and verify production
         env:
@@ -126,25 +309,81 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          assert_no_match() {
+            local rc
+            if grep "$@"; then
+              echo "::error::Forbidden content in VK bundle or response" >&2
+              return 1
+            else
+              rc=$?
+              if [ "$rc" -ne 1 ]; then
+                echo "::error::Could not verify VK content (grep exit $rc)" >&2
+                return "$rc"
+              fi
+            fi
+            return 0
+          }
           target="$MOBILE_URL"
           [ -n "$target" ] || target="$WEB_URL"
           [ -n "$target" ] || target="$MVK_URL"
           test -n "$target"
-          case "$target" in
-            https://prod-app54694987-*.pages-ac.vk-apps.ru/index.html|https://prod-app54694987-*.pages-ac.vk-apps.com/index.html) ;;
-            *) echo "Unexpected VK production URL: $target"; exit 1 ;;
-          esac
+          if ! [[ "$target" =~ ^https://prod-app54694987-[a-zA-Z0-9-]+\.pages-ac\.vk-apps\.(ru|com)/index\.html$ ]]; then
+            echo "::error::Unexpected VK production URL" >&2
+            exit 1
+          fi
 
           base="${target%/index.html}"
           dir="$RUNNER_TEMP/vk-production-smoke"
           mkdir -p "$dir"
 
+          # Follow only explicit HTTPS redirects within the exact approved origin.
+          # curl resolves relative Location values, but never sends the next request itself.
+          readback() {
+            local url="$1" body="$2" headers="$3" reply status next hop
+            shift 3
+            for hop in 0 1 2 3 4 5; do
+              if [[ "$url" != "$base/"* || "$url" =~ [[:space:][:cntrl:]] ]]; then
+                echo "::error::VK redirect outside approved origin" >&2
+                return 2
+              fi
+              if ! reply="$(curl --disable --globoff --proto '=https' --silent --show-error \
+                --connect-timeout 10 --max-time 30 "$@" \
+                --dump-header "$headers" --output "$body" \
+                --write-out '%{http_code}\n%{redirect_url}' "$url")"; then
+                return 1
+              fi
+              status="${reply%%$'\n'*}"
+              case "$status" in
+                301|302|303|307|308)
+                  next="${reply#*$'\n'}"
+                  if [[ "$next" == "$reply" || "$next" != "$base/"* || "$next" =~ [[:space:][:cntrl:]] ]]; then
+                    echo "::error::VK redirect outside approved origin or missing Location" >&2
+                    return 2
+                  fi
+                  if [ "$hop" = 5 ]; then
+                    echo "::error::VK redirect limit exceeded" >&2
+                    return 2
+                  fi
+                  url="$next"
+                  ;;
+                3*) echo "::error::Unexpected VK redirect status" >&2; return 2 ;;
+                *) printf '%s' "$status"; return 0 ;;
+              esac
+            done
+            return 2
+          }
+
           ready=0
           for attempt in $(seq 1 180); do
-            code="$(curl --silent --show-error --location               --connect-timeout 10 --max-time 30               --dump-header "$dir/index.headers"               --output "$dir/index.html"               --write-out '%{http_code}' "$target" || true)"
-            if [ "$code" = "200" ]; then
-              ready=1
-              break
+            if code="$(readback "$target" "$dir/index.html" "$dir/index.headers")"; then
+              if [ "$code" = "200" ]; then
+                ready=1
+                break
+              fi
+            else
+              rc=$?
+              [ "$rc" = 1 ] || exit "$rc"
+              code=transport-error
             fi
             echo "VK production host not ready: HTTP $code (attempt $attempt/180)"
             sleep 5
@@ -153,18 +392,17 @@ jobs:
 
           grep -Eiq '^content-type:[[:space:]]*text/html([;[:space:]]|$)' "$dir/index.headers"
           grep -q 'https://139.100.238.159.nip.io' "$dir/index.html"
-          ! grep -q 'up.railway.app' "$dir/index.html"
-          ! grep -q 'telegram.org/js/telegram-web-app.js' "$dir/index.html"
-
-          fetch() {
-            curl --fail --silent --show-error --location               --retry 4 --retry-delay 2 --retry-all-errors               --connect-timeout 10 --max-time 30               --dump-header "$3" --output "$2" "$1"
-          }
+          assert_no_match -q 'up.railway.app' "$dir/index.html"
+          assert_no_match -q 'telegram.org/js/telegram-web-app.js' "$dir/index.html"
+          cmp -s vk-hosting-build/index.html "$dir/index.html" || { echo '::error::VK readback differs: index.html' >&2; exit 1; }
 
           for asset in app.js vk-platform.js vendor/vk-bridge.js styles.css; do
             safe="${asset//\//_}"
-            fetch "$base/$asset" "$dir/$safe" "$dir/$safe.headers"
+            code="$(readback "$base/$asset" "$dir/$safe" "$dir/$safe.headers" --fail --retry 4 --retry-delay 2 --retry-all-errors)"
+            test "$code" = "200"
             test -s "$dir/$safe"
-            ! grep -Eiq '<!doctype[[:space:]]+html|<html([[:space:]>])' "$dir/$safe"
+            cmp -s "vk-hosting-build/$asset" "$dir/$safe" || { echo "::error::VK readback differs: $asset" >&2; exit 1; }
+            assert_no_match -Eiq '<!doctype[[:space:]]+html|<html([[:space:]>])' "$dir/$safe"
           done
 
           cors="$dir/cors.headers"
