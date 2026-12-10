@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { RAILWAY_PRODUCTION } from './railway-production-config.mjs';
+import { parseSyntheticJson } from './synthetic-staging-claim.mjs';
 
 const ENDPOINT = 'https://backboard.railway.com/graphql/v2';
 const checkOnly = process.argv.includes('--check');
@@ -33,7 +34,42 @@ function strongSecret() {
 let variableReadHeader = 'authorization';
 const PROJECT_TOKEN_SCOPE_QUERY = 'query DetectProjectToken { projectToken { projectId environmentId } }';
 
+// Read-only gate uses the same strict JSON contract and byte budget as the
+// operator diagnostic. Duplicate members must not overwrite an auth denial.
+const MAX_CHECK_JSON_BYTES = 8 * 1024 * 1024;
+
+async function readCheckJson(response, signal) {
+  if (response.status !== 200 || !response.ok) {
+    try { Promise.resolve(response.body?.cancel()).catch(() => {}); } catch {}
+    return {};
+  }
+  if (!response.body?.getReader) return {};
+  const reader = response.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      signal.throwIfAborted();
+      const { done, value } = await reader.read();
+      signal.throwIfAborted();
+      if (done) break;
+      if (!(value instanceof Uint8Array)) return {};
+      size += value.byteLength;
+      if (size > MAX_CHECK_JSON_BYTES) return {};
+      chunks.push(Buffer.from(value));
+    }
+    return parseSyntheticJson(Buffer.concat(chunks, size), MAX_CHECK_JSON_BYTES);
+  } catch {
+    // Never log provider bytes, parser errors or credentials.
+    return {};
+  } finally {
+    try { Promise.resolve(reader.cancel()).catch(() => {}); } catch {}
+    reader.releaseLock();
+  }
+}
+
 async function railwayRequest(query, variables, headerName) {
+  const signal = AbortSignal.timeout(30_000);
   const response = await fetch(ENDPOINT, {
     method: 'POST',
     ...(checkOnly ? { redirect: 'error' } : {}),
@@ -43,9 +79,11 @@ async function railwayRequest(query, variables, headerName) {
       'user-agent': 'pivnik-production-secret-sync/1.0'
     },
     body: JSON.stringify({ query, variables }),
-    signal: AbortSignal.timeout(30_000)
+    signal
   });
-  const payload = await response.json().catch(() => ({}));
+  const payload = checkOnly
+    ? await readCheckJson(response, signal)
+    : await response.json().catch(() => ({}));
   return { response, payload };
 }
 
