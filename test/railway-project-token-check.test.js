@@ -44,19 +44,20 @@ test('read-only production secret gate supports exact-scoped Railway project tok
     "  return new Response(JSON.stringify({ data: { variables: values } }), { status: 200 });",
     "};",
     "process.on('exit', () => {",
-    "  const expected = process.env.FIXTURE_MODE === 'authorized' ? 4 : 2;",
+    "  const expected = process.env.RAILWAY_PRODUCTION_READ_TOKEN?.trim() ? (process.env.FIXTURE_MODE === 'authorized' ? 4 : 2) : 0;",
     "  if (requests !== expected) throw new Error('Expected ' + expected + ' safe reads, got ' + requests);",
     "});"
   ].join('\n'));
-  const run = (mode, useDedicatedToken = true) => execFileSync(process.execPath, [
+  const run = (mode, dedicatedToken = 'fixture-project-token') => execFileSync(process.execPath, [
     '--import', pathToFileURL(fixture).href,
     path.join(root, 'scripts/railway-ensure-production-secrets.mjs'), '--check'
   ], {
     encoding: 'utf8', stdio: 'pipe', timeout: 6000,
     env: {
       PATH: process.env.PATH,
-      RAILWAY_API_TOKEN: useDedicatedToken ? 'unusable-legacy-token' : 'fixture-project-token',
-      ...(useDedicatedToken ? { RAILWAY_PRODUCTION_READ_TOKEN: 'fixture-project-token' } : {}),
+      RAILWAY_API_TOKEN: dedicatedToken?.trim() ? 'unusable-legacy-token' : 'fixture-project-token',
+      RAILWAY_TOKEN: 'fixture-project-token',
+      ...(dedicatedToken === null ? {} : { RAILWAY_PRODUCTION_READ_TOKEN: dedicatedToken }),
       EXPECTED_PROJECT: RAILWAY_PRODUCTION.projectId,
       EXPECTED_ENVIRONMENT: RAILWAY_PRODUCTION.environmentId,
       FIXTURE_MODE: mode
@@ -67,7 +68,14 @@ test('read-only production secret gate supports exact-scoped Railway project tok
     assert.equal(output.ok, true);
     assert.equal(output.mutations, 0);
     assert.deepEqual(output.checkedServices, ['telegram', 'vk']);
-    assert.equal(JSON.parse(run('authorized', false)).ok, true, 'legacy secret fallback remains supported');
+    for (const token of [null, ' \t ']) {
+      assert.throws(() => run('authorized', token), error => {
+        assert.equal(error.status, 1);
+        assert.match(error.stderr, /RAILWAY_PRODUCTION_READ_TOKEN is required for --check/);
+        assert.doesNotMatch(error.stderr, /fixture-project-token|safe reads, got|UNEXPECTED_MUTATION/);
+        return true;
+      });
+    }
     for (const [mode, code] of [
       ['wrong_scope', 'scope_mismatch'], ['wrong_environment', 'scope_mismatch'],
       ['401', 'authorization_unresolved'], ['403', 'authorization_unresolved'],

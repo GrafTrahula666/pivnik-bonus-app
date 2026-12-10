@@ -40,7 +40,13 @@ Owner-only setup, after review and separate authorization:
 The legacy discover mode stays separate and does not receive the operator
 credential. The release gate still has its separate
 `RAILWAY_PRODUCTION_READ_TOKEN` binding; a diagnosis with a different token
-does not establish that the release gate credential works. No secret placement,
+does not establish that the release gate credential works. The candidate now
+requires that dedicated release read credential for direct
+`railway-ensure-production-secrets.mjs --check` invocations too: absent or
+whitespace-only values fail before any Railway request, even if an operator
+or deployment token is present. This intentionally removes the transitional
+read fallback from #431; the provisioning credential contract is unchanged.
+No secret placement,
 rotation, environment configuration, live query, or release is authorized by
 this candidate. The following older setup and release description is historical;
 it is not authorization to change credentials, migrate production data or deploy.

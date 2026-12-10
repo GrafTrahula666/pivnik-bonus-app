@@ -5,9 +5,8 @@ const ENDPOINT = 'https://backboard.railway.com/graphql/v2';
 const checkOnly = process.argv.includes('--check');
 // Read-only CI has its own least-privilege credential; never use it for provisioning.
 // Existing operator writes keep the original RAILWAY_API_TOKEN contract.
-const TOKEN = String((checkOnly
-  ? process.env.RAILWAY_PRODUCTION_READ_TOKEN || process.env.RAILWAY_API_TOKEN
-  : process.env.RAILWAY_API_TOKEN) || '').trim();
+const tokenEnv = checkOnly ? 'RAILWAY_PRODUCTION_READ_TOKEN' : 'RAILWAY_API_TOKEN';
+const TOKEN = String(process.env[tokenEnv] || '').trim();
 const PROJECT_ID = RAILWAY_PRODUCTION.projectId;
 const ENVIRONMENT_ID = RAILWAY_PRODUCTION.environmentId;
 const SERVICES = Object.freeze({
@@ -15,7 +14,11 @@ const SERVICES = Object.freeze({
   vk: RAILWAY_PRODUCTION.services.vk
 });
 
-if (!TOKEN) throw new Error('RAILWAY_API_TOKEN is required.');
+if (!TOKEN) {
+  throw new Error(checkOnly
+    ? 'RAILWAY_PRODUCTION_READ_TOKEN is required for --check; operator review required.'
+    : 'RAILWAY_API_TOKEN is required.');
+}
 
 function digest(value) {
   return createHash('sha256').update(String(value)).digest('hex').slice(0, 16);
