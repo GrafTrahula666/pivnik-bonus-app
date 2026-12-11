@@ -1,5 +1,13 @@
 # Business / root test runner isolation — 2026-10-03
 
+> **PR-01 update, 2026-12-11 (draft, not released).** The sections below preserve the original October evidence and are historical, not current CI or release claims.
+>
+> Current main: `a41467413845bcfbd7cd49c7707f08de7370b772`. The [release gate](../.github/workflows/release-gate.yml) already installs both lockfiles, runs the unrestricted root Node suite and the independent Business Vitest suite, and audits both packages. The [Admin emission workflow](../.github/workflows/admin-server-emission.yml) builds the [Admin Dockerfile](../admin-platform/Dockerfile) on Admin changes; its Docker build runs typecheck, lint, Vitest/security and frontend/backend build. This is path-scoped, not an unconditional build on every PR. Do not duplicate those workflows or alter the active P0 release gate (#496).
+>
+> Retained the original recursive isolated runner and its three regression tests verbatim. Exposed it as **opt-in** `npm run test:root` for diagnosing mixed package test discovery, while preserving `npm test = node --test` and every existing gate. The exact main tree has 140 matching root test files; the only additional JS file under test/ is the Evotor fixture helper (no test declarations). The separate Business package uses .spec.ts. The old optional-Business workflow is superseded for the current mandatory Business package; it remains in the original commit history, not in this candidate diff. No changes to #176 or other branches.
+>
+> Isolated local Node 22.16.0 run: original runner syntax and all three original tests passed; both source blob hashes matched GitHub. Full checkout/materialize/CI not yet verified for the updated HEAD. Preflight skill unavailable. Production untouched.
+
 Base: fresh `origin/main` `18a0fa4e5d911952a7993c432a6e7fc50de9e8c5`.
 New clean worktree and branch `fix/admin-test-runner-isolation-20261003` started
 at exactly that SHA. Read MODULE-MAP.md; no applicable AGENTS.md found.
