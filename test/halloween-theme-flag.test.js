@@ -18,13 +18,13 @@ function selectorParts(selector) {
   return parts;
 }
 
-test('Halloween skin is behind design.theme and every rule is scoped to html.theme-halloween', async () => {
+test('retired Halloween skin cannot be reactivated by a stale published design; dormant CSS stays scoped', async () => {
   const [app, css] = await Promise.all([read('app.js'), read('styles.css')]);
-  assert.match(app, /classList\.toggle\('theme-halloween', design\.theme === 'halloween'\)/);
+  assert.match(app, /classList\.remove\('theme-halloween'\)/);
+  assert.doesNotMatch(app, /classList\.toggle\('theme-halloween'/);
 
-  assert.match(app, /applyHalloweenCopy\(design\.theme === 'halloween'\)/);
-  assert.match(app, /Хэллоуин в SpaceVerse/);
-  assert.match(app, /cta: 'К котлам'/);
+  // Decorative Halloween colors remain, but the ticket/draw UI has been retired.
+  assert.doesNotMatch(app, /\/api\/halloween\//);
 
   const marker = css.indexOf('Halloween "Midnight" theme');
   assert.ok(marker > 0, 'Halloween block is missing');
@@ -37,7 +37,7 @@ test('Halloween skin is behind design.theme and every rule is scoped to html.the
     }
   }
 
-  for (const asset of ['night-bg.webp', 'hero-card-midnight.webp', 'business-card-midnight.webp', 'wheel-card-midnight.webp', 'liters-card-midnight.webp', 'league-card-midnight.webp', 'nav-midnight.webp', 'header-midnight.webp', 'halloween-tab.webp', 'spaceverse-logo.webp']) {
+  for (const asset of ['night-bg.webp', 'hero-card-midnight.webp', 'business-card-midnight.webp', 'wheel-card-midnight.webp', 'liters-card-midnight.webp', 'league-card-midnight.webp', 'nav-midnight.webp', 'header-midnight.webp', 'halloween-tab.webp', 'spaceverse-logo-20261010.webp']) {
     await access(new URL(`../assets/halloween/${asset}`, import.meta.url));
     assert.ok(css.includes(`/assets/halloween/${asset}`), `${asset} is not referenced`);
   }
