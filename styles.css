@@ -10271,6 +10271,21 @@ html:not(.theme-halloween) body .client-home.home-v2 .home-wheel-cta {
 }
 html:not(.theme-halloween) body .client-home.home-v2 .home-wheel-cta > i { display: none; }
 
+/* Keep retained-profile errors visible after the transient toast closes. */
+.profile-refresh-notice {
+  position: relative;
+  z-index: 2;
+  margin: 0 14px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--text);
+  background: var(--card);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 /* ============================================================
    Halloween "Midnight" theme (feature flag: design.theme === 'halloween').
    app.js applyDesign() toggles html.theme-halloween. Every rule below is
