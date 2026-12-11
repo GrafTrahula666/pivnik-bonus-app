@@ -194,3 +194,8 @@ are forbidden. No production data changes, sends, migrations, merge or deploy.
 
 Next small stage: review the existing UI contract for explicitly retrying failed
 optional reads, keeping profile confirmation separate from optional-section status.
+
+
+## 2026-12-12 — PR-01 forward port (Draft, not a release)
+
+Reconstructed on exact main `a41467413845bcfbd7cd49c7707f08de7370b772`, preserving original PR head `c90f0dae6d34d5b9270200d7d81a524eb32cf62e` as a parent. The two original refresh functions matched the old merge base byte-for-byte; only the original notice helper, those functions, one accessible notice element and its CSS were transplanted. Current shell markup and other code remain intact; cache query suffixes refreshed for the modified assets. Original Node regression and two manual diagnostic scripts are retained byte-for-byte; previous browser/CI/production observations above are historical, not evidence for the new head. The older manual diagnostics need revalidation against the modern Mazut/Lab shell. No change to optional read retry (#207), authorization, server routes, patch chain, dependency locks or production. Fresh complete CI and modern TG/VK browser evidence remain required before review/release.

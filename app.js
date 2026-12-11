@@ -5,11 +5,27 @@ const PLATFORM_NAME = IS_VK ? 'VK' : 'Telegram';
 const TELEGRAM_HEADER_COLOR = '#0b0e13';
 const isAndroid = /Android/i.test(navigator.userAgent || '');
 const isLiteRequested = new URLSearchParams(location.search).get('lite') === '1';
+
+// Android is not one performance tier. Prefer Telegram's explicit device
+// class, then use conservative browser hints. Unknown phones stay balanced.
+function getPivnikPerformanceTier() {
+  if (!isAndroid) return 'high';
+  const uaClass = /Telegram-Android\/[^()]+\([^)]*;\s*(LOW|AVERAGE|HIGH)\s*\)/i.exec(navigator.userAgent || '')?.[1]?.toLowerCase();
+  if (uaClass) return uaClass === 'average' ? 'balanced' : uaClass;
+  const memory = Number(navigator.deviceMemory);
+  const cores = Number(navigator.hardwareConcurrency);
+  if ((memory > 0 && memory <= 3) || (cores > 0 && cores <= 4)) return 'low';
+  if (memory >= 6 && cores >= 6) return 'high';
+  return 'balanced';
+}
+
+const pivnikPerformanceTier = getPivnikPerformanceTier();
 const telegramInitDataFromUrl = readTelegramLaunchData();
 let telegramBridgeInitialized = false;
+document.documentElement.dataset.pivnikPerformance = pivnikPerformanceTier;
 document.documentElement.classList.toggle('android-webview', isAndroid);
 document.documentElement.classList.toggle('lite-mode', isLiteRequested);
-document.documentElement.classList.toggle('reduce-effects', isAndroid || isLiteRequested);
+document.documentElement.classList.toggle('reduce-effects', isLiteRequested || (isAndroid && pivnikPerformanceTier === 'low'));
 document.documentElement.classList.toggle('platform-vk', IS_VK);
 document.documentElement.classList.toggle('platform-telegram', !IS_VK);
 
@@ -85,6 +101,9 @@ const state = {
   editingContent: null,
   selectedShopItem: 'frame-beer-mugs',
   leaderboard: null,
+  leagueSeasons: null,
+  leagueSeasonsLoading: false,
+  leagueSeasonsError: '',
   staffRecent: [],
   profileDraft: null,
   profileSetupStep: 1,
@@ -165,6 +184,7 @@ function avatarFallback(entity = {}) {
 
 // PIVNIK_ICECREAM69A_FRAME_20260909
 function avatarFrameClass(entity = {}) {
+  if (rewardFrameDefinition(entity.profileFrame)) return `avatar-frame avatar-frame-reward avatar-frame-${entity.profileFrame}`;
   if (entity.profileFrame === 'gold-bars') return 'avatar-frame avatar-frame-gold-bars';
   if (entity.profileFrame === 'money') return 'avatar-frame avatar-frame-money';
   if (entity.profileFrame === 'fire') return 'avatar-frame avatar-frame-fire';
@@ -176,7 +196,152 @@ function avatarFrameClass(entity = {}) {
   return '';
 }
 
+function rewardFrameDefinition(code) {
+  const frames = {
+    'halloween-pumpkin': 'pumpkin',
+    'infernal-warden': 'ember',
+    'frost-tyrant': 'frost',
+    'eclipse-sovereign': 'sovereign',
+    'creator-violet': 'creator'
+  };
+  return Object.prototype.hasOwnProperty.call(frames, code) ? frames[code] : null;
+}
+
+// Polar texture mesh: neighbouring vertices share the same deformation, so the
+// diamond texture bends continuously instead of moving rigid PNG slices.
+function creatorDragonPoint(angle, radius, seconds) {
+  const along = Math.max(0, Math.min(1, (angle + Math.PI / 2) / Math.PI));
+  const amplitude = .008 + .024 * along;
+  // sin(k*s - w*t): constant-phase crests travel from head (s=0) to tail (s=1).
+  const wave = amplitude * Math.sin(2 * Math.PI * (2 * along - seconds / 2.8));
+  const bentRadius = radius + wave;
+  // Negative orbit: the upper head leads, with the neck/body/tail trailing clockwise.
+  const orbit = -2 * Math.PI * seconds / 18;
+  return { x: .5 + bentRadius * Math.cos(angle + orbit),
+    y: .5 + bentRadius * Math.sin(angle + orbit) };
+}
+
+// Correct the backwards-facing source head around its neck joint. The smooth
+// join preserves the original diamond texture and connects to the unflipped body.
+function creatorDragonTexturePoint(x, y, seconds) {
+  const blend=Math.max(0,Math.min(1,(.255-y)/.055));
+  const weight=blend*blend*(3-2*blend);
+  const mx=x+(1.30-2*x)*weight, my=y+.03*weight;
+  return creatorDragonPoint(Math.atan2(my-.5,mx-.5),Math.hypot(mx-.5,my-.5),seconds);
+}
+
+function creatorDragonHtml() {
+  // Runs after synchronous innerHTML insertion, also covering inline leaderboard/preview avatars.
+  if (typeof queueMicrotask === 'function') queueMicrotask(startCreatorDragonAnimation);
+  return '<span class="creator-dragon-orbit"><canvas class="creator-dragon-mesh" width="576" height="576"></canvas></span>';
+}
+
+function startCreatorDragonAnimation() {
+  if (typeof document === 'undefined' || typeof Image === 'undefined') return;
+  let runtime = startCreatorDragonAnimation.runtime;
+  if (!runtime) {
+    const image = new Image();
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const buffer = document.createElement('canvas');
+    // A rotating square texture extends beyond its original bounds. Keep a
+    // 96px transparent guard on each side, without changing the flight scale.
+    buffer.width = buffer.height = 576;
+    runtime = { image, media, buffer, targets: new Set(), visible: new Set(), raf: 0, last: -Infinity };
+    startCreatorDragonAnimation.runtime = runtime;
+    const wake = () => {
+      if (!runtime.raf && !document.hidden && !media.matches && image.complete && image.naturalWidth && runtime.visible.size) {
+        runtime.raf = requestAnimationFrame(tick);
+      }
+    };
+    const stop = () => { cancelAnimationFrame(runtime.raf); runtime.raf = 0; };
+    const triangle = (ctx, src, dst) => {
+      const [a,b,c] = src, [p,q,r] = dst;
+      const det = (b.x-a.x)*(c.y-a.y)-(c.x-a.x)*(b.y-a.y);
+      if (Math.abs(det) < 1e-8) return;
+      const ax=((q.x-p.x)*(c.y-a.y)-(r.x-p.x)*(b.y-a.y))/det;
+      const bx=((r.x-p.x)*(b.x-a.x)-(q.x-p.x)*(c.x-a.x))/det;
+      const ay=((q.y-p.y)*(c.y-a.y)-(r.y-p.y)*(b.y-a.y))/det;
+      const by=((r.y-p.y)*(b.x-a.x)-(q.y-p.y)*(c.x-a.x))/det;
+      ctx.save(); ctx.beginPath(); ctx.moveTo(p.x,p.y); ctx.lineTo(q.x,q.y); ctx.lineTo(r.x,r.y); ctx.closePath(); ctx.clip();
+      ctx.setTransform(ax,ay,bx,by,p.x-ax*a.x-bx*a.y,p.y-ay*a.x-by*a.y);
+      ctx.drawImage(image,0,0,384,384); ctx.restore();
+    };
+    // Source and destination coordinates are in the same square texture space.
+    const vertices = [];
+    const sectors = 72, rings = 5;
+    for (let i=0;i<=sectors;i++) {
+      const angle = (-115 + 230*i/sectors)*Math.PI/180;
+      vertices.push(Array.from({length:rings+1},(_,j)=>{
+        const radius = .18 + .59*j/rings;
+        return {angle,radius,x:(.5+radius*Math.cos(angle))*384,y:(.5+radius*Math.sin(angle))*384};
+      }));
+    }
+    function paint(seconds) {
+      const ctx = buffer.getContext('2d');
+      if (!ctx) return;
+      ctx.setTransform(1,0,0,1,0,0); ctx.clearRect(0,0,576,576);
+      const bent=vertices.map(row=>row.map(v=>{
+        const p=creatorDragonTexturePoint(v.x/384,v.y/384,seconds);
+        return {x:p.x*384+96,y:p.y*384+96};
+      }));
+      for(let i=0;i<sectors;i++) for(let j=0;j<rings;j++) {
+        triangle(ctx,[vertices[i][j],vertices[i+1][j],vertices[i+1][j+1]],[bent[i][j],bent[i+1][j],bent[i+1][j+1]]);
+        triangle(ctx,[vertices[i][j],vertices[i+1][j+1],vertices[i][j+1]],[bent[i][j],bent[i+1][j+1],bent[i][j+1]]);
+      }
+      for(const target of runtime.visible) {
+        const out=target.getContext('2d');
+        if (!out) continue;
+        out.clearRect(0,0,576,576); out.drawImage(buffer,0,0);
+        target.parentElement.classList.add('creator-dragon-ready');
+      }
+    }
+    function tick(ms) {
+      runtime.raf=0;
+      for(const target of runtime.targets) if(!target.isConnected) {
+        runtime.targets.delete(target); runtime.visible.delete(target); runtime.observer?.unobserve(target);
+      }
+      if(document.hidden || media.matches || !runtime.visible.size) return;
+      if(ms-runtime.last>=1000/30) { paint(ms/1000); runtime.last=ms; }
+      wake();
+    }
+    if (typeof IntersectionObserver === 'function') {
+      runtime.observer = new IntersectionObserver(entries=>{
+        for(const entry of entries) entry.isIntersecting ? runtime.visible.add(entry.target) : runtime.visible.delete(entry.target);
+        wake();
+      });
+    }
+    runtime.wake=wake;
+    const motionChange=()=>{
+      stop();
+      for(const target of runtime.targets) target.parentElement?.classList.remove('creator-dragon-ready');
+      wake();
+    };
+    media.addEventListener('change',motionChange);
+    document.addEventListener('visibilitychange',()=>{ document.hidden ? stop() : wake(); });
+    image.onload=wake;
+    image.src='/assets/frames/creator-diamond-dragon.png';
+  }
+  // Prune on insertion too: reduced-motion mode has no RAF to do the cleanup.
+  for(const target of runtime.targets) if(!target.isConnected) {
+    runtime.targets.delete(target); runtime.visible.delete(target); runtime.observer?.unobserve(target);
+  }
+  for(const target of document.querySelectorAll('.creator-dragon-mesh')) if(!runtime.targets.has(target)) {
+    runtime.targets.add(target);
+    if(runtime.observer) runtime.observer.observe(target);
+    else if(target.getClientRects().length) runtime.visible.add(target);
+  }
+  runtime.wake();
+}
+
 function avatarOrbitHtml(entity = {}) {
+  const reward = rewardFrameDefinition(entity.profileFrame);
+  if (reward) {
+    const particles = reward === 'pumpkin' ? '' : Array.from({ length: 12 }, (_, index) => {
+      const angle = index * Math.PI / 6;
+      return `<i class="reward-frame-particle" style="--spark-x:${(50 + 43 * Math.cos(angle)).toFixed(2)}%;--spark-y:${(50 + 43 * Math.sin(angle)).toFixed(2)}%;--spark-delay:${(-index * .43).toFixed(2)}s"></i>`;
+    }).join('');
+    return `<span class="reward-frame-shell reward-frame-${reward}" aria-hidden="true"><span class="reward-frame-base"></span><span class="reward-frame-light"></span>${particles}${reward === 'creator' ? creatorDragonHtml() : ''}</span>`;
+  }
   if (entity.profileFrame === 'gold-bars') {
     return '<span class="gold-orbital-base" aria-hidden="true"></span>'
       + '<span class="avatar-orbit gold-bars-orbit" aria-hidden="true">'
@@ -219,6 +384,7 @@ function avatarInlineHtml(entity = {}, className = 'avatar', respectPrivacy = fa
 
 function renderAvatarInto(element, entity = {}, respectPrivacy = false) {
   if (!element) return;
+  element.classList.toggle('has-reward-frame', Boolean(rewardFrameDefinition(entity.profileFrame)));
   element.classList.toggle('has-gold-bars-frame', entity.profileFrame === 'gold-bars');
   element.classList.toggle('has-money-frame', entity.profileFrame === 'money');
   element.classList.toggle('has-anna-frame', entity.profileFrame === 'anna');
@@ -619,6 +785,14 @@ function wheelDurationLabel(ms) {
   return [hours, minutes, rest].map((value) => String(value).padStart(2, '0')).join(':');
 }
 
+function wheelHoursLabel(hours) {
+  const value = Number(hours) > 0 ? Number(hours) : 24;
+  const lastTwo = value % 100;
+  const last = value % 10;
+  const word = lastTwo >= 11 && lastTwo <= 14 ? 'часов' : last === 1 ? 'час' : last >= 2 && last <= 4 ? 'часа' : 'часов';
+  return `${value} ${word}`;
+}
+
 function effectiveWheelStatus() {
   const current = state.wheel.status;
   if (!current) return null;
@@ -675,7 +849,7 @@ function renderWheelStatus() {
     ? 'Бесплатное вращение доступно'
     : `Дополнительное вращение — ${paidCost} бонусов`;
   nextFreeHint.textContent = free
-    ? 'Следующее бесплатное вращение — через 24 часа после этого.'
+    ? `Следующее бесплатное вращение — через ${wheelHoursLabel(current.freeIntervalHours)} после этого.`
     : `Следующее бесплатное вращение — через ${wheelDurationLabel(remaining)}.`;
   balanceHint.textContent = current.unlimitedBonus
     ? 'Баланс: ∞ бонусов'
@@ -698,6 +872,38 @@ function startWheelCountdown() {
       loadWheelStatus().finally(() => { state.wheel.refreshPending = false; });
     }
   }, 1000);
+}
+
+// The rules show the chances and prices PIVNIK Business set; without a status the printed defaults stay.
+function renderWheelRules() {
+  const current = state.wheel.status;
+  if (!current) return;
+  const freeText = $('#wheelRulesFreeText');
+  const paidText = $('#wheelRulesPaidText');
+  const odds = $('#wheelOddsList');
+  if (freeText && current.freeIntervalHours) {
+    freeText.textContent = `Первое вращение бесплатно. Следующее бесплатное вращение становится доступно ровно через ${wheelHoursLabel(current.freeIntervalHours)} с момента предыдущего бесплатного вращения.`;
+  }
+  const first = Number(current.firstPaidCost);
+  const later = Number(current.laterPaidCost);
+  if (paidText && first > 0 && later > 0) {
+    paidText.textContent = first === later
+      ? `После бесплатного вращения каждое дополнительное вращение до следующего бесплатного стоит ${fmt(first)} бонусов.`
+      : `После бесплатного вращения первое дополнительное вращение стоит ${fmt(first)} бонусов. Все последующие дополнительные вращения до следующего бесплатного вращения стоят по ${fmt(later)} бонусов. Цена выше ${fmt(later)} бонусов не повышается.`;
+  }
+  const prizes = Array.isArray(current.prizes) ? current.prizes : [];
+  if (odds && prizes.length) {
+    odds.replaceChildren(...prizes.filter((prize) => prize.annualSupply || Number(prize.chancePercent) > 0).map((prize) => {
+      const item = document.createElement('li');
+      const title = document.createElement('b');
+      title.textContent = prize.title;
+      const chance = document.createElement('span');
+      const percent = `${Number(prize.chancePercent).toLocaleString('ru-RU', { maximumFractionDigits: 4 })}%`;
+      chance.textContent = prize.annualSupply ? `${percent} · 1 из 1 000 000` : percent;
+      item.append(title, chance);
+      return item;
+    }));
+  }
 }
 
 async function loadWheelStatus() {
@@ -739,7 +945,8 @@ async function loadWheelHistory() {
 }
 
 function visualSectorForPrize(code) {
-  const candidates = WHEEL_VISUAL_SECTORS.filter((sector) => sector.code === code);
+  const sectorCode = code === 'halloween-ticket' ? 'beer-glass' : code;
+  const candidates = WHEEL_VISUAL_SECTORS.filter((sector) => sector.code === sectorCode);
   if (!candidates.length) return WHEEL_VISUAL_SECTORS[0];
   const randomIndex = globalThis.crypto?.getRandomValues
     ? globalThis.crypto.getRandomValues(new Uint32Array(1))[0] % candidates.length
@@ -769,6 +976,7 @@ function wheelPrizeDisplayTitle(prize) {
     'bonus-50': '50 бонусов',
     'bonus-100': '100 бонусов',
     'beer-glass': 'Бокал пива',
+    'halloween-ticket': 'Архивный приз',
     'annual-beer': 'Годовой запас пива'
   };
   return titles[String(prize?.code || '')] || 'Приз зачислен';
@@ -1066,20 +1274,34 @@ function switchScreen(target, navigation = {}) {
   $('#appShell')?.classList.toggle('service-mode', target === 'staff' || target === 'admin');
   $('#appShell')?.classList.toggle('wheel-mode', target === 'wheel');
   $('#appShell')?.classList.toggle('spaceverse-business-mode', target === 'spaceverse-business');
+  $('#appShell')?.classList.toggle('lab-mode', target === 'spaceverse-lab');
   window.scrollTo({ top: 0, behavior: 'smooth' });
   if (target === 'admin') loadAdmin().catch((error) => toast(error.message));
   if (target === 'staff') openStaffWorkspace().catch((error) => toast(error.message));
   if (target === 'actions') renderPromotions();
-  if (target === 'league') renderLeaderboard();
+  if (target === 'league' && !navigation.fromHistory) void refreshLeagueScreen();
+  if (target === 'league-seasons' && !navigation.fromHistory) void loadLeagueSeasons();
+  if (labSession && !LAB_SCREENS.has(target)) finishLabSession();
   if (target === 'profile') showHistory().catch((error) => toast(error.message));
 }
 
+// Back must retain fromHistory even when the legacy overlay wraps switchScreen.
+const navigateScreen = switchScreen;
 window.__PIVNIK_GO_BACK__ = () => {
+  if (labSession) {
+    if (closeLabDialog()) return;
+    const modal = $$('.modal.open').at(-1);
+    if (modal) {
+      closeModal(modal.id);
+      return;
+    }
+  }
   state.screenHistory ||= [];
   const active = $('.screen.active')?.dataset.screen || 'client';
   let previous = state.screenHistory.pop();
   while (previous === active && state.screenHistory.length) previous = state.screenHistory.pop();
-  switchScreen(previous || (active === 'client' ? 'profile' : 'client'), { fromHistory: true });
+  navigateScreen(previous || (active === 'client' ? 'profile' : 'client'), { fromHistory: true });
+  if (active === 'wheel' && previous === 'spaceverse-lab') openLabPlayground();
 };
 
 function currentLevelIndex() {
@@ -1101,6 +1323,9 @@ function applyDesign(design) {
   root.style.setProperty('--gold', '#b77917');
   root.style.setProperty('--gold2', '#e4b357');
   root.style.setProperty('--radius', String(Number(design.radius || 20)) + 'px');
+  // Temporary post-season appearance: ignore the previously published Halloween skin.
+  // Keep the stored design/copy/visibility settings intact for the separate redesign.
+  root.classList.remove('theme-halloween');
 
   $('#brandTitle').textContent = design.texts?.brand || 'Пивник';
   $('#balanceLabel').textContent = design.texts?.balanceLabel || 'Ваш баланс';
@@ -1119,10 +1344,12 @@ function applyDesign(design) {
 // Telegram chrome follows the white-gold client once a profile is on screen,
 // whether or not the server published a design record.
 function applyTelegramChrome() {
+  // Halloween night skin: Telegram's own background and bottom bar go dark too, so no cream strip shows on overscroll.
+  const night = document.documentElement.classList.contains('theme-halloween');
   try {
-    tg?.setHeaderColor(TELEGRAM_HEADER_COLOR);
-    tg?.setBackgroundColor('#efe7dc');
-    tg?.setBottomBarColor('#f8f3eb');
+    tg?.setHeaderColor(night ? TELEGRAM_HEADER_COLOR : '#fbf6ef');
+    tg?.setBackgroundColor(night ? '#0b0716' : '#efe7dc');
+    tg?.setBottomBarColor(night ? '#0b0a24' : '#f8f3eb');
   } catch (_) {}
 }
 
@@ -1414,14 +1641,171 @@ async function contactOwnerAboutItem(code) {
   }
 }
 
+const LAB_SCREENS = new Set(['spaceverse-lab', 'spaceverse-business', 'wheel', 'league', 'league-seasons']);
+let labSession = false;
+let labLeaving = false;
+let spaceverseLeadMode = 'business';
+let spaceverseLeadPending = false;
+
+function pushLabHistory() {
+  history.pushState({ ...history.state, pivnikLab: true }, '');
+}
+
+function finishLabSession() {
+  labSession = false;
+  if (!IS_VK) tg?.BackButton?.hide();
+  if (history.state?.pivnikLab) {
+    labLeaving = true;
+    history.back();
+  }
+}
+
+window.addEventListener('popstate', () => {
+  labLeaving = false;
+  if (!labSession || history.state?.pivnikLab) return;
+  window.__PIVNIK_GO_BACK__();
+  if (labSession) pushLabHistory();
+});
+if (!IS_VK) tg?.BackButton?.onClick(() => {
+  if (labSession) window.__PIVNIK_GO_BACK__();
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || !labSession || $('dialog.lab-dialog[open]') || !$('.modal.open')) return;
+  event.preventDefault();
+  window.__PIVNIK_GO_BACK__();
+});
+
+function openSpaceverseLab() {
+  if (labSession || labLeaving) return;
+  $$('[data-lab-art]:not([href])').forEach((image) => {
+    image.setAttribute('href', image.getAttribute('data-lab-art'));
+  });
+  const screen = $('[data-screen="spaceverse-lab"]');
+  screen.classList.remove('lab-projectors-reveal');
+  pushLabHistory();
+  labSession = true;
+  if (!IS_VK) tg?.BackButton?.show();
+  switchScreen('spaceverse-lab');
+  requestAnimationFrame(() => screen.classList.add('lab-projectors-reveal'));
+}
+
+function showLabDialog(id) {
+  const dialog = $(`#${id}`);
+  if (!dialog.open) dialog.showModal();
+}
+
+function openLabPlayground() {
+  showLabDialog('labPlaygroundDialog');
+}
+
+function closeLabDialog() {
+  const dialog = $$('dialog.lab-dialog[open]').at(-1);
+  if (!dialog) return false;
+  dialog.close();
+  return true;
+}
+
+function backFromLabSection() {
+  if (state.screenHistory?.at(-1) === 'spaceverse-lab') window.__PIVNIK_GO_BACK__();
+  else switchScreen('client');
+}
+
+function mountLabGame(dialog, url, title, onLoad) {
+  const frame = document.createElement('iframe');
+  frame.title = title;
+  frame.src = url;
+  if (url.startsWith('https:')) {
+    frame.referrerPolicy = 'no-referrer';
+    frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+  }
+  if (onLoad) frame.addEventListener('load', onLoad, { once: true });
+  $('.lab-game-content', dialog).replaceChildren(frame);
+}
+
+async function openLabGame(game) {
+  const dialog = $('#labGameDialog');
+  if (dialog.open) return;
+  const chess = game === 'chess';
+  const title = chess ? 'Ruslanych AI' : 'PIVNIK RUN';
+  $('#labGameTitle').textContent = title;
+  const status = $('#labGameStatus');
+  status.hidden = !chess;
+  status.textContent = 'Подключаем Ruslanych AI…';
+  showLabDialog(dialog.id);
+  if (!chess) {
+    mountLabGame(dialog, '/run/?lab=1', title);
+    return;
+  }
+
+  const load = new AbortController();
+  const cancel = () => load.abort();
+  dialog.addEventListener('close', cancel, { once: true });
+  try {
+    const result = await api('/api/lab/chess', { retries: 0, timeoutMs: 6000 });
+    if (load.signal.aborted || !dialog.open) return;
+    const url = new URL(result.url);
+    if (url.protocol !== 'https:') throw new Error('Invalid chess URL.');
+    const timer = setTimeout(() => {
+      $('.lab-game-content', dialog).replaceChildren();
+      status.textContent = 'Не удалось загрузить шахматы. Вернитесь в PLAYGROUND и попробуйте ещё раз.';
+    }, 10000);
+    load.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
+    mountLabGame(dialog, url.href, title, () => {
+      clearTimeout(timer);
+      status.hidden = true;
+    });
+  } catch (_) {
+    if (!load.signal.aborted && dialog.open) {
+      status.textContent = 'Шахматы временно недоступны. Вернитесь в PLAYGROUND и попробуйте ещё раз.';
+    }
+  }
+}
+
+window.addEventListener('message', (event) => {
+  const dialog = $('#labGameDialog');
+  const frame = $('iframe', dialog);
+  if (dialog.open && frame?.title === 'PIVNIK RUN' && event.origin === location.origin
+      && event.source === frame.contentWindow && event.data === 'pivnik-run-exit') dialog.close();
+});
+
+const spaceverseLeadChannels = {
+  phone: { label: 'Телефон', type: 'tel', placeholder: '+7 999 000-00-00', max: 24 },
+  telegram: { label: 'Логин Telegram', type: 'text', placeholder: '@username', max: 33 },
+  vk: { label: 'Логин ВКонтакте', type: 'text', placeholder: 'username или id123456', max: 65 }
+};
+
+function updateSpaceverseLeadContact(clear = false) {
+  const input = $('#spaceverseLeadPhone');
+  const channel = spaceverseLeadChannels[$('#spaceverseLeadChannel').value];
+  input.type = channel.type;
+  input.inputMode = channel.type;
+  input.placeholder = channel.placeholder;
+  input.maxLength = channel.max;
+  input.autocomplete = channel.type === 'tel' ? 'tel' : 'off';
+  if (clear) input.value = '';
+  $('#spaceverseLeadContactLabel').textContent = channel.label;
+  $('#spaceverseLeadError').hidden = true;
+}
+
 function openSpaceverseBusinessPage() {
+  openSpaceverseLeadPage('business');
+}
+
+function openSpaceverseLeadPage(mode) {
+  spaceverseLeadMode = mode;
+  const partner = spaceverseLeadMode === 'partner';
   const nameInput = $('#spaceverseLeadName');
   if (nameInput && !nameInput.value.trim()) {
     nameInput.value = [state.profile?.firstName, state.profile?.lastName].filter(Boolean).join(' ');
   }
-  $('#spaceverseLeadSuccess')?.classList.add('hidden');
-  const button = $('#spaceverseLeadSubmit');
-  if (button) {
+  $('#spaceverseBusinessDetails').hidden = partner;
+  $('#spaceversePartnerDetails').hidden = !partner;
+  $('#spaceverseLeadPageTitle').textContent = partner ? 'PARTNER' : 'Для бизнеса';
+  $('#spaceverseLeadKicker').textContent = partner ? 'Сотрудничество' : 'Подключение';
+  if (!spaceverseLeadPending) {
+    $('#spaceverseLeadSuccess')?.classList.add('hidden');
+    $('#spaceverseLeadError').hidden = true;
+    const button = $('#spaceverseLeadSubmit');
     button.disabled = false;
     button.textContent = 'Оставить заявку';
   }
@@ -1430,42 +1814,48 @@ function openSpaceverseBusinessPage() {
 
 async function submitSpaceverseBusinessLead() {
   const name = $('#spaceverseLeadName')?.value?.trim() || '';
-  const phone = $('#spaceverseLeadPhone')?.value?.trim() || '';
-  const digits = phone.replace(/\D/g, '');
-  if (name.length < 2 || name.length > 80) throw new Error('Укажите имя.');
-  if (digits.length < 7 || digits.length > 15) throw new Error('Проверьте номер телефона.');
-
+  const contact = $('#spaceverseLeadPhone')?.value?.trim() || '';
+  const channel = $('#spaceverseLeadChannel').value;
   const button = $('#spaceverseLeadSubmit');
-  if (button) {
-    button.disabled = true;
-    button.textContent = 'Отправляем…';
+  if (spaceverseLeadPending || button.disabled) return;
+  if (!Object.hasOwn(spaceverseLeadChannels, channel)) throw new Error('Выберите способ связи.');
+  if (name.length < 2 || name.length > 80 || /[\r\n]/.test(name)) throw new Error('Укажите имя.');
+  const digits = contact.replace(/\D/g, '');
+  if (channel === 'phone' && (!/^\+?[\d ().-]+$/.test(contact) || digits.length < 7 || digits.length > 15)) {
+    throw new Error('Проверьте номер телефона.');
   }
+  if (channel === 'telegram' && !/^@?[a-z0-9_]{4,32}$/i.test(contact)) throw new Error('Укажите логин Telegram, например @username.');
+  if (channel === 'vk' && !/^@?[a-z0-9_.-]{3,64}$/i.test(contact)) throw new Error('Укажите короткий адрес или ID страницы ВКонтакте.');
 
+  const partner = spaceverseLeadMode === 'partner';
+  const heading = partner ? 'Заявка на сотрудничество SPACEVERSE' : 'Заявка на подключение SPACEVERSE';
+  const contactChannel = spaceverseLeadChannels[channel];
+  spaceverseLeadPending = true;
+  button.disabled = true;
+  button.textContent = 'Отправляем…';
+  $('#spaceverseLeadError').hidden = true;
   try {
     const platform = IS_VK ? 'VK' : 'Telegram';
-    await api('/api/shop/inquiries', {
+    const result = await api('/api/shop/inquiries', {
       method: 'POST',
+      retries: 0,
       body: JSON.stringify({
         itemCode: 'spaceverse-business-lead',
-        itemTitle: 'SPACEVERSE · подключение приложения',
-        message: [
-          'Заявка на подключение SPACEVERSE',
-          `Имя: ${name}`,
-          `Телефон: ${phone}`,
-          `Платформа: ${platform}`
-        ].join('\n')
+        itemTitle: partner ? 'SPACEVERSE LAB · PARTNER' : 'SPACEVERSE · подключение приложения',
+        message: [heading, `Имя: ${name}`, `${contactChannel.label}: ${contact}`, `Платформа: ${platform}`].join('\n')
       })
     });
+    if (result?.ok !== true || !/^[1-9]\d*$/.test(String(result.inquiry?.id))) throw new Error('Сервер не подтвердил получение заявки.');
+    $('#spaceverseLeadPhone').value = '';
     $('#spaceverseLeadSuccess')?.classList.remove('hidden');
-    if (button) button.textContent = 'Заявка отправлена';
+    button.textContent = 'Заявка отправлена';
     haptic('medium');
-    toast('Заявка отправлена');
   } catch (error) {
-    if (button) {
-      button.disabled = false;
-      button.textContent = 'Оставить заявку';
-    }
+    button.disabled = false;
+    button.textContent = 'Оставить заявку';
     throw error;
+  } finally {
+    spaceverseLeadPending = false;
   }
 }
 
@@ -1585,10 +1975,79 @@ function renderLeaderboard() {
   }
 }
 
-async function loadLeaderboard() {
-  state.leaderboard = await api('/api/leaderboard/monthly');
-  renderLeaderboard();
-  return state.leaderboard;
+function renderLeagueSeasons() {
+  const list = $('#leagueSeasonsList');
+  if (!list) return;
+  list.setAttribute('aria-busy', String(state.leagueSeasonsLoading));
+  $('#retryLeagueSeasons')?.classList.toggle('hidden', !state.leagueSeasonsError);
+  if (state.leagueSeasonsLoading) {
+    list.innerHTML = '<p class="empty-state">Загружаем чемпионов прошлых сезонов…</p>';
+    return;
+  }
+  if (state.leagueSeasonsError) {
+    list.innerHTML = '<p class="empty-state">Не удалось загрузить прошлые сезоны. Попробуйте ещё раз.</p>';
+    return;
+  }
+  const seasons = state.leagueSeasons?.seasons || [];
+  list.innerHTML = seasons.length ? seasons.map((season) => `<section class="league-season vip-glass-card">
+    <span class="home-card-kicker">Завершённый сезон</span><h2>${escapeHtml(season.month)}</h2>
+    <div class="leaderboard-list">${season.leaders.map((leader) => `<div class="leaderboard-row podium ${leader.isMe ? 'is-me' : ''}">
+      <span class="leader-rank" aria-label="${leader.rank} место">${leader.rank}</span>
+      ${avatarInlineHtml(leader, 'leader-avatar', true)}
+      <div><b>${escapeHtml(leader.name)}${leader.isMe ? ' · вы' : ''}</b><small>${leader.rank} место</small></div>
+      <strong>${leader.spend === null ? 'Скрыто' : `${fmt(leader.spend)} ₽`}</strong>
+    </div>`).join('')}</div>
+  </section>`).join('') : '<p class="empty-state">Здесь появятся чемпионы после первого завершённого месяца с покупками.</p>';
+}
+
+async function loadLeagueSeasons() {
+  if (state.leagueSeasonsLoading) return;
+  state.leagueSeasonsLoading = true;
+  state.leagueSeasonsError = '';
+  renderLeagueSeasons();
+  try {
+    state.leagueSeasons = await api('/api/leaderboard/seasons');
+  } catch (error) {
+    state.leagueSeasonsError = error.message;
+  } finally {
+    state.leagueSeasonsLoading = false;
+    renderLeagueSeasons();
+  }
+}
+
+let leaderboardRequest;
+function loadLeaderboard() {
+  if (!leaderboardRequest) {
+    leaderboardRequest = api('/api/leaderboard/monthly').then((data) => {
+      if (!Array.isArray(data?.leaders)) throw new Error('Некорректный ответ рейтинга.');
+      state.leaderboard = data;
+      renderLeaderboard();
+      return data;
+    }).finally(() => { leaderboardRequest = undefined; });
+  }
+  return leaderboardRequest;
+}
+
+async function refreshLeagueScreen() {
+  const list = $('#leaderboardList');
+  const retry = $('#retryLeaderboard');
+  const preview = $('#leaderboardPreview');
+  const previous = $('#leaguePrevMonth');
+  list.className = 'leaderboard-list empty-state';
+  list.textContent = 'Загружаем рейтинг…';
+  list.setAttribute('aria-busy', 'true');
+  retry.classList.add('hidden');
+  preview.classList.add('hidden');
+  previous.classList.add('hidden');
+  try {
+    await loadLeaderboard();
+    preview.classList.remove('hidden');
+  } catch (_) {
+    list.textContent = 'Не удалось загрузить рейтинг. Попробуйте ещё раз.';
+    retry.classList.remove('hidden');
+  } finally {
+    list.setAttribute('aria-busy', 'false');
+  }
 }
 
 function updateResolvedBeer(profile = state.resolvedClient?.profile) {
@@ -1801,7 +2260,36 @@ function achievementRarityLabel(rarity) {
   return { common: 'Обычное', rare: 'Редкое', epic: 'Эпическое', legendary: 'Легендарное' }[rarity] || 'Достижение';
 }
 
+const ACHIEVEMENT_SVG_ICONS = {
+  receipt: '<path d="M14 6h20v31l-3.4-2.6L27.2 37l-3.2-2.6L20.8 37l-3.4-2.6L14 37z"/><path d="m19 19 4 4 7-8"/>',
+  banknote: '<rect x="6" y="13" width="36" height="22" rx="3.5"/><circle cx="24" cy="24" r="5.5"/><path d="M11 18.5v.1M37 29.5v.1"/>',
+  triple: '<path d="M24 7c-6 0-10 4.6-10 10.5V25l-3.5 5.5h27L34 25v-7.5C34 11.6 30 7 24 7z"/><path d="M20 35a4 4 0 0 0 8 0"/>',
+  pint: '<path d="M13 16h19v21a3 3 0 0 1-3 3H16a3 3 0 0 1-3-3z"/><path d="M32 21h3.5a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H32"/><path d="M12 16c-1.5-4 2.5-7 6-5 1.8-3.5 7-3.5 8.5 0 3.5-1.5 6.5 1.5 5.5 5"/><path d="M19 23v10M26 23v10"/>',
+  spark: '<path d="M24 6c1.2 9.5 4.5 12.8 14 18-9.5 5.2-12.8 8.5-14 18-1.2-9.5-4.5-12.8-14-18C19.5 18.8 22.8 15.5 24 6z"/>',
+  'receipt-stack': '<path d="M17 9h17v27"/><path d="M12 13h20v27l-3.3-2.5L25.5 40l-3.2-2.5L19.2 40l-3.3-2.5L12 40z"/><path d="M17 21h10M17 27h10"/>',
+  crown: '<path d="m8 34 2.5-17 8 7L24 11l5.5 13 8-7L40 34z"/><path d="M9 39h30"/>',
+  'monthly-crown': '<path d="m9 35 2.2-14 7 5.8L24 16l5.8 10.8 7-5.8L39 35z"/><path d="M10 40h28"/><path d="m24 5 1.6 3.4 3.7.5-2.7 2.6.7 3.7L24 13.4l-3.3 1.8.7-3.7-2.7-2.6 3.7-.5z"/>',
+  calendar: '<rect x="8" y="11" width="32" height="29" rx="4"/><path d="M8 20h32M16 7v8M32 7v8"/><path d="M16 27h.1M24 27h.1M32 27h.1M16 33h.1M24 33h.1"/>',
+  bonus: '<circle cx="24" cy="24" r="16"/><circle cx="24" cy="24" r="11.5" stroke-width="1.2" opacity=".55"/><path d="M19.5 17.5h9M19.5 17.5v13h5.5a3.7 3.7 0 0 0 0-7.4h-5.5"/>',
+  seal: '<path d="m24 6 4.2 3.8 5.6-.8 1.6 5.4 5 2.6-2 5.3 2 5.3-5 2.6-1.6 5.4-5.6-.8L24 42l-4.2-3.8-5.6.8-1.6-5.4-5-2.6 2-5.3-2-5.3 5-2.6 1.6-5.4 5.6.8z"/><circle cx="24" cy="24" r="6"/>',
+  beta: '<path d="M24 5c6.5 4.5 9.5 12 8 21l-4 4.5h-8L16 26c-1.5-9 1.5-16.5 8-21z"/><circle cx="24" cy="17" r="3"/><path d="m16 26-5.5 6.5 7-1.5M32 26l5.5 6.5-7-1.5M21 35.5 24 42l3-6.5"/>',
+  shield: '<path d="M24 6 38 11v11c0 9-6 16-14 20-8-4-14-11-14-20V11z"/><path d="M24 6v36M10.5 24H37.5" opacity=".55"/>'
+};
+const ACHIEVEMENT_SVG_BY_CODE = { 'beta-tester': 'beta', 'raise-shields': 'shield' };
+const ACHIEVEMENT_SHARED_ICONS = new Set(['banknote', 'pint', 'receipt-stack', 'calendar']);
+
+function achievementSvgIcon(item = {}) {
+  const key = ACHIEVEMENT_SVG_ICONS[item.icon] ? item.icon : ACHIEVEMENT_SVG_BY_CODE[item.code];
+  const body = ACHIEVEMENT_SVG_ICONS[key];
+  if (!body) return '';
+  const tier = ACHIEVEMENT_SHARED_ICONS.has(key) ? { common: 1, rare: 2, epic: 3 }[item.rarity] || 0 : 0;
+  const pips = Array.from({ length: tier }, (_, index) => `<circle cx="${24 + (index - (tier - 1) / 2) * 6}" cy="44.5" r="1.5" fill="currentColor" stroke="none"/>`).join('');
+  return `<svg class="ach-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}${pips}</svg>`;
+}
+
 function achievementIconHtml(item = {}) {
+  const svgIcon = achievementSvgIcon(item);
+  if (svgIcon) return svgIcon;
   if (item.icon === 'all-seeing-eye' || item.code === 'creator') {
     return `<svg class="all-seeing-eye" viewBox="0 0 100 90" aria-hidden="true">
       <path class="eye-triangle" d="M50 5 95 82H5Z" />
@@ -1854,6 +2342,40 @@ function achievementRewardLabel(item = {}) {
   return 'Особая награда';
 }
 
+const ACHIEVEMENTS_REFRESH_MS = 20_000;
+
+function achievementRemainingLabel(item = {}) {
+  if (item.earned || item.recurring || !item.progress) return '';
+  const remaining = Math.max(0, Number(item.progress.target || 0) - Number(item.progress.current || 0));
+  if (!remaining) return '';
+  if (item.unit === 'rub') return `ещё ${fmt(Math.ceil(remaining / 100))} ₽`;
+  if (item.unit === 'liter') return `ещё ${(remaining / 1000).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} л`;
+  if (item.unit === 'bonus') return `ещё ${fmt(remaining)} бонусов`;
+  return `ещё ${fmt(remaining)}`;
+}
+
+function nextAchievementGoal() {
+  return state.achievements
+    .filter((item) => !item.earned && !item.recurring && item.rarity !== 'legendary' && Number(item.progress?.percent || 0) > 0)
+    .sort((a, b) => Number(b.progress.percent) - Number(a.progress.percent))[0] || null;
+}
+
+function achievementNextGoalHtml() {
+  const goal = nextAchievementGoal();
+  if (!goal) return '';
+  const percent = Math.max(0, Math.min(100, Number(goal.progress.percent || 0)));
+  return `<div class="achievement-next" data-achievement-next="${escapeHtml(goal.code)}">
+      <span class="achievement-next-icon">${achievementIconHtml(goal)}</span>
+      <div>
+        <small>Ближайшая цель</small>
+        <b>${escapeHtml(goal.title)}</b>
+        <div class="achievement-progress"><i style="width:${percent}%"></i></div>
+        <small>${escapeHtml(goal.progress.label || '')} · ${escapeHtml(achievementRemainingLabel(goal))}</small>
+      </div>
+      <strong>${fmt(percent)}%</strong>
+    </div>`;
+}
+
 function renderAchievementCatalog() {
   const catalog = $('#achievementCatalog');
   if (!catalog) return;
@@ -1872,19 +2394,20 @@ function renderAchievementCatalog() {
     return;
   }
   const earnedCount = items.filter((item) => item.earned).length;
-  catalog.innerHTML = `<div class="achievement-summary">
+  catalog.innerHTML = `${rarity === 'legendary' ? '' : achievementNextGoalHtml()}<div class="achievement-summary">
       <span>${escapeHtml(achievementRarityLabel(rarity))}</span>
       <b>Получено ${earnedCount} · Всего ${items.length}</b>
     </div>
     <div class="achievement-grid">${items.map((item) => {
       const progress = item.progress || { percent: item.earned ? 100 : 0, label: item.earned ? 'Получено' : 'Уникальное условие' };
+      const remaining = achievementRemainingLabel(item);
       return `<article class="achievement-tile ${item.earned ? 'earned' : 'locked'} rarity-${escapeHtml(item.rarity)}" data-achievement-code="${escapeHtml(item.code)}">
         <span class="achievement-tile-icon">${achievementIconHtml(item)}</span>
         <span class="achievement-state">${item.earned ? 'Получено' : `${fmt(progress.percent)}%`}</span>
         <b>${escapeHtml(item.title)}</b>
-        <p>${escapeHtml(item.description || '')}</p>
+        <details><summary>Подробнее</summary><p>${escapeHtml(item.description || '')}</p></details>
         <div class="achievement-progress"><i style="width:${Math.max(0, Math.min(100, Number(progress.percent || 0)))}%"></i></div>
-        <small>${escapeHtml(progress.label || '')}</small>
+        <small>${escapeHtml(progress.label || '')}${remaining ? ` · ${escapeHtml(remaining)}` : ''}</small>
         <strong>${escapeHtml(achievementRewardLabel(item))}</strong>
       </article>`;
     }).join('')}</div>`;
@@ -1897,6 +2420,9 @@ function openAchievements(code = '') {
   }
   renderAchievementCatalog();
   openModal('achievementsModal');
+  if (state.achievementsLoaded && Date.now() - Number(state.achievementsLoadedAt || 0) > ACHIEVEMENTS_REFRESH_MS) {
+    void loadAchievements().catch((error) => console.warn('Achievement progress refresh skipped:', error));
+  }
 }
 
 function renderAchievements() {
@@ -1912,6 +2438,7 @@ async function loadAchievements() {
   const data = await api('/api/achievements');
   state.achievements = data.achievements || [];
   state.achievementsLoaded = true;
+  state.achievementsLoadedAt = Date.now();
   if (state.profile) {
     state.profile.achievements = data.profileAchievements || state.profile.achievements || [];
     state.profile.unannouncedAchievements = data.unannouncedAchievements || [];
@@ -2033,7 +2560,7 @@ function renderTransaction(transaction) {
     redeem: ['Списание', '−'],
     adjustment: ['Корректировка', '±'],
     beer_gift: ['Подарочный литр', '🍺'],
-    welcome: ['Приветственный бонус', '100'],
+    welcome: ['Приветственный бонус', '+'],
     shop: ['Покупка в магазине', '□'],
     achievement: ['Достижение', '◆']
   };
@@ -2198,7 +2725,7 @@ function schedulePostBootHydration() {
 function blockUnacceptedAction(event) {
   if (state.profile?.termsAccepted) return;
   const consentSafeTarget = event.target?.closest?.(
-    '#consentModal, #helpModal, #deleteAccountModal, #deleteAccountFromConsent, #openSpaceverseBusiness, .spaceverse-business-screen'
+    '#consentModal, #helpModal, #deleteAccountModal, #deleteAccountFromConsent, #openSpaceverseBusiness, #halloweenToBusiness, .spaceverse-business-screen'
   );
   if (consentSafeTarget) return;
   const interactive = event.target?.closest?.(
@@ -2353,7 +2880,8 @@ async function renderNotificationPreferences() {
   if ($('#notifyPromotions')) $('#notifyPromotions').checked = false;
 
   const config = await api('/api/me/messaging-config', { retries: 0, timeoutMs: 6000 });
-  if ($('#notifyPromotions')) $('#notifyPromotions').checked = config?.marketingOptIn === true;
+  // Promo messages go to every guest who has not turned them off (owner's choice, 2026-10-07).
+  if ($('#notifyPromotions')) $('#notifyPromotions').checked = config?.marketingOptIn === true || !config?.marketingOptOutAt;
 }
 
 async function saveNotificationPreferences() {
@@ -2698,6 +3226,7 @@ function fillDesignForm(design) {
   $$('[data-design-color]').forEach((input) => input.value = design.colors?.[input.dataset.designColor] || '#000000');
   $$('[data-design-text]').forEach((input) => input.value = design.texts?.[input.dataset.designText] || '');
   $$('[data-design-section]').forEach((input) => input.checked = Boolean(design.sections?.[input.dataset.designSection]));
+  $$('[data-design-theme]').forEach((input) => input.checked = design.theme === input.dataset.designTheme);
   $('[data-design-radius]').value = String(design.radius || 20);
   $('#radiusValue').textContent = String(design.radius || 20);
 }
@@ -2710,6 +3239,12 @@ function readDesignForm() {
   $$('[data-design-color]').forEach((input) => design.colors[input.dataset.designColor] = input.value);
   $$('[data-design-text]').forEach((input) => design.texts[input.dataset.designText] = input.value.trim());
   $$('[data-design-section]').forEach((input) => design.sections[input.dataset.designSection] = input.checked);
+  const themeInputs = $$('[data-design-theme]');
+  if (themeInputs.length) {
+    const seasonalTheme = themeInputs.find((input) => input.checked);
+    if (seasonalTheme) design.theme = seasonalTheme.dataset.designTheme;
+    else delete design.theme;
+  }
   design.radius = Number($('[data-design-radius]').value || 20);
   return design;
 }
@@ -2846,7 +3381,10 @@ async function loadBroadcastPreview() {
     ? `VK: ${fmt(preview.vkRecipients)}`
     : 'VK: токен сообщества не настроен';
   const truncated = preview.truncated ? ` · показан лимит ${fmt(preview.maxRecipients)}` : '';
-  if (info) info.textContent = `${telegramState} · ${vkState} · аккаунтов в выборке: ${fmt(preview.totalUsers)}${truncated}`;
+  const consent = Number.isFinite(Number(preview.activeUsers))
+    ? `Получат: ${fmt(preview.totalUsers)} из ${fmt(preview.activeUsers)} принявших правила (кроме отказавшихся от акций) · `
+    : '';
+  if (info) info.textContent = `${consent}${telegramState} · ${vkState}${truncated}`;
 
   const count = selectedBroadcastRecipientCount(preview, channel);
   const channelConfigured = channel === 'telegram'
@@ -3469,12 +4007,53 @@ $('#openShopButton')?.addEventListener('click', () => { openModal('shopModal'); 
 $('#openWheelButton')?.addEventListener('click', openWheel);
 $('#openSpaceverseBusiness')?.addEventListener('click', openSpaceverseBusinessPage);
 $('#spaceverseBusinessBack')?.addEventListener('click', () => window.__PIVNIK_GO_BACK__?.());
-$('#spaceverseLeadSubmit')?.addEventListener('click', () => submitSpaceverseBusinessLead().catch((error) => toast(error.message)));
-$('#wheelBackButton')?.addEventListener('click', () => switchScreen('client'));
-$('#leagueBackButton')?.addEventListener('click', () => switchScreen('client'));
+$('#openSpaceverseLab')?.addEventListener('click', openSpaceverseLab);
+$('#labBack')?.addEventListener('click', () => {
+  state.screenHistory = [];
+  navigateScreen('client', { fromHistory: true });
+});
+$('#labGuide')?.addEventListener('click', () => showLabDialog('labWelcome'));
+$('#labBusiness')?.addEventListener('click', openSpaceverseBusinessPage);
+$('#labPartner')?.addEventListener('click', () => openSpaceverseLeadPage('partner'));
+$('#labShop')?.addEventListener('click', () => showLabDialog('labShopDialog'));
+$('#labPlayground')?.addEventListener('click', openLabPlayground);
+$('#labPantheon')?.addEventListener('click', () => showLabDialog('labPantheonDialog'));
+$('#labWheel')?.addEventListener('click', () => { closeLabDialog(); openWheel(); });
+$('#labLeague')?.addEventListener('click', () => { closeLabDialog(); switchScreen('league'); });
+$('#labAchievements')?.addEventListener('click', () => { closeLabDialog(); openAchievementHub(); });
+$('#labWelcomeContinue')?.addEventListener('click', closeLabDialog);
+$('#labRun')?.addEventListener('click', () => void openLabGame('run'));
+$('#labChessLink')?.addEventListener('click', () => void openLabGame('chess'));
+$('#labGameDialog')?.addEventListener('close', (event) => {
+  if (!event.currentTarget.open) $('.lab-game-content', event.currentTarget).replaceChildren();
+});
+$('#openLeagueSeasons')?.addEventListener('click', () => switchScreen('league-seasons'));
+$('#leagueSeasonsBackButton')?.addEventListener('click', () => window.__PIVNIK_GO_BACK__());
+$('#retryLeagueSeasons')?.addEventListener('click', () => void loadLeagueSeasons());
+$('#retryLeaderboard')?.addEventListener('click', () => void refreshLeagueScreen());
+$('#spaceverseLeadChannel')?.addEventListener('change', () => updateSpaceverseLeadContact(true));
+$('#spaceverseLeadForm')?.addEventListener('submit', (event) => {
+  event.preventDefault();
+  submitSpaceverseBusinessLead().catch((error) => {
+    const message = $('#spaceverseLeadError');
+    message.textContent = error.message;
+    message.hidden = false;
+  });
+});
+$('#wheelBackButton')?.addEventListener('click', (event) => {
+  if (state.screenHistory?.at(-1) !== 'spaceverse-lab') return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  window.__PIVNIK_GO_BACK__();
+}, true);
+$('#wheelBackButton')?.addEventListener('click', backFromLabSection);
+$('#leagueBackButton')?.addEventListener('click', backFromLabSection);
 $('#actionsBackButton')?.addEventListener('click', () => switchScreen('client'));
 $('#wheelSpinButton')?.addEventListener('click', () => spinWheel().catch((error) => toast(error.message)));
-$('#openWheelRulesButton')?.addEventListener('click', () => openModal('wheelRulesModal'));
+$('#openWheelRulesButton')?.addEventListener('click', () => {
+  renderWheelRules();
+  openModal('wheelRulesModal');
+});
 $('#openLeaderboardButton').addEventListener('click', () => switchScreen('league'));
 $('#openStatuses').addEventListener('click', () => { renderStatuses(); openModal('statusesModal'); });
 $('#openHelpButton').addEventListener('click', () => openModal('helpModal'));
