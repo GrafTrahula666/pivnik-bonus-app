@@ -1,5 +1,12 @@
 # Чемпионы прошлых сезонов
 
+> Historical implementation/evidence from 2026-10-03, preserved from PR #190.
+> The runtime is already integrated in main (#481). Current regression entry
+> point is `scripts/pivnik-lab-browser-smoke.mjs` in VK parity CI, covering the
+> materialized Telegram client and VK bundle with fixtures. The commands,
+> dependency findings and results below describe the original branch, not
+> current CI or a new release approval.
+
 В отдельном экране лиги кнопка «Чемпионы прошлых сезонов» открывает историю
 завершённых месяцев, начиная с последнего. Каждый месяц показывает первые
 три места по фактически оплаченной сумме; если участников меньше трёх,

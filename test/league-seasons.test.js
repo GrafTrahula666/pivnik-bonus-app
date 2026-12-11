@@ -18,6 +18,7 @@ test('Past seasons: Moscow months, merged purchases, cancellation, ties and priv
         show_name boolean DEFAULT true, show_avatar boolean DEFAULT true,
         show_leaderboard_amount boolean DEFAULT true
       );
+      CREATE TABLE user_identities (user_id bigint, provider text, provider_user_id text);
       CREATE TABLE transactions (
         client_id bigint, created_at timestamptz, cash_paid_cents bigint,
         status text DEFAULT 'completed', mode text DEFAULT 'accrue'

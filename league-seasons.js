@@ -1,3 +1,5 @@
+import { FRAME_OWNER_IDENTITY_SQL } from './personal-profile-frames.js';
+
 // Read-only archive: the same purchase totals, merged accounts and privacy as the league.
 export async function getLeagueSeasons(db, currentUserId, profileFrameFromRow, asOf = null) {
   const result = await db.query(`
@@ -23,11 +25,11 @@ export async function getLeagueSeasons(db, currentUserId, profileFrameFromRow, a
       WHERE u.merged_into_user_id IS NULL AND u.deleted_at IS NULL AND ms.spend_cents > 0
     )
     SELECT id, first_name, last_name, photo_url, avatar_source, avatar_key,
-           profile_frame, role, telegram_id, unlimited_bonus,
+           profile_frame, role, telegram_id, unlimited_bonus, ${FRAME_OWNER_IDENTITY_SQL},
            profile_public, show_name, show_avatar, show_leaderboard_amount,
            spend_cents, rank, to_char(month, 'YYYY-MM') AS month_code,
            id = (SELECT canonical_id FROM user_map WHERE source_id = $1::bigint) AS is_me
-    FROM ranked WHERE rank <= 3 ORDER BY month DESC, rank ASC
+    FROM ranked u WHERE rank <= 3 ORDER BY month DESC, rank ASC
   `, [currentUserId, asOf]);
   const seasons = [];
   for (const row of result.rows) {
