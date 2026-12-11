@@ -77,9 +77,17 @@ try {
       const errors = [];
       const calls = [];
       let leagueMode = 'full';
+      let archiveMode = 'full';
       let chessAvailable = false;
       let inquirySaved = false;
       const leader = { rank: 1, name: 'Лидер QA', spend: 1234, showAvatar: false };
+      const archiveLeader = (rank, name, spend, extra = {}) => ({ rank, name, spend, showAvatar: false, ...extra });
+      const archive = { seasons: [
+        { monthCode: '2026-10', month: 'октябрь 2026 г.', leaders: [archiveLeader(1, 'Первый QA', 25670, { isMe: true, showAvatar: true, avatarSource: 'preset_male' }), archiveLeader(2, 'Второй QA', 12400), archiveLeader(3, 'Скрытый гость', null)] },
+        { monthCode: '2026-09', month: 'сентябрь 2026 г.', leaders: [archiveLeader(1, 'Александра QA', 18990), archiveLeader(2, 'Владислав QA', 12300), archiveLeader(3, 'Анна QA', 9450)] },
+        { monthCode: '2026-08', month: 'август 2026 г.', leaders: [archiveLeader(1, 'Павел QA', 3400)] }
+      ] };
+      const archiveEscaping = { seasons: [{ month: '<img src=x onerror=alert(1)>', leaders: [archiveLeader(1, '<script>alert(1)</script>', 999999999999)] }] };
       const wheelStatus = { freeAvailable: true, nextFreeAt: null };
       const spin = { kind: 'free', prize: { code: 'bonus-20' }, createdAt: '2026-11-01T10:00:00Z' };
       const earned = { code: 'first', rarity: 'common', title: 'Первая покупка', description: 'Условие первой покупки', earned: true, rewardBonus: 5 };
@@ -121,7 +129,13 @@ try {
             body = { month: 'ноябрь 2026 г.', leaders: leagueMode === 'full' ? [leader] : [] };
             if (width === 390 && leagueMode === 'error') await new Promise(resolve => setTimeout(resolve, 300));
           }
-          if (url.pathname === '/api/leaderboard/seasons') body = { seasons: [{ month: 'октябрь 2026 г.', leaders: [leader] }] };
+          if (url.pathname === '/api/leaderboard/seasons') {
+            status = archiveMode === 'error' ? 503 : 200;
+            body = archiveMode === 'error' ? { error: 'Archive fixture unavailable' }
+              : archiveMode === 'empty' ? { seasons: [] }
+              : archiveMode === 'escaping' ? archiveEscaping : archive;
+            if (archiveMode === 'error') await new Promise(resolve => setTimeout(resolve, 300));
+          }
           if (url.pathname === '/api/run/leaderboard') body = { leaders: [], me: null, total: 0 };
           if (url.pathname === '/api/run/start') body = { ticket: 'fixture-run-ticket' };
           if (url.pathname === '/api/wheel/status') body = wheelStatus;
@@ -390,10 +404,66 @@ try {
         await page.locator('#labLeague').click();
       }
       await textIs('#leaderboardList', 'Лидер QA');
+      const archiveRequests = () => calls.filter(c => c.path === '/api/leaderboard/seasons' && c.method === 'GET').length;
+      const archiveIdle = () => page.waitForFunction(() => document.querySelector('#leagueSeasonsList').getAttribute('aria-busy') === 'false');
+      const archiveLayout = async () => {
+        const geometry = await page.evaluate(() => ({
+          viewport: innerWidth, scroll: document.documentElement.scrollWidth,
+          rows: [...document.querySelectorAll('#leagueSeasonsList .leaderboard-row')].map(e => {
+            const r = e.getBoundingClientRect(); return { left: r.left, right: r.right };
+          })
+        }));
+        assert(geometry.scroll <= geometry.viewport + 1, `${name}: archive horizontal overflow`);
+        assert(geometry.rows.every(r => r.left >= -1 && r.right <= geometry.viewport + 1), `${name}: archive row clipped`);
+      };
       await page.locator('#openLeagueSeasons').click();
+      await screen('league-seasons');
       await textIs('#leagueSeasonsList', 'октябрь 2026 г.');
+      await archiveIdle();
+      const seasons = page.locator('#leagueSeasonsList .league-season');
+      assert.deepEqual(await seasons.locator('h2').allTextContents(), ['октябрь 2026 г.', 'сентябрь 2026 г.', 'август 2026 г.']);
+      assert.equal(await page.locator('#leagueSeasonsList .leaderboard-row').count(), 7);
+      assert.equal(await seasons.last().locator('.leaderboard-row').count(), 1);
+      assert.match(await seasons.first().textContent(), /Скрыто/);
+      assert.match(await seasons.first().locator('.leaderboard-row.is-me').textContent(), /Первый QA · вы/);
+      await archiveLayout();
+      await page.screenshot({ path: path.join(output, `${name}-league-seasons.png`) });
+      if (width === 390) {
+        // Preserve the original 375px regression without rerunning the whole Lab.
+        await page.setViewportSize({ width: 375, height: 844 });
+        await archiveLayout();
+        await page.screenshot({ path: path.join(output, `${platform}-375-league-seasons.png`) });
+        await page.setViewportSize({ width, height: 844 });
+      }
       await page.locator('#leagueSeasonsBackButton').click();
       await screen('league');
+      if (width === 390) {
+        archiveMode = 'error';
+        await page.locator('#openLeagueSeasons').click();
+        await waitFor('#leagueSeasonsList[aria-busy=true]');
+        await textIs('#leagueSeasonsList', 'Не удалось загрузить прошлые сезоны');
+        await archiveIdle();
+        await waitFor('#retryLeagueSeasons');
+        const beforeRetry = archiveRequests();
+        archiveMode = 'empty';
+        await page.locator('#retryLeagueSeasons').click();
+        await textIs('#leagueSeasonsList', 'первого завершённого месяца');
+        await archiveIdle();
+        assert(archiveRequests() > beforeRetry, 'Retry must request the archive again');
+        assert.equal(await page.locator('#retryLeagueSeasons').isVisible(), false);
+        assert.equal(await seasons.count(), 0);
+        await page.locator('#leagueSeasonsBackButton').click();
+        await screen('league');
+        archiveMode = 'escaping';
+        await page.locator('#openLeagueSeasons').click();
+        await textIs('#leagueSeasonsList', '<script>alert(1)</script>');
+        await archiveIdle();
+        assert.equal(await page.locator('#leagueSeasonsList img, #leagueSeasonsList script').count(), 0);
+        assert.match(await seasons.first().locator('h2').textContent(), /<img src=x onerror=alert\(1\)>/);
+        await archiveLayout();
+        await page.locator('#leagueSeasonsBackButton').click();
+        await screen('league');
+      }
       await page.locator('#leagueBackButton').click();
       await screen('spaceverse-lab');
 
@@ -450,7 +520,7 @@ try {
       assert.deepEqual(errors, [], `${name}: browser exceptions`);
       assert(calls.some(c => c.path === '/api/me/qr' && c.method === 'POST'), 'Real QR action must be retained');
       assert(!calls.some(c => /staff\/transactions|shop\/purchase/.test(c.path)), 'Navigation must not move money');
-      results.push({ name, passed: true, checks: 'QR, five projectors, nested Back, wheel, League archive, achievements, Business/Partner, Shop, repeat entry; extended games and errors at 390 px' });
+      results.push({ name, passed: true, checks: 'QR, five projectors, nested Back, wheel, League archive (ordering, privacy, incomplete top, layout; error/retry/empty/escaping at 390 px), achievements, Business/Partner, Shop, repeat entry; extended games and errors at 390 px' });
       await context.close();
       activePage = null;
       console.log(`PASS ${name}`);
