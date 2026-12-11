@@ -1,5 +1,7 @@
 # HTTP dependency refresh — 2026-10-06
 
+> 2026-12-11 PR-01 update: the original October report below is historical. At main `a41467413845bcfbd7cd49c7707f08de7370b772`, all six dependency versions are equal or newer (body-parser 1.20.9, compression 1.8.2, express 4.22.3, proxy-addr 2.0.8, qs 6.16.2, source-map-js 1.2.2); both dependency minima are already present. No package or lockfile change is carried forward. The original loopback proxy-trust and compression/disconnect regressions are retained byte-for-byte, pending fresh CI; the existing main body-parser and qs tests cover different cases. #180 covers distinct qs cases and remains separate. No runtime, workflow or production changes.
+
 Base: verified `origin/main` `18a0fa4e5d911952a7993c432a6e7fc50de9e8c5`.
 Existing implementation reviewed: PR #209, commit `c591dfc0ce9d8c2478f35923fed336d023cbd3ef`.
 This stage selectively reuses its six lock entries and two existing dependency
