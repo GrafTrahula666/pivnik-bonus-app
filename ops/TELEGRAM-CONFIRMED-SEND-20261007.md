@@ -66,3 +66,16 @@ Separate backlog, not part of this fix: VK sender also accepts missing provider
 confirmation; Customer 360 browser remains blocked. starter-pack.md remains
 unavailable; requested knowledge-base DOCX reviewed previously. Next small stage:
 verify ambiguous Telegram replies through the full gateway with a local provider.
+
+
+## 2026-12-12: PR-01 forward integration (not deployed)
+
+Historical evidence above belongs to the October branch, not the new HEAD.
+Rebased semantically onto main a41467413845bcfbd7cd49c7707f08de7370b772 with both histories retained.
+Only the Telegram confirmation guard is carried into current server.js; the current
+sanitized transport error, deadline, bounded 429 retry, consent, shared runBroadcast,
+Business service guards and campaign deduplication are preserved. The original test
+now extracts the current shared runBroadcast and only its in-app POST registration,
+not the unrelated Business routes. No separate sender or broadcast route exists in
+the gateway; no universal-server.js change. Full fresh CI is required; historical
+counts are not acceptance evidence. No live provider calls, production merge or deploy.

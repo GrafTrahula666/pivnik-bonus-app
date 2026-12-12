@@ -103,7 +103,8 @@ test('actual broadcast handler persists confirmed counts and deduplicates ambigu
       },
       requireRole:role=>(req,res,next)=>req.user.role===role?next():res.status(403).json({error:'denied'}),
       getBroadcastRecipients:async()=>({rows:[{telegram_id:'100'},{telegram_id:'200'}],truncated:false})});
-    vm.runInContext(slice("app.post('/api/admin/broadcast',","app.get('/api/admin/users',"),context);
+    vm.runInContext(slice('async function runBroadcast', "app.get('/api/admin/broadcast/preview',")
+      +slice("app.post('/api/admin/broadcast',", '// PIVNIK Business (admin-pilot) sends broadcasts'),context);
     app.use((error,req,res,next)=>res.status(500).json({error:'fixture error'}));
     server=await new Promise(resolve=>{const listener=app.listen(0,'127.0.0.1',()=>resolve(listener));});
     const url=`http://127.0.0.1:${server.address().port}/api/admin/broadcast`;
