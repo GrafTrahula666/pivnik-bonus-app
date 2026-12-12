@@ -1,3 +1,4 @@
+import { getLeagueSeasons } from './league-seasons.js';
 import { createPosHttp } from './pos/http.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -6,16 +7,23 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
-import { GOLD_BARS_FRAME, giftedFrameChoices, PERSONAL_FRAME_OWNERSHIP_SQL } from './personal-profile-frames.js';
+import { GOLD_BARS_FRAME, REWARD_FRAMES, CREATOR_FRAME, isCreatorFrameOwner, selectedRewardFrame, OWNER_FRAME_REPAIR_SQL, FRAME_OWNER_IDENTITY_SQL, giftedFrameChoices, PERSONAL_FRAME_OWNERSHIP_SQL } from './personal-profile-frames.js';
 import { isAutomaticStartupMigration } from './migration-startup-policy.js';
+import { guardSpaceverseRuntimeStartup } from './spaceverse-runtime-manifest.js';
+import { createSpaceverseCustomerHttp } from './routes/spaceverse-customer.js';
+import { createSpaceversePosHttp } from './routes/spaceverse-pos.js';
 import {
   createVkStartupTrace, sanitizeStartupBatch, safeStartupCode, validBootId,
   withVkStartupTrace, traceVkStage
 } from './vk-startup-diagnostics.js';
 import {
+  configureAchievements,
   getUserEarnedAchievementState
 } from './achievements.js';
+import { onRuntimeConfig, startRuntimeConfigRefresh } from './business-runtime-config.js';
+import { configureLoyalty, statusForSpend, statusLevels, topStatus, welcomeBonusAmount } from './loyalty-config.js';
 import {
+  PIVNIK_PLATFORM_FRAME_ANCESTORS,
   chooseCanonicalUser,
   effectiveRoleForAuthenticatedIdentity,
   hashLinkCode,
@@ -30,12 +38,15 @@ import {
   verifySession as verifyCoreSession
 } from './platform-core.js';
 import { resolvePersonalQrRecord } from './qr-resolver.js';
-import { claimInvite as claimHalloweenInvite, inviteCodeFromStartParam, runHalloweenHook } from './halloween-invite.js';
+import { issueRunTicket, readRunTicket, plausibleScore, normalizeRunChar, submitRunScore, runBoard } from './run-leaderboard.js';
 import {
   WHEEL_PRIZES,
+  configureWheel,
   drawWheelPrize,
   freeSpinState,
-  paidSpinCost
+  paidSpinCost,
+  wheelFreeIntervalHours,
+  wheelPrizeChances
 } from './wheel.js';
 import {
   adminUserCrmStatus,
@@ -108,15 +119,6 @@ const MIGRATION_CHECKSUM_UPGRADES = Object.freeze({
   })
 });
 
-const STATUS_LEVELS = [
-  { minCents: 0, name: 'Путник', bonusPercent: 5, discountPercent: 0, nextCents: 1_000_000 },
-  { minCents: 1_000_000, name: 'Странник', bonusPercent: 6, discountPercent: 0, nextCents: 3_000_000 },
-  { minCents: 3_000_000, name: 'Гость таверны', bonusPercent: 7, discountPercent: 0, nextCents: 7_000_000 },
-  { minCents: 7_000_000, name: 'Завсегдатай', bonusPercent: 8, discountPercent: 0, nextCents: 10_000_000 },
-  { minCents: 10_000_000, name: 'Местный пьяница', bonusPercent: 9, discountPercent: 0, nextCents: 15_000_000 },
-  { minCents: 15_000_000, name: 'Легендарный пьяница', bonusPercent: 10, discountPercent: 0, nextCents: 50_000_000 },
-  { minCents: 50_000_000, name: 'Король Пивника', bonusPercent: 20, discountPercent: 10, nextCents: null }
-];
 
 if (!databaseUrl) {
   console.error('DATABASE_URL is required.');
@@ -385,6 +387,8 @@ const OWNER_FRAME_CATALOG = Object.freeze([
   { code: 'none', title: 'Без рамки' },
   { code: 'money', title: 'Долларовая рамка' },
   GOLD_BARS_FRAME,
+  ...REWARD_FRAMES,
+  CREATOR_FRAME,
   { code: 'fire', title: 'Огненная рамка' },
   { code: 'diamond', title: 'Алмазная рамка' },
   { code: 'beer-mugs', title: 'Пивные кружки' },
@@ -400,6 +404,9 @@ const OWNER_FRAME_CATALOG = Object.freeze([
 const OWNER_FRAME_CODES = new Set(OWNER_FRAME_CATALOG.map((frame) => frame.code));
 
 function profileFrameFromRow(row) {
+  if (String(row?.profile_frame || row?.profileFrame || '') === CREATOR_FRAME.code) {
+    return isCreatorFrameOwner(row, ownerTelegramId, ownerVkId) ? CREATOR_FRAME.code : 'none';
+  }
   if (isIceCream69ARow(row)) return 'icecream69a';
   if (isOwnerRow(row)) {
     const selectedFrame = String(row?.profile_frame || row?.profileFrame || '');
@@ -408,6 +415,7 @@ function profileFrameFromRow(row) {
   if (isAnnaRow(row) || String(row?.profile_frame || row?.profileFrame || '') === 'anna') return 'anna';
   if (row?.role === 'viewer') return 'fire';
   const storedFrame = String(row?.profile_frame || '');
+  if (selectedRewardFrame(row)) return selectedRewardFrame(row);
   if (storedFrame === 'gold-bars') return 'gold-bars';
   if (storedFrame === 'olesya') return 'olesya';
   if (storedFrame === 'vladislav') return 'vladislav';
@@ -417,12 +425,14 @@ function profileFrameFromRow(row) {
 
 function availableFramesFromRow(row) {
   if (isIceCream69ARow(row)) return [{ code: 'icecream69a', title: 'Персональная рамка 🔞 😈' }];
-  if (isOwnerRow(row)) return OWNER_FRAME_CATALOG.map((frame) => ({ ...frame }));
+  if (isOwnerRow(row)) return OWNER_FRAME_CATALOG.map((frame) => ({ ...frame }))
+    .filter((frame) => frame.code !== CREATOR_FRAME.code || isCreatorFrameOwner(row, ownerTelegramId, ownerVkId));
   if (isAnnaRow(row)) return [{ code: 'anna', title: 'Персональная рамка Анны' }];
   if (String(row?.profile_frame || '') === 'olesya') return [{ code: 'olesya', title: 'Рамка из множества сердечек' }];
   if (String(row?.profile_frame || '') === 'vladislav') return [{ code: 'vladislav', title: 'Рамка из 12 пульсирующих какашек' }];
   if (row?.role === 'viewer') return [{ code: 'fire', title: 'Огненная рамка' }];
   const frames = [{ code: 'none', title: 'Без рамки' }, ...giftedFrameChoices(row)];
+  if (isCreatorFrameOwner(row, ownerTelegramId, ownerVkId)) frames.push({ ...CREATOR_FRAME });
   if (row?.owns_diamond_frame || String(row?.profile_frame || '') === 'diamond') frames.push({ code: 'diamond', title: 'Алмазная рамка' });
   return frames;
 }
@@ -457,11 +467,11 @@ function achievementsFromRow(row) {
 }
 
 function getStatus(spendCents) {
-  return [...STATUS_LEVELS].reverse().find((item) => spendCents >= item.minCents) || STATUS_LEVELS[0];
+  return statusForSpend(spendCents);
 }
 
 function getEffectiveStatus(row, spendCents) {
-  return hasUnlimitedBonus(row) ? STATUS_LEVELS[STATUS_LEVELS.length - 1] : getStatus(spendCents);
+  return hasUnlimitedBonus(row) ? topStatus() : getStatus(spendCents);
 }
 
 function validateVkLaunchParams(rawLaunchParams) {
@@ -1011,7 +1021,7 @@ async function getUnifiedPreviousMonthTop(canonical) {
      )
      SELECT u.id, u.first_name, u.last_name, u.photo_url,
             u.avatar_source, u.avatar_key, u.profile_frame, u.role,
-            u.telegram_id, u.unlimited_bonus,
+            u.telegram_id, u.unlimited_bonus, ${FRAME_OWNER_IDENTITY_SQL},
             u.profile_public, u.show_name, u.show_avatar, u.show_leaderboard_amount,
             ms.spend_cents,
             RANK() OVER (ORDER BY ms.spend_cents DESC, u.id ASC) AS rank
@@ -1078,7 +1088,7 @@ async function getUnifiedMonthlyLeaderboard(currentUserId) {
      ), ranked AS (
        SELECT u.id, u.first_name, u.last_name, u.photo_url,
               u.avatar_source, u.avatar_key, u.profile_frame, u.role,
-              u.telegram_id, u.unlimited_bonus,
+              u.telegram_id, u.unlimited_bonus, ${FRAME_OWNER_IDENTITY_SQL},
               u.profile_public, u.show_name, u.show_avatar, u.show_leaderboard_amount,
               COALESCE(ms.spend_cents, 0)::bigint AS spend_cents,
               RANK() OVER (ORDER BY COALESCE(ms.spend_cents, 0) DESC, u.id ASC) AS rank
@@ -1458,16 +1468,20 @@ async function getAppPayload(userId, platform = 'unknown', options = {}) {
   const startup = options?.startup === true;
   const [profile, designResult] = await Promise.all([
     getProfile(userId, platform, pool, { startup }),
-    startup
-      ? Promise.resolve({ rows: [] })
-      : pool.query('SELECT published FROM app_settings WHERE id = 1')
+    // The startup payload needs the published design too: it carries the seasonal theme flag, and without it
+    // the app shell opens in the base white-gold skin until the later /api/me arrives. One primary-key row,
+    // read in parallel; if it fails, startup still succeeds and the design simply arrives with /api/me.
+    pool.query('SELECT published FROM app_settings WHERE id = 1').catch((error) => {
+      if (!startup) throw error;
+      return { rows: [] };
+    })
   ]);
   if (!profile) {
     throw Object.assign(new Error('Не удалось открыть профиль.'), { statusCode: 404 });
   }
   return {
     profile,
-    statuses: STATUS_LEVELS.map((item) => ({
+    statuses: statusLevels().map((item) => ({
       ...item,
       min: rubles(item.minCents),
       next: item.nextCents ? rubles(item.nextCents) : null
@@ -1613,7 +1627,7 @@ async function resolveProviderUser(provider, externalUser) {
                language_code = $6,
                role = CASE WHEN $7 = 'admin' THEN 'admin' ELSE role END,
                unlimited_bonus = CASE WHEN $7 = 'admin' THEN TRUE ELSE unlimited_bonus END,
-               profile_frame = CASE WHEN $7 = 'admin' AND profile_frame <> 'gold-bars' THEN 'money' ELSE profile_frame END,
+               profile_frame = CASE WHEN $7 = 'admin' THEN ${OWNER_FRAME_REPAIR_SQL} ELSE profile_frame END,
                telegram_id = CASE WHEN $8 = 'telegram' THEN COALESCE(telegram_id, $9::bigint) ELSE telegram_id END,
                updated_at = NOW()
            WHERE id = $1::bigint`,
@@ -1754,22 +1768,12 @@ async function authenticateTelegram(body) {
   }
   enforceRateLimit(`auth-identity:telegram:${user.id}`, 60, 10 * 60 * 1000);
   const data = await resolveProviderUser('telegram', user);
-  // Halloween invite from the signed start_param (inv_<code>); best-effort, never breaks login.
-  try {
-    const inviteCode = initData ? inviteCodeFromStartParam(initData) : null;
-    const inviteeId = inviteCode ? verifySession(data?.token)?.uid : null;
-    if (inviteeId) {
-      await runHalloweenHook(pool, 'invite start_param', (db) => claimHalloweenInvite(db, {
-        inviteeId, code: inviteCode, channel: 'telegram_start_param', tombstoneSecret: identityTombstoneSecret
-      }));
-    }
-  } catch (error) {
-    console.warn('Halloween invite start_param skipped:', error?.code || error?.message || 'unknown');
-  }
   return data;
 }
 
 async function grantReward(db, userId, code, amount, source, reason, mode = 'adjustment') {
+  // A zero welcome bonus (switched off in Business) is not recorded as a grant.
+  if (!(Number(amount) > 0)) return { granted: false, amount: 0 };
   const grant = await db.query(
     `INSERT INTO reward_grants (code, user_id, amount, source)
      VALUES ($1, $2::bigint, $3::bigint, $4)
@@ -1801,6 +1805,8 @@ async function grantReward(db, userId, code, amount, source, reason, mode = 'adj
 }
 
 function wheelPrizeByCode(code) {
+  // Decode historical spins without changing their recorded prize or issuing new tickets.
+  if (code === 'halloween-ticket') return { code: 'halloween-ticket', title: 'Архивный приз', bonus: 0, beerMl: 0, annualSupply: false };
   return WHEEL_PRIZES.find((item) => item.code === code) || null;
 }
 
@@ -1889,7 +1895,11 @@ async function getTelegramWheelStatus(userId, db = pool, nowValue = null) {
     nextPaidCost,
     canAffordPaid: unlimitedBonus || balance >= nextPaidCost,
     balance,
-    unlimitedBonus
+    unlimitedBonus,
+    firstPaidCost: paidSpinCost(0),
+    laterPaidCost: paidSpinCost(1),
+    freeIntervalHours: wheelFreeIntervalHours(),
+    prizes: wheelPrizeChances()
   };
 }
 
@@ -1931,7 +1941,8 @@ async function spinTelegramWheel(userId, rawRequestKey) {
       const nowResult = await client.query('SELECT NOW() AS now');
       const status = await getTelegramWheelStatus(userId, client, nowResult.rows[0].now);
       const listedCost = status.freeAvailable ? 0 : status.nextPaidCost;
-      const kind = listedCost === 0 ? 'free' : listedCost === 50 ? 'paid_50' : 'paid_100';
+      // paid_50 / paid_100 name the first and the later paid spins; PIVNIK Business can change their prices.
+      const kind = status.freeAvailable ? 'free' : status.paidSpinsSinceLastFree === 0 ? 'paid_50' : 'paid_100';
       const account = accountResult.rows[0];
       const unlimitedBonus = hasUnlimitedBonus(account);
       const currentBalance = Number(account.balance || 0);
@@ -2086,6 +2097,8 @@ async function acceptConsent(userId, platform) {
        WHERE id = $2::bigint`,
       [TERMS_VERSION, canonical]
     );
+    // The amount comes from PIVNIK Business; the grant code stays 'welcome-100', so it is given once.
+    const WELCOME_BONUS = welcomeBonusAmount();
     const reward = rewardEligible
       ? await grantReward(
           client,
@@ -3007,10 +3020,11 @@ export function documentSecurityHeaders(platform) {
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: https:",
       "connect-src 'self'",
+      "frame-src 'self' https://ruslanych-ai-production.up.railway.app",
       "object-src 'none'",
       "base-uri 'self'",
       "form-action 'self'",
-      'frame-ancestors https://vk.com https://*.vk.com https://vk.ru https://*.vk.ru https://web.telegram.org https://*.telegram.org'
+      `frame-ancestors ${PIVNIK_PLATFORM_FRAME_ANCESTORS}`
     ].join('; ')
   };
 }
@@ -3118,6 +3132,26 @@ function platformFromRequest(req, fallback = 'unknown') {
   return signedPlatform;
 }
 
+let spaceverseCustomerHttp = null;
+let spaceversePosHttp = null;
+if (!isTestImport) {
+  try {
+    const runtime = await guardSpaceverseRuntimeStartup({
+      environment: process.env,
+      query: (text, params) => pool.query(text, params)
+    });
+    if (runtime.mode === 'tenant') {
+      spaceversePosHttp = createSpaceversePosHttp({ runtime, pool });
+      spaceverseCustomerHttp = createSpaceverseCustomerHttp({ runtime, pool,
+        sessionSecret: configuredSessionSecret, telegramBotToken, vkAppId, vkAppSecret });
+    }
+  } catch (error) {
+    console.error('SPACEVERSE runtime preflight failed:', error?.code || 'SPACEVERSE_RUNTIME_PREFLIGHT_FAILED');
+    await pool.end().catch(() => {});
+    process.exit(1);
+  }
+}
+
 function isConsentExempt(pathname) {
   return pathname === '/api/health'
     || pathname === '/api/platform-health'
@@ -3163,15 +3197,32 @@ async function serveStartupProfile(req, res, startup) {
   }
 }
 
-const posHttp = createPosHttp(pool);
+const posHttp = createPosHttp(pool, undefined, Date.now, {
+  isUnlimited: hasUnlimitedBonus, unlimitedBalance: UNLIMITED_BONUS_BALANCE
+});
 export const server = http.createServer(async (req, res) => {
+  if (spaceversePosHttp && await spaceversePosHttp(req, res)) return;
+  if (spaceverseCustomerHttp && await spaceverseCustomerHttp(req, res)) return;
   try {
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     if (url.pathname.startsWith('/api/')) enforceMutationOrigin(req);
+    // New wallet mutations use the same financial authority as the cloud bonus
+    // worker. The gateway's legacy display/owner policy is not a second ledger.
+    if (url.pathname === '/api/device/pos/redemptions') {
+      const body = req.method === 'POST' ? await readRequestBody(req, 8192) : null;
+      return await proxyRequest(req, res, body);
+    }
     if (url.pathname === '/api/device/pos' || url.pathname.startsWith('/api/device/pos/')) {
-      const body = req.method === 'POST' ? parseJsonBody(await readRequestBody(req, 8192)) : undefined;
+      const rawBody = req.method === 'POST' ? await readRequestBody(req, 8192) : null;
+      const body = rawBody === null ? undefined : parseJsonBody(rawBody);
+      // Keep the working terminal/proxy URL; monetary operations still reach the
+      // canonical financial runtime rather than the gateway's display policy.
+      if (url.pathname === '/api/device/pos/receipts/bind' && body?.operation === 'redemption') {
+        return await proxyRequest(req, res, rawBody);
+      }
       return sendJson(res, 200, await posHttp.device({ method: req.method, pathname: url.pathname,
-        authorization: req.headers.authorization, body, address: requestAddress(req) }));
+        authorization: req.headers.authorization, deviceKey: req.headers['x-pivnik-device-key'],
+        body, address: requestAddress(req) }));
     }
     if (url.pathname === '/api/admin/pos' || url.pathname.startsWith('/api/admin/pos/')) {
       const user = await requireGatewayUser(req);
@@ -3433,12 +3484,45 @@ export const server = http.createServer(async (req, res) => {
       );
     }
 
+    if (req.method === 'GET' && url.pathname === '/api/leaderboard/seasons') {
+      const user = await requireGatewayUser(req);
+      if (!user.termsAccepted) {
+        return sendJson(res, 428, { error: 'Сначала примите правила программы.' });
+      }
+      return sendJson(res, 200, await getLeagueSeasons(pool, user.id, profileFrameFromRow));
+    }
+
     if (req.method === 'GET' && url.pathname === '/api/leaderboard/monthly') {
       const user = await requireGatewayUser(req);
       if (!user.termsAccepted) {
         return sendJson(res, 428, { error: 'Сначала примите правила программы.' });
       }
       return sendJson(res, 200, await getUnifiedMonthlyLeaderboard(user.id));
+    }
+
+    if (url.pathname === '/api/run/start' || url.pathname === '/api/run/score' || url.pathname === '/api/run/leaderboard') {
+      const user = await requireGatewayUser(req);
+      if (!user.termsAccepted) {
+        return sendJson(res, 428, { error: 'Сначала примите правила программы.' });
+      }
+      const canonical = await canonicalUserId(pool, user.id);
+      if (!canonical) return sendJson(res, 404, { error: 'Пользователь не найден.' });
+      if (req.method === 'GET' && url.pathname === '/api/run/leaderboard') {
+        return sendJson(res, 200, await runBoard(pool, canonical));
+      }
+      if (req.method === 'POST' && url.pathname === '/api/run/start') {
+        return sendJson(res, 200, { ticket: issueRunTicket(sessionSecret, canonical) });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/run/score') {
+        const body = parseJsonBody(await readRequestBody(req));
+        const run = readRunTicket(sessionSecret, body.ticket, canonical);
+        const score = Number(body.score);
+        if (!run || !plausibleScore(score, Date.now() - run.startedAt)) {
+          return sendJson(res, 422, { error: 'Результат не принят.' });
+        }
+        if (score > 0) await submitRunScore(pool, canonical, score, normalizeRunChar(body.character));
+        return sendJson(res, 200, await runBoard(pool, canonical));
+      }
     }
 
     if (req.method === 'GET' && url.pathname === '/api/admin/users') {
@@ -3567,6 +3651,11 @@ if (!isTestImport) {
       await waitForChild();
       await initPlatformDatabase();
       await refreshDatabaseFingerprint();
+      // Achievement settings from PIVNIK Business; server.js keeps its own copy the same way.
+      onRuntimeConfig('achievements', configureAchievements);
+      onRuntimeConfig('loyalty', configureLoyalty);
+      onRuntimeConfig('wheel', configureWheel);
+      startRuntimeConfigRefresh(pool);
     } catch (error) {
       console.error(
         'Platform initialization failed:',
