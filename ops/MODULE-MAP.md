@@ -859,6 +859,18 @@ Browser coverage: `e2e/owner-design.spec.ts`, custom interval coverage in
 Release evidence and the separately discovered dependency blocker are recorded
 in `ops/SPACEVERSE-OWNER-DESIGN-20261025.md`. No root runtime route changes.
 
+### Owner dashboard integration #460 (2026-12-12, review candidate, not deployed)
+
+The owner overview has two sources, POS sales and application operations. POS
+contains all sales and the confirmed PIVNIK-linked subset. The all-sales view
+shows linked gross sales and confirmed sale-receipt shares; unknown or zero
+denominators stay unavailable, and linked purchases never add another revenue
+source. The #464 main implementation keeps the secondary KPIs and revenue
+composition always visible. Application secondary KPI labels retain their source
+tooltip. No query, monetary, identity, authorization or ingestion changes.
+Coverage: existing cash-sales, sales-loading, app-operations-periods and evotor
+browser tests. No production approval.
+
 ### CHAT 08 · owner KPI hierarchy (2026-11-01, Draft #343)
 
 The `ProductionDashboard.tsx` operations-ledger mode originally used four primary **period**
