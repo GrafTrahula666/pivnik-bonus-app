@@ -22,7 +22,7 @@ concurrency:
 jobs:
   owner-form:
     name: Built Admin owner contact form, desktop/mobile (synthetic loopback)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # Playwright 1.55.1 does not support Chromium on 26.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4

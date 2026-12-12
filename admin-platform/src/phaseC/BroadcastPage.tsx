@@ -54,7 +54,7 @@ function PivnikBroadcast({venue,session,initialAudience}:{venue:ApiVenue;session
 
   if(history.loading&&!history.data)return <LoadingCard/>
   if(history.error&&!history.data)return <ErrorCard error={history.error} onRetry={history.reload}/>
-  const canWrite=session.capabilities.writes&&Boolean(configured)
+  const canWrite=(session.capabilities.writes||session.capabilities.directorMarketing===true)&&Boolean(configured)
   const recipients=preview?(channel==='telegram'?preview.telegramRecipients:channel==='vk'?preview.vkRecipients:preview.telegramRecipients+preview.vkRecipients):0
   const channelMissing=preview&&((channel==='telegram'&&!preview.telegramConfigured)||(channel==='vk'&&!preview.vkConfigured))
   const items=sortTableRows(history.data?.items||[],x=>historySort==='text'?x.message:historySort==='audience'?audienceLabel(x.segment?`seg:${x.segment}`:x.audience):historySort==='channel'?channelLabel(x.channel):historySort==='tg'?x.telegramDelivered:historySort==='vk'?x.vkDelivered:historySort==='status'?statusLabel(x.status):x.createdAt,historyDirection)

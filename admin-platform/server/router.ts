@@ -20,10 +20,12 @@ import { recordAudit } from './audit.js'
 import { getAdminAudit, getAdminPlatformSummary } from './admin-metadata-read.js'
 import { enforceOrigin, enforceRateLimit, readJsonBody, requestIp, securityHeaders } from './security.js'
 import {
+  isReadonlyDirector,
   listAuthorizedVenues,
   requireVenueAccess,
   requireSuperAdmin,
   resolveVenueScope,
+  scopedDirectorCanMarket,
 } from './tenant.js'
 import { adjustPivnikBonusPilot } from './bonus-pilot-writer.js'
 import { getAppLoyalty,saveAppLoyalty } from './pivnik-app-loyalty.js'
@@ -113,6 +115,13 @@ export const sessionCapabilities=()=>({
 })
 async function capabilitiesFor(admin:import('./types.js').AdminPrincipal){
   const capabilities=sessionCapabilities()
+  if(isReadonlyDirector(admin))return {
+    writes:false, productionBonusWrites:false, productionAchievementWrites:false,
+    productionEntitlementWrites:false, demo:false, limitedDirector:true,
+    directorMarketing:admin.role==='VENUE_ADMIN'&&capabilities.writes,
+    beerInventory:capabilities.beerInventory, beerIntake:capabilities.beerIntake,
+    onboardingWorkflow:capabilities.onboardingWorkflow,
+  }
   if(!capabilities.onboardingInvitations)return capabilities
   return {...capabilities,onboardingAccess:await canUseOnboarding(admin),onboardingWrite:await canUseOnboarding(admin,true),
     onboardingInvitationOwner:await canManageOnboardingInvitations(admin)}
@@ -177,6 +186,9 @@ export async function handleApi(req:IncomingMessage,res:ServerResponse,url:URL):
     enforceRateLimit(`invitation-accept:${requestIp(req)}`,10,60_000)
     let existing:Awaited<ReturnType<typeof loadSession>>|null=null
     try{existing=await loadSession(req)}catch(error){if(!(error instanceof HttpError&&error.statusCode===401))throw error}
+    if(existing && isReadonlyDirector(existing.admin)) {
+      throw new HttpError(403,'DIRECTOR_READ_ONLY','Эта операция недоступна директору «Пивника».')
+    }
     if(existing)requireCsrf(req,existing.rawToken)
     const body=await readJsonBody<{token?:unknown;email?:unknown;displayName?:unknown;password?:unknown}>(req,4*1024)
     const accepted=await acceptOnboardingInvitation(existing?.admin||null,body)
@@ -188,6 +200,15 @@ export async function handleApi(req:IncomingMessage,res:ServerResponse,url:URL):
     json(res,200,{...accepted,csrfToken:existing.csrfToken,capabilities:await capabilitiesFor(existing.admin)});return true
   }
   const session=await loadSession(req)
+  const readonlyDirector=isReadonlyDirector(session.admin)
+  if(readonlyDirector) {
+    const venueRead=isMethod(req,'GET')&&(url.pathname==='/api/admin/venues'||url.pathname.startsWith('/api/admin/venues/'))
+    const ownSession=isMethod(req,'POST')&&['/api/admin/auth/logout','/api/admin/auth/password'].includes(url.pathname)
+    const m=/^\/api\/admin\/venues\/([1-9]\d{0,18})\/(broadcast|app)(?:\/(promotions)\/([1-9]\d{0,18}))?$/.exec(url.pathname)
+    const marketing=Boolean(m && m[1]===config.readonlyDirectorVenueId
+      && scopedDirectorCanMarket(String(req.method||'GET').toUpperCase(),m[2]!,m[3]||'',m[4]||''))
+    if(!venueRead&&!ownSession&&!marketing)throw new HttpError(403,'DIRECTOR_READ_ONLY','Эта операция недоступна директору «Пивника».')
+  }
   const invitation=/^\/api\/admin\/onboarding\/invitations(?:\/([^/]+)\/(revoke|link))?$/.exec(url.pathname)
   if(invitation){
     if(isMethod(req,'GET')&&!invitation[1]){json(res,200,await listOnboardingInvitations(session.admin));return true}
@@ -497,7 +518,7 @@ export async function handleApi(req:IncomingMessage,res:ServerResponse,url:URL):
     }
     if(resource==='beer-intake'&&!child){
       if(!config.enableWrites||!config.enableBeerIntake)throw new HttpError(403,'BEER_INTAKE_DISABLED','Учёт поступлений пока выключен.')
-      if(isMethod(req,'GET')){json(res,200,await listEvotorStock(scope));return true}
+      if(isMethod(req,'GET')){const stock=await listEvotorStock(scope);json(res,200,readonlyDirector?{...stock,writeEnabled:false}:stock);return true}
       if(isMethod(req,'POST')){
         enforceRateLimit('beer-intake:'+session.admin.id,30,60_000)
         json(res,200,await incrementEvotorStock(session.admin,scope,await readJsonBody(req,2048)));return true
