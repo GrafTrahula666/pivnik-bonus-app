@@ -871,6 +871,15 @@ tooltip. No query, monetary, identity, authorization or ingestion changes.
 Coverage: existing cash-sales, sales-loading, app-operations-periods and evotor
 browser tests. No production approval.
 
+### Linked-purchase insights #462 (review candidate, not deployed)
+
+`CashDashboard.tsx` reuses the already-selected POS summary for the hourly/day
+chart and product table in both all-sales and confirmed PIVNIK-linked views.
+Switching cohorts resets local chart, search and sort state via `key={mode}`.
+The linked view never falls back to all-store products; missing linked coverage
+is not proof of no app purchases. No API, SQL, auth, ingestion or money changes.
+Coverage: `cash-dashboard.spec.ts` and `e2e/evotor-sales.spec.ts` (fixtures).
+
 ### CHAT 08 · owner KPI hierarchy (2026-11-01, Draft #343)
 
 The `ProductionDashboard.tsx` operations-ledger mode originally used four primary **period**
