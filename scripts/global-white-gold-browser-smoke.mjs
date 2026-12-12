@@ -36,6 +36,60 @@ function isDarkText(value) {
   return c ? (c[0] + c[1] + c[2]) / 3 <= 130 : false;
 }
 
+// The Lab wheel has an explicit dark palette. Do not infer the theme from
+// the observed text color: that would allow a broken legacy theme to pass.
+function assertWheelPalette(evidence, caseName) {
+  const { screen, nodes, wheelDesign } = evidence;
+  assert(typeof wheelDesign?.brand === 'boolean' && wheelDesign.brand === wheelDesign.stylesheet,
+    `${caseName}: incomplete Lab wheel design markers`);
+  if (!wheelDesign.brand) {
+    assert(isDarkText(evidence.nodes['.wheel-page-head h2'].color), `${caseName}: wheel title has weak contrast`);
+    assert(evidence.nodes['.wheel-rim'].backgroundImage !== 'none' || isLight(evidence.nodes['.wheel-rim'].backgroundColor),
+      `${caseName}: wheel rim retained a dark legacy surface`);
+    assert(evidence.nodes['.wheel-spin-button'].backgroundImage !== 'none' || isLight(evidence.nodes['.wheel-spin-button'].backgroundColor),
+      `${caseName}: wheel button retained a dark legacy surface`);
+    assert(isDarkText(evidence.nodes['.wheel-spin-button'].color), `${caseName}: wheel button text has weak contrast`);
+    return;
+  }
+  const title = nodes['.wheel-page-head h2'];
+  const rim = nodes['.wheel-rim'];
+  const button = nodes['.wheel-spin-button'];
+  // Computed opaque CSS colors only. Alpha/unsupported formats fail closed.
+  const luminance = (value) => {
+    if (!/^rgb\(\d+,\s*\d+,\s*\d+\)$/.test(value || '')) return null;
+    const channels = rgb(value);
+    if (channels.some(c => c < 0 || c > 255)) return null;
+    const linear = channels.map(c => {
+      const x = c / 255;
+      return x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4;
+    });
+    return .2126 * linear[0] + .7152 * linear[1] + .0722 * linear[2];
+  };
+  const contrast = (a, b) => {
+    const x = luminance(a), y = luminance(b);
+    return x === null || y === null ? 0 : (Math.max(x, y) + .05) / (Math.min(x, y) + .05);
+  };
+  const topStop = screen.backgroundImage.match(/^linear-gradient\((?:180deg,\s*)?(rgb\(\d+,\s*\d+,\s*\d+\))\s+12%,/);
+  const origin = screen.backgroundOrigin.split(',')[0].trim();
+  const insetTop = origin === 'padding-box' ? screen.borderTop : 0;
+  const insetBottom = origin === 'padding-box' ? screen.borderBottom : 0;
+  const top = screen.top + insetTop;
+  const height = screen.height - insetTop - insetBottom;
+  assert(topStop && ['padding-box', 'border-box'].includes(origin)
+    && ['auto', 'auto auto'].includes(screen.backgroundSize.split(',')[0].trim())
+    && screen.backgroundPosition.split(',')[0].trim() === '0% 0%'
+    && height > 0 && title.rect.top >= top && title.rect.bottom <= top + .12 * height,
+    `${caseName}: wheel title is outside its opaque dark backing`);
+  assert(isDarkText(screen.backgroundColor) && isDarkText(topStop[1]) && isLight(title.color)
+    && contrast(title.color, topStop[1]) >= 4.5, `${caseName}: Lab wheel title has weak contrast`);
+  assert(rim.backgroundImage === 'none' && isDarkText(rim.backgroundColor),
+    `${caseName}: Lab wheel rim lost its dark surface`);
+  const stops = button.backgroundImage.match(/rgba?\([^)]*\)/g) || [];
+  assert(button.backgroundImage.startsWith('linear-gradient(') && stops.length === 3
+    && isLight(button.color) && stops.every(stop => contrast(button.color, stop) >= 4.5),
+    `${caseName}: Lab wheel button has weak contrast`);
+}
+
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url || '/', `http://127.0.0.1:${port}`);
@@ -169,11 +223,25 @@ async function inspectScreen(caseName, config, screenName) {
       const screen = document.querySelector(`.screen[data-screen="${target}"]`);
       const screenRect = screen?.getBoundingClientRect();
       return {
+        wheelDesign: target === 'wheel' ? {
+          brand: Boolean(screen?.querySelector('.wheel-lab-brand')),
+          stylesheet: Array.from(document.querySelectorAll('link[rel="stylesheet"]'))
+            .some(link => new URL(link.href).pathname === '/assets/spaceverse/wheel.css')
+        } : null,
         screen: screen ? {
           display: getComputedStyle(screen).display,
           visibility: getComputedStyle(screen).visibility,
           pointerEvents: getComputedStyle(screen).pointerEvents,
           width: screenRect.width,
+          height: screenRect.height,
+          top: screenRect.top,
+          backgroundColor: getComputedStyle(screen).backgroundColor,
+          backgroundImage: getComputedStyle(screen).backgroundImage,
+          backgroundOrigin: getComputedStyle(screen).backgroundOrigin,
+          backgroundSize: getComputedStyle(screen).backgroundSize,
+          backgroundPosition: getComputedStyle(screen).backgroundPosition,
+          borderTop: parseFloat(getComputedStyle(screen).borderTopWidth),
+          borderBottom: parseFloat(getComputedStyle(screen).borderBottomWidth),
           scrollHeight: screen.scrollHeight,
           clientHeight: screen.clientHeight
         } : null,
@@ -193,12 +261,7 @@ async function inspectScreen(caseName, config, screenName) {
     }
 
     if (screenName === 'wheel') {
-      assert(isDarkText(evidence.nodes['.wheel-page-head h2'].color), `${caseName}: wheel title has weak contrast`);
-      assert(evidence.nodes['.wheel-rim'].backgroundImage !== 'none' || isLight(evidence.nodes['.wheel-rim'].backgroundColor),
-        `${caseName}: wheel rim retained a dark legacy surface`);
-      assert(evidence.nodes['.wheel-spin-button'].backgroundImage !== 'none' || isLight(evidence.nodes['.wheel-spin-button'].backgroundColor),
-        `${caseName}: wheel button retained a dark legacy surface`);
-      assert(isDarkText(evidence.nodes['.wheel-spin-button'].color), `${caseName}: wheel button text has weak contrast`);
+      assertWheelPalette(evidence, caseName);
       await page.locator('#wheelBackButton').click({ trial: true });
       await page.locator('#wheelSpinButton').click({ trial: true });
     } else {
