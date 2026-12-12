@@ -87,7 +87,7 @@ async function openPage({ platform, android = false, viewport = { width: 390, he
   });
 
   const response = await page.goto(
-    `http://127.0.0.1:${port}/index.html?global-smoke=${platform}${android ? '-android' : ''}`,
+    `http://127.0.0.1:${port}/index.html?global-smoke=${platform}${android ? '-android' : ''}&mazut=0`,
     { waitUntil: 'networkidle' }
   );
   assert(response?.status() === 200, `${platform}: index returned ${response?.status()}`);
@@ -318,6 +318,91 @@ async function inspectModal(caseName, config, modalId, setup) {
   }
 }
 
+async function inspectRewardFrames(caseName, config) {
+  const { context, page, pageErrors, failedLocal } = await openPage(config);
+  const loaded = new Set();
+  page.on('response', (response) => {
+    if (response.status() === 200 && response.url().includes('/assets/frames/')) loaded.add(response.url().split('/').pop());
+  });
+  try {
+    const source = await fs.readFile(path.join(root, 'app.js'), 'utf8');
+    const renderer = source.slice(source.indexOf('function avatarAssetUrl'), source.indexOf('function profileDraftFromCurrent'));
+    await page.addScriptTag({ content: `const escapeHtml = value => String(value).replace(/[&<>"']/g, '');\n${renderer}` });
+    await page.evaluate(() => {
+      document.querySelectorAll('.screen').forEach((el) => el.classList.toggle('active', el.classList.contains('client-home')));
+      const hero = document.querySelector('.spaceverse-home-hero');
+      const parent = hero.parentElement;
+      parent.replaceChildren(hero);
+      document.querySelector('#clientName').textContent = 'CREATOR';
+      renderAvatarInto(document.querySelector('#profileAvatar'), { profileFrame: 'creator-violet', avatarSource: 'preset_male' });
+      const gallery = document.createElement('div');
+      gallery.id = 'rewardFramesAcceptance';
+      gallery.style.cssText = 'display:grid;justify-items:center;gap:100px;padding:100px 0;color:#aa78e5;background:#10101a;';
+      const codes = ['halloween-pumpkin', 'infernal-warden', 'frost-tyrant', 'eclipse-sovereign', 'creator-violet'];
+      for (const code of codes) {
+        const item = document.createElement('div');
+        item.style.cssText = 'text-align:center;width:150px;';
+        item.innerHTML = `<div id="accept-${code}" style="position:relative;width:150px;height:150px;margin:0 0 65px;"></div><b>${code}</b>`;
+        gallery.append(item);
+        renderAvatarInto(item.firstElementChild, { profileFrame: code, avatarSource: 'preset_male' });
+      }
+      parent.append(gallery);
+    });
+    await page.waitForFunction(() => Array.from(document.images).every((image) => image.complete));
+    await page.waitForLoadState('networkidle');
+    await page.locator('#accept-creator-violet').scrollIntoViewIfNeeded();
+    await page.waitForFunction(() => document.querySelector('#accept-creator-violet .creator-dragon-ready'));
+    const snapshot = (time) => page.evaluate((at) => {
+      // Do not rewind the screen entrance animation along with the frame.
+      document.getAnimations().filter((animation) => animation.effect?.target?.closest?.('#rewardFramesAcceptance'))
+        .forEach((animation) => { animation.pause(); animation.currentTime = at; });
+      const host = document.querySelector('#accept-creator-violet');
+      const base = host.querySelector('.reward-frame-base');
+      const dragon = host.querySelector('.creator-dragon-orbit');
+      const origin = host.getBoundingClientRect();
+      const round = (n) => Math.round(n * 100) / 100;
+      const rect = (el) => { const r = el.getBoundingClientRect(); return { x: round(r.x - origin.x), y: round(r.y - origin.y), width: round(r.width), height: round(r.height) }; };
+      const canvas = dragon.querySelector('canvas');
+      const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+      let edgeAlpha = 0;
+      for (let i = 0; i < canvas.width; i++) for (const index of [i, (canvas.height - 1) * canvas.width + i, i * canvas.width, i * canvas.width + canvas.width - 1]) {
+        edgeAlpha = Math.max(edgeAlpha, pixels[index * 4 + 3]);
+      }
+      let hash = 0;
+      for (const byte of pixels) hash = (Math.imul(hash, 31) + byte) >>> 0;
+      return { base: rect(base), portrait: rect(host.querySelector('img')), orbit: rect(dragon), dragon: hash,
+        edgeAlpha, baseZ: Number(getComputedStyle(base).zIndex), dragonZ: Number(getComputedStyle(dragon).zIndex),
+        width: innerWidth, scrollWidth: document.documentElement.scrollWidth };
+    }, time);
+    const before = await snapshot(0);
+    await page.waitForTimeout(450); // Observe real canvas output across multiple RAF frames.
+    const after = await snapshot(4500);
+    await fs.writeFile(path.join(outDir, `${caseName}-reward-frame-geometry.json`), JSON.stringify({ before, after }, null, 2));
+    await page.screenshot({ path: path.join(outDir, `${caseName}-reward-frames-inspection.png`), fullPage: true });
+    assert(JSON.stringify(before.base) === JSON.stringify(after.base), `${caseName}: CREATOR plaque moved`);
+    assert(JSON.stringify(before.portrait) === JSON.stringify(after.portrait), `${caseName}: portrait moved`);
+    assert(before.dragon !== after.dragon, `${caseName}: diamond dragon does not orbit`);
+    assert(before.edgeAlpha === 0 && after.edgeAlpha === 0, `${caseName}: dragon clipped at canvas edge`);
+    assert(after.dragonZ > after.baseZ, `${caseName}: dragon must fly above the glass frame`);
+    assert(after.orbit.width > after.base.width * 1.3, `${caseName}: orbit must leave visible space outside the rim`);
+    assert(after.scrollWidth <= after.width, `${caseName}: frames cause horizontal overflow`);
+    assert(loaded.size >= 6, `${caseName}: frame artwork not loaded: ${JSON.stringify([...loaded])}`);
+    for (const time of [1500, 6000]) {
+      await snapshot(time);
+      await page.screenshot({ path: path.join(outDir, `${caseName}-reward-frames-${time}.png`), fullPage: true });
+    }
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const reduced = await page.locator('#accept-creator-violet .creator-dragon-orbit').evaluate((el) => getComputedStyle(el).animationName);
+    assert(reduced === 'none', `${caseName}: reduced motion still animates the dragon`);
+    await page.waitForFunction(() => startCreatorDragonAnimation.runtime.raf === 0
+      && getComputedStyle(document.querySelector('#accept-creator-violet canvas')).opacity === '0');
+    assert(await page.locator('#accept-creator-violet canvas').evaluate(el => getComputedStyle(el).opacity) === '0', `${caseName}: reduced motion canvas remains visible`);
+    assert(pageErrors.length === 0, `${caseName}: reward page errors: ${pageErrors.join(' | ')}`);
+    assert(failedLocal.length === 0, `${caseName}: reward asset requests failed`);
+    return { before, after, reduced, loaded: [...loaded] };
+  } finally { await context.close(); }
+}
+
 try {
   const cases = [
     { name: 'vk-ios', platform: 'vk', android: false, viewport: { width: 390, height: 844 } },
@@ -326,6 +411,7 @@ try {
   ];
 
   for (const config of cases) {
+    results[`${config.name}-reward-frames`] = await inspectRewardFrames(config.name, config);
     results[`${config.name}-league`] = await inspectScreen(config.name, config, 'league');
     results[`${config.name}-wheel`] = await inspectScreen(config.name, config, 'wheel');
     results[`${config.name}-qr`] = await inspectModal(config.name, config, 'qrModal', 'qr');
