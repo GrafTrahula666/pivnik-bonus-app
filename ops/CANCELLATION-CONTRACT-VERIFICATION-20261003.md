@@ -116,3 +116,24 @@ Loader adapters перечитывают реальные HTTP history endpoints
 Следующий небольшой этап — read-only диагностика доступности Selectel gateway
 с независимой сети и сравнение /healthz, /readyz, TLS и CORS. Не менять
 production-конфигурацию автоматически и не скрывать failed observation CI.
+
+## 2026-12-13 — PR-01: refresh verification branch (not a release)
+
+The original October results above are historical, not acceptance for the new refs. The verifier remains unchanged and is independent of the runtime PR stack. Refresh this test-only branch on main `a41467413845bcfbd7cd49c7707f08de7370b772` while keeping the original commit as a parent. No runtime, workflow, migration, dependencies, or patch-chain changes.
+
+New exact input refs (origin heads at the time of this refresh):
+
+- Client #189: `c151edf733f13f3db69e9ddc67748e38996d86fa` (Release Gate, VK parity and public startup observation completed successfully for this SHA).
+- Owner #187: `5e63678699d508fc29c2e164b32160d331ef97c1`.
+- Staff #188: `853c6528a1afad11d112209c71343eec62d2f097`.
+- #185 ancestor: `5eaa2fd4f809581b6de6184d2f86deb2d70ea0ef` (included in the candidate chain; not a fourth positional argument).
+
+```sh
+node scripts/verify-cancellation-contract.mjs \
+  c151edf733f13f3db69e9ddc67748e38996d86fa \
+  5e63678699d508fc29c2e164b32160d331ef97c1 \
+  853c6528a1afad11d112209c71343eec62d2f097 \
+  /path/to/chromium
+```
+
+Source inspection on the refreshed main confirmed unchanged extracted cancellation engine, quota, serializer, lock, auth and gateway sections versus the October base; current client source anchors and required table declarations exist. This is static evidence only. The dedicated verifier, full local regression, and independent PostgreSQL concurrency have NOT been executed on the refreshed combination; local checkout is unavailable (GitHub DNS). Do not count green #189 CI or general #191 CI as an execution of this manual verifier. Run it in an isolated checkout with pinned Git objects, installed dependencies and Playwright/Chromium before joint acceptance. #186 remains a separate SQL-only regression PR; this update does not replace or close it. No main merge or production deployment is authorized.
