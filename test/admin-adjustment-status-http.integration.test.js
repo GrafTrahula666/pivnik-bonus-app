@@ -41,6 +41,8 @@ async function fixture(t, { enabled = true, gateway = false, mainProfileProjecti
       assert.ok(schema); await db.exec(schema[0]);
     }
     // Only ownership columns read by getProfile; fixture DDL is not a migration.
+    // Current PERSONAL_FRAME_OWNERSHIP_SQL also reads VK identity rows; empty fixture table grants no identity.
+    await db.exec('CREATE TABLE user_identities(user_id BIGINT REFERENCES users(id), provider TEXT NOT NULL, provider_user_id TEXT NOT NULL)');
     await db.exec("CREATE TABLE user_frames(user_id BIGINT REFERENCES users(id), frame_id TEXT); CREATE TABLE reward_grants(user_id BIGINT REFERENCES users(id), source TEXT, achievement_code TEXT, created_at TIMESTAMPTZ); INSERT INTO wallets(user_id,balance) SELECT id,0 FROM users WHERE id<>20");
   }
   const profiles = [], ancillaryCalls = [];
