@@ -1,3 +1,11 @@
+## Cancellation UI confirmation (2026-12-13, Draft, not deployed)
+
+The existing staff/admin cancellation UI in `app.js` recognizes only a matching cancelled transaction, including strict `503 cancellation_committed` evidence from #187/#188. It keeps confirmed rows cancelled when secondary refresh fails and marks unavailable profile/quota data instead of inventing balances. Existing server-side money, actor, quota, replay and notification checks remain authoritative; `universal-server.js` continues to proxy the cancellation routes. Original #189 client tests and fixture browser script are preserved. Fresh CI and review are required; #506 has separate app.js changes and is not included.
+
+## 2026-12-13: staff cancellation committed response (#188, dependent Draft)
+
+The existing staff cancellation route in `server.js` retains the #185 acquisition/preflight handling and the #187 owner route. After a successful COMMIT or a matching saved replay, the staff response helper returns the existing success contract or `503 cancellation_committed` with `cancelled:true` and the saved transaction when ancillary profile/quota reads fail. The gateway in `universal-server.js` proxies this route to Express; no duplicate handler is introduced. Matching actor, reason, request key, shift/quota, SQL, wallet and notification rules are unchanged. Existing #188 HTTP and isolated SQL tests are preserved. Fresh CI and review are required; not deployed.
+
 ## 2026-11-09: Android Mazut renderer compatibility fallback (Draft, not deployed)
 
 The existing production Mazut on `main` can mount its stage and leave it
@@ -1714,6 +1722,11 @@ Treat this as the regression contract for any refactor:
 - **Staff cancellation quota / unlimited-bonus / suspicious-transaction alert
   thresholds** are enforced in `server.js`'s staff-transaction handlers, not
   the client.
+- **Cancellation response (draft #185 → #187):** the canonical Express owner
+  route reports `cancellation_committed` only after a confirmed COMMIT; a
+  response/profile failure must not roll back a committed transaction. Both
+  cancellation POST routes remain proxied by `universal-server.js`. No change
+  to monetary rules, request keys or staff limits. Not a release approval.
 - **VK client bundle never leaks a Railway or Vercel browser origin**, and
   never bundles the Telegram WebApp script
   (`test/vk-native-hosting-main-parity.test.js`, `scripts/build-vk-hosting.mjs`).
