@@ -21,7 +21,7 @@ const routes = {
 function fixture(kind, { failureAt, replay = false, quota = { active: true, remaining: 3, countFrom: 'fixture' } } = {}) {
   const calls = [], failure = new Error(`fixture ${failureAt}`);
   let handlers, connections = 0, releases = 0, mutations = 0, notifications = 0;
-  const tx = { id: '30', client_id: '20', cancelled_by: '10', cancel_reason: 'Fixture reason' };
+  const tx = { status: 'cancelled', id: '30', client_id: '20', cancelled_by: '10', cancel_reason: 'Fixture reason' };
   const profile = { id: '20', telegramId: 'fixture', balance: 100 };
   const client = {
     async query(sql) { calls.push(sql); if (failureAt === 'begin' && sql === 'BEGIN') throw failure; return { rows: [], rowCount: 0 }; },
@@ -81,12 +81,38 @@ test('cancellation: pool rejection reaches next for owner and staff before mutat
   }
 });
 
-test('staff cancellation: PIN/replay/profile preflight failures reach next without acquiring client', async () => {
-  for (const failureAt of ['staff-session', 'replay', 'profile']) {
-    const h = fixture('staff', { failureAt, replay: failureAt === 'profile' });
-    assert.deepEqual((await h.invoke()).errors, [h.failure]);
+test('staff cancellation: PIN/replay lookup preflight failures reach next without acquiring client', async () => {
+  for (const failureAt of ['staff-session', 'replay']) {
+    const h = fixture('staff', { failureAt }), result = await h.invoke();
+    assert.deepEqual(result.errors, [h.failure]); assert.deepEqual(result.replies, []);
     assert.equal(h.connections, 0); assert.equal(h.mutations, 0); assert.equal(h.notifications, 0);
   }
+});
+
+test('staff cancellation: profile failure on a matching saved replay confirms the reversal without another mutation', async () => {
+  const h = fixture('staff', { failureAt: 'profile', replay: true });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = await h.invoke();
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.replies.length, 1);
+    assert.equal(result.replies[0].status, 503);
+    assert.equal(result.replies[0].body.code, 'cancellation_committed');
+    assert.equal(result.replies[0].body.cancelled, true);
+    assert.equal(result.replies[0].body.transaction.id, '30');
+    assert.equal(result.replies[0].body.transaction.status, 'cancelled');
+    assert.equal(result.replies[0].body.transaction.cancelled_by, '10');
+    assert.equal(result.replies[0].body.transaction.cancel_reason, 'Fixture reason');
+    assert.doesNotMatch(JSON.stringify(result.replies), /fixture profile/);
+  }
+  for (const options of [{ id: '31' }, { body: { reason: 'Different reason' } }]) {
+    const result = await h.invoke(options);
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.replies[0].status, 409);
+    assert.equal(result.replies[0].body.cancelled, undefined);
+  }
+  assert.equal(h.connections, 0); assert.equal(h.releases, 0);
+  assert.equal(h.mutations, 0); assert.equal(h.notifications, 0);
+  assert.ok(!h.calls.includes('COMMIT')); assert.ok(!h.calls.includes('ROLLBACK'));
 });
 
 test('cancellation: BEGIN and cancellation errors retain rollback/release and conflict response', async () => {
