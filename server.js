@@ -1,3 +1,4 @@
+import { getLeagueSeasons } from './league-seasons.js';
 import { registerWalletRoutes } from './routes/wallet.js';
 import { createSpaceverseCustomerHttp } from './routes/spaceverse-customer.js';
 import { createSpaceversePosHttp } from './routes/spaceverse-pos.js';
@@ -13,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import helmet from 'helmet';
 import pg from 'pg';
-import { GOLD_BARS_FRAME, GRANTABLE_FRAMES, GRANTABLE_FRAME_CODES, giftedFrameChoices, PERSONAL_FRAME_OWNERSHIP_SQL } from './personal-profile-frames.js';
+import { GOLD_BARS_FRAME, REWARD_FRAMES, CREATOR_FRAME, isCreatorFrameOwner, selectedRewardFrame, OWNER_FRAME_REPAIR_SQL, FRAME_OWNER_IDENTITY_SQL, GRANTABLE_FRAMES, GRANTABLE_FRAME_CODES, giftedFrameChoices, PERSONAL_FRAME_OWNERSHIP_SQL } from './personal-profile-frames.js';
 import {
   BUSINESS_RUNTIME_CONFIG_SQL,
   onRuntimeConfig,
@@ -37,6 +38,7 @@ import {
   syncUserAchievements
 } from './achievements.js';
 import {
+  PIVNIK_PLATFORM_FRAME_ANCESTORS,
   effectiveRoleForAuthenticatedIdentity,
   normalizeRequestKey,
   signSession as signCoreSession,
@@ -112,10 +114,15 @@ app.use((req, res, next) => {
 });
 app.use('/assets', express.static(path.join(__dirname, 'assets'), { maxAge: '1h' }));
 
-// Standalone minigame, served as a static page. Not linked from the app shell,
-// the wheel or bonuses — no API/auth wiring, just the page and its images.
-app.use('/run', express.static(path.join(__dirname, 'minigames', 'pivnik-run'), { maxAge: '1h' }));
-
+// Allow the Run frame in Lab and in the same Mini App hosts as its parent.
+app.use('/run', express.static(path.join(__dirname, 'minigames', 'pivnik-run'), {
+  maxAge: '1h',
+  setHeaders(res, file) {
+    if (path.basename(file) !== 'index.html' || res.req.query?.lab !== '1') return;
+    res.removeHeader('x-frame-options');
+    res.setHeader('content-security-policy', `frame-ancestors 'self' ${PIVNIK_PLATFORM_FRAME_ANCESTORS}`);
+  }
+}));
 
 const PERSONAL_QR_PREFIX = 'PIVNIK:';
 const SUSPICIOUS_THRESHOLD_CENTS = 300_000;
@@ -246,6 +253,8 @@ const OWNER_FRAME_CATALOG = Object.freeze([
   { code: 'none', title: 'Без рамки' },
   { code: 'money', title: 'Долларовая рамка' },
   GOLD_BARS_FRAME,
+  ...REWARD_FRAMES,
+  CREATOR_FRAME,
   { code: 'fire', title: 'Огненная рамка' },
   { code: 'diamond', title: 'Алмазная рамка' },
   { code: 'beer-mugs', title: 'Пивные кружки' },
@@ -261,6 +270,9 @@ const OWNER_FRAME_CATALOG = Object.freeze([
 const OWNER_FRAME_CODES = new Set(OWNER_FRAME_CATALOG.map((frame) => frame.code));
 
 function profileFrameFromRow(row) {
+  if (String(row?.profile_frame || row?.profileFrame || '') === CREATOR_FRAME.code) {
+    return isCreatorFrameOwner(row, ownerTelegramId, ownerVkId) ? CREATOR_FRAME.code : 'none';
+  }
   if (isIceCream69ARow(row)) return 'icecream69a';
   if (isOwnerRow(row)) {
     const selectedFrame = String(row?.profile_frame || row?.profileFrame || '');
@@ -269,6 +281,7 @@ function profileFrameFromRow(row) {
   if (isAnnaRow(row) || String(row?.profile_frame || row?.profileFrame || '') === 'anna') return 'anna';
   if (row?.role === 'viewer') return 'fire';
   const storedFrame = String(row?.profile_frame || '');
+  if (selectedRewardFrame(row)) return selectedRewardFrame(row);
   if (storedFrame === 'gold-bars') return 'gold-bars';
   if (storedFrame === 'olesya') return 'olesya';
   if (storedFrame === 'vladislav') return 'vladislav';
@@ -307,12 +320,14 @@ function achievementsFromRow(row) {
 
 function availableFramesFromRow(row) {
   if (isIceCream69ARow(row)) return [{ code: 'icecream69a', title: 'Персональная рамка 🔞 😈' }];
-  if (isOwnerRow(row)) return OWNER_FRAME_CATALOG.map((frame) => ({ ...frame }));
+  if (isOwnerRow(row)) return OWNER_FRAME_CATALOG.map((frame) => ({ ...frame }))
+    .filter((frame) => frame.code !== CREATOR_FRAME.code || isCreatorFrameOwner(row, ownerTelegramId, ownerVkId));
   if (isAnnaRow(row)) return [{ code: 'anna', title: 'Персональная рамка Анны' }];
   if (String(row?.profile_frame || '') === 'olesya') return [{ code: 'olesya', title: 'Рамка из множества сердечек' }];
   if (String(row?.profile_frame || '') === 'vladislav') return [{ code: 'vladislav', title: 'Рамка из 12 пульсирующих какашек' }];
   if (row?.role === 'viewer') return [{ code: 'fire', title: 'Огненная рамка' }];
   const frames = [{ code: 'none', title: 'Без рамки' }, ...giftedFrameChoices(row)];
+  if (isCreatorFrameOwner(row, ownerTelegramId, ownerVkId)) frames.push({ ...CREATOR_FRAME });
   if (row?.owns_diamond_frame || String(row?.profile_frame || '') === 'diamond') frames.push({ code: 'diamond', title: 'Алмазная рамка' });
   return frames;
 }
@@ -1023,7 +1038,7 @@ async function initDatabase() {
     }
     if (ownerTelegramId) {
       await client.query(
-        "UPDATE users SET unlimited_bonus = TRUE, profile_frame = CASE WHEN profile_frame = 'gold-bars' THEN profile_frame ELSE 'money' END, updated_at = NOW() WHERE telegram_id::text = $1",
+        `UPDATE users SET unlimited_bonus = TRUE, profile_frame = ${OWNER_FRAME_REPAIR_SQL}, updated_at = NOW() WHERE telegram_id::text = $1`,
         [ownerTelegramId]
       );
     }
@@ -1710,7 +1725,7 @@ app.post('/api/auth', async (req, res, next) => {
       );
       if (role === 'admin') {
         await client.query(
-          "UPDATE users SET unlimited_bonus = TRUE, profile_frame = CASE WHEN profile_frame = 'gold-bars' THEN profile_frame ELSE 'money' END, updated_at = NOW() WHERE id = $1",
+          `UPDATE users SET unlimited_bonus = TRUE, profile_frame = ${OWNER_FRAME_REPAIR_SQL}, updated_at = NOW() WHERE id = $1`,
           [userId]
         );
       }
@@ -1961,11 +1976,20 @@ app.get('/api/me/transactions', authRequired, async (req, res, next) => {
   }
 });
 
+app.get('/api/leaderboard/seasons', authRequired, async (req, res, next) => {
+  if (!req.user.termsAccepted) return res.status(428).json({ error: 'Сначала примите правила программы.' });
+  try {
+    res.json(await getLeagueSeasons(pool, req.user.id, profileFrameFromRow));
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.get('/api/leaderboard/monthly', authRequired, async (req, res, next) => {
   try {
     const ranked = await pool.query(
       `WITH totals AS (
-         SELECT u.id, u.first_name, u.last_name, u.photo_url, u.avatar_source, u.avatar_key, u.profile_frame, u.role, u.telegram_id,
+         SELECT u.id, u.first_name, u.last_name, u.photo_url, u.avatar_source, u.avatar_key, u.profile_frame, u.role, u.telegram_id, ${FRAME_OWNER_IDENTITY_SQL},
                 u.show_name, u.show_avatar, u.show_leaderboard_amount,
                 COALESCE(SUM(t.cash_paid_cents), 0)::bigint AS spend_cents
          FROM users u
@@ -2052,6 +2076,15 @@ app.get('/api/shop/contact', authRequired, async (_req, res, next) => {
     }
     res.json({ ownerName: 'Кирилл', ownerUsername: username || null });
   } catch (error) { next(error); }
+});
+
+app.get('/api/lab/chess', authRequired, async (_req, res) => {
+  const url = 'https://ruslanych-ai-production.up.railway.app/';
+  try {
+    const response = await fetch(url, { method: 'HEAD', redirect: 'error', signal: AbortSignal.timeout(4000) });
+    if (response.ok && response.headers.get('content-type')?.startsWith('text/html')) return res.json({ url });
+  } catch (_) {}
+  res.status(503).json({ error: 'Шахматы временно недоступны.' });
 });
 
 app.post('/api/shop/inquiries', authRequired, async (req, res, next) => {

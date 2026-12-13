@@ -1,8 +1,237 @@
+## 2026-11-09: Android Mazut renderer compatibility fallback (Draft, not deployed)
+
+The existing production Mazut on `main` can mount its stage and leave it
+transparent when Android WebGL is present but its shader compilation/link or
+framebuffer allocation fails: `createRenderer()` threw into the outer
+`enableMazutHome()` warning handler with no canvas fallback. It also relied
+on `MediaQueryList.addEventListener` and unguarded observer constructors,
+which are absent on some older WebViews. Root cause on any specific phone
+remains unconfirmed without device logs.
+
+`assets/home-mazut/fluid.js` now switches to the existing CPU/2D liquid
+renderer upon WebGL initialization or framebuffer failure, allocating a fresh
+canvas when WebGL already owns the old one. The ink overlay is rebound to
+that new canvas. A WebGL context-loss event also activates 2D instead of
+leaving the old canvas transparent. Missing MediaQueryList modern listeners,
+ResizeObserver or IntersectionObserver no longer abort initialization.
+A static dark liquid silhouette is the last fallback only when both graphics
+contexts are unavailable. Android-only CPU fallback limits offscreen width to
+260/300/340 px for LOW/balanced/HIGH, throttles software paints to at most
+roughly 18 fps, and further reduces backing resolution if sustained paints
+exceed 24 ms. **The existing iOS and desktop budgets are byte-for-byte
+preserved in the policy**, and the normal Android GPU render loop and fluid
+physics, shader, viscosity `1.265`, status, QR, bonuses, navigation and server
+routes remain unchanged. The new pure `getMazutSoftwareBudget` is covered
+by separate explicit Android/iOS policy assertions.
+
+The existing Telegram/VK Lab smoke injects a broken Android GPU shader and
+legacy MediaQueryList implementation, then asserts the actual 2D canvas
+contains painted pixels; HIGH Android must still use WebGL. Cache-versioned
+assets ensure old WebView copies do not mask a subsequent approved release.
+Full CI and **physical Android tests** are required before merge/deploy.
+
+## Mazut idle circulation and touch region (2026-11-09)
+
+The Mazut simulation applies a low-frequency circulation when the user is
+idle, using the existing physics step, viscosity, touch strength and paint
+budgets. The gesture region starts at the top of the stage and keeps the
+side gutters and lower controls available. With motion enabled, the live
+Mazut home temporarily disables Telegram's vertical minimization gesture
+inside the app on SDK 7.7+. It restores the prior enabled state on leaving
+home, opening a modal or pausing interaction. The Telegram header still
+handles its native gesture. VK uses the same touch region without calling
+Telegram APIs. The browser smoke checks canvas motion, downward touch
+capture near the top, and the Telegram gesture settings around QR and Lab.
+
+## 2026-11-08: Mazut home mobile layout correction (dependent Draft)
+
+The approved Mazut home relocates the original `#heroQrButton`, profile
+and live loyalty controls without replacing their handlers. When active, the
+old business, league and wheel home cards must be visually hidden while
+remaining in the DOM for legacy access/recovery. The QR action now fills its
+half of the Mazut dock instead of retaining the old home-hero icon's tiny
+width and height. The existing Lab action shares the same grid geometry.
+`scripts/pivnik-lab-browser-smoke.mjs` checks these outcomes on the
+existing Telegram/VK fixtures at 320, 390, 430 and 1280 px.
+This change does not alter the older home when Mazut is disabled, and does
+not touch any backend, auth, QR payload/handler, money, persistence,
+Android kiosk, runtime patch or production deployment.
+The V20.6 `styles.css` shell pseudo-layers intentionally restore the old
+SPACEVERSE cloud-city background, even when Mazut is mounted. While
+`.mazut-home.active` is visible only, `assets/home-mazut/home.css` sets
+the html/body/shell/topbar/main/home background to the existing stone
+`#dad6ce` and hides both legacy shell pseudo-layers. Other screens and
+the classic fallback retain their styling. The browser smoke checks actual
+computed background colors, images and pseudo-layer visibility on both
+Telegram and VK fixture viewports.
+
+## 2026-11-08: Android motion quality (review branch, not deployed)
+
+The existing client app bootstrap now prefers Telegram Android's LOW/AVERAGE/HIGH
+performance class, then falls back to conservative browser memory/core hints.
+Unknown Android devices use balanced effects, confirmed low-end devices and the
+explicit `?lite=1` mode retain the existing reduced-motion/blur fallback.
+Android HIGH restores CSS animations and glass effects; iOS and the user system
+`prefers-reduced-motion` setting are unchanged. This is UI-only; no loyalty,
+identity, QR, wheel, API, staff, database, kiosk or patch-chain changes.
+`test/android-motion-performance.test.js` checks the production bootstrap and
+CSS boundaries. Device/Telegram/VK visual and performance validation remains a
+separate release acceptance step.
+
+## 2026-11-08: Mazut adaptive rendering (dependent Draft; not deployed)
+
+`assets/home-mazut/fluid.js` keeps the approved WebGL liquid shader on HIGH
+devices and adjusts particle spacing, physics step, display-pixel budget and paint
+frequency on balanced/low Android. Telegram's declared performance tier has
+priority; until the Android client quality bootstrap arrives, conservative
+browser hints and a balanced fallback are used. Explicit lite mode always
+selects low quality, while system reduced motion still stops animation.
+All tiers use the viscosity coefficient `1.265` for velocity damping and
+momentum exchange between nearby particles.
+`assets/home-mazut/ink.js` preserves the existing covered-text hysteresis,
+but limits sample frequency and short-circuits fully covered samples. Media,
+index and module cache versions are updated to prevent stale client mixtures.
+`test/mazut-performance.test.js` validates real exported quality policy and
+ink semantics. No shader appearance constants, server odds, bonus, identity,
+database, release keys, kiosk or runtime patch-chain are touched. The change
+is intended only after its parent Lab PR and separate Android bootstrap PR
+have passed review. Native device FPS, heat and memory tests remain mandatory.
+
+## PIVNIK home and SpaceVerse Lab (2026-11-08)
+
+The Mazut home uses the existing profile, balance, beer progress and QR nodes.
+Its Lab button opens the five projectors in the current client. The guide is
+available from the Lab header. The reveal uses CSS; no entry video is shipped.
+Lab navigation keeps the parent client session. Browser Back and the Telegram
+BackButton close nested windows before returning home. PLAYGROUND embeds the
+existing same-origin Run and opens Ruslanych AI in a separate game frame. The
+authenticated `GET /api/lab/chess` uses the existing gateway proxy and returns
+the fixed HTTPS destination after a bounded availability check. PIVNIK
+credentials stay out of the external frame URL. Wheel rules, history and prize
+handling continue through the existing wheel UI and endpoints.
+
+PANTHEON opens the current League and achievement catalog. The earlier
+`feat/league-season-champions-20261003` archive is exposed by the same
+`getLeagueSeasons` module in both servers, with auth and accepted rules.
+Existing monthly ranking and achievement APIs are preserved. SHOP shows only
+the future assortment notice. Business and Partner use the existing
+authenticated inquiry endpoint and display confirmation after receiving a
+persisted inquiry ID. No schema, bonus rules, POS, Android or startup patch
+changes are required.
+
+`scripts/pivnik-lab-browser-smoke.mjs` exercises the materialized Telegram
+client and VK bundle with fixture APIs. `test/league-seasons.test.js`
+checks the historical query in PGlite and both HTTP bindings.
+
+## Temporary white-gold restoration (2026-11-05, review branch)
+
+`app.js:applyDesign` ignores the stale published Halloween skin without changing
+stored settings, copy or visibility. Existing cloud-city and white-gold CSS are
+canonical again. The Run/wheel two-column row is season-independent on both
+platforms; existing IDs and handlers remain. Shared index, loader override and
+VK builder use the existing sky-city boot image. No data, access, money, wheel
+probability or startup-patch changes. The existing Run link still targets `/run/`; the VK builder copies the existing
+standalone game there and strips its Telegram SDK include. Anonymous play is
+unchanged; the existing Telegram-only game leaderboard policy is not expanded.
+
+## 2026-11-03: Tenant-scoped loyalty managed settings (integrated Draft)
+
+`admin-platform/server/writes.ts` returns `source:not_configured`, `null` for missing
+loyalty settings and an empty level list instead of fabricating 0%. Explicitly
+stored zero remains a real configured zero. The PIVNIK legacy ladder is permitted
+only for the exact PIVNIK company/venue with a non-null legacy bar mapping,
+never for a sibling venue or another tenant. Mutations reject absent, blank,
+boolean, array or object forms for required monetary and tier numeric values.
+`ProductionManagers.tsx` exposes missing values as unconfigured and blocks
+saving an incomplete loyalty configuration. Isolated PGlite and native PG16
+regressions enforce tenant isolation; the new workflow is PR-only and uses
+disposable PostgreSQL with no live secrets. No migrations, runtime flags,
+bonus transactions or existing PIVNIK money semantics are changed.
+Source: CHAT10 item 91 / PR #333; combined integration remains Draft,
+not deployed and not enabled for independent commercial tenants.
+
+## 2026-11-01: CHAT 09 verified POS customer cohorts (Draft; not deployed)
+
+An additive `admin-platform/server/customer-cohorts.ts` reads **only**
+confirmed `pos_customer_links` joined to the **same** bound store's SELL
+documents with a single fiscal print and active unmerged user. No PII or
+client IDs leave the aggregate. No payment/time/phone matching. An explicit
+company/venue store binding and successful sync precede the query. Its fields
+distinguish first *observed* purchase in-period, purchases with earlier
+*observed* verified store history, and 2+ verified sales in the same period.
+Categories overlap: first-observed and repeat-within-period MUST NOT be added.
+Since historical purchase coverage is unproven, genuinely new customers stay
+`newCustomers:null` (unknown != zero). Current `all/app` metrics are
+unchanged; this is not an app activity/DAU/visits metric. No production change,
+migration, secret, additional permission or API route; isolated PostgreSQL/WASM
+tests exercise the semantics. PRs #332/#344/#348 share the scoped adapter and
+must be reconciled by CHAT 01 before integration.
+
+## 2026-11-01: CHAT 09 receipt-verified product ranking (Draft; not deployed)
+
+`pos/receipt-ranking.js` is an **independent** optional projection from already
+authorized Evotor store documents. Only single-fiscal-print SELL/PAYBACK documents
+with a valid receipt identifier, unsplit `linkable` evidence, stable product ID,
+positive quantity and fully reconciled position cents are ranked. Unverified,
+split, incomplete and free-text product positions are excluded, with explicit
+coverage counts. A missing verified receipt is **not** interpreted as zero.
+Refunds subtract from product net in signed BigInt minor units; grouping requires
+stable product ID plus name and measure. The old `all.products` field remains
+unchanged to preserve inventory/operations functionality.
+
+Normalized Evotor snapshots contain **no authoritative category ID**. The new
+`receiptRanking.categories` is `available:false` with `items:null`, not guessed
+from a name. Reports only read the exact bound store and date range; no cross-
+company/venue ranking or new permissions are invented. `getEvotorReport`
+exposes the additive ranking only after the existing store-binding/sync checks
+and `null` before availability. Root node tests and PGlite tenant-scope
+regression are added; no new endpoints/migrations/production data writes.
+
+## 2026-11-01: CHAT 09 shared chart aggregate envelope (Draft; not deployed)
+
+The new additive `admin-platform/server/time-series.ts` builds a single versioned
+hour/day contract after existing scoped readers authorize a venue. It preserves
+signed decimal-string minor units, explicit source/metric/company/venue, fixed
+Europe/Moscow grouping, and `hours:null` when that aggregate was not requested.
+The fiscal Evotor POS `net_cash` and the PIVNIK loyalty `tracked_cash` remain
+separate sources and MUST NOT be summed together. POS currency remains unknown
+rather than guessed; the envelope states `read_model_only`, not provider completeness.
+Existing `days`/`hours`/`trend`/`hourly` response fields and UI behavior remain
+unchanged; the new contract is additive. The legacy dashboard day expression now
+uses Europe/Moscow regardless of optional hourly projection, matching its hour
+expression. Pure tests cover negatives, >2^53 cents, null/empty and malformed/
+duplicate buckets; Evotor PostgreSQL/WASM regression covers scoped data.
+No new API route, data migration, billing, secrets or live consumer.
+
 ## 2026-11-01: seasonal Halloween raffle/ticket retirement (draft; no production migration)
 
 The seasonal 'Night of Cauldrons' draw, tickets, friend-invite bonuses, purchase/refund hooks and live prize issuance are being removed from the active runtimes. The ordinary wheel retains its approved regular bonus/beer probabilities; archive wheel-spins keep their original code for safe read-only display. The Halloween cosmetic theme is not the raffle and remains separately controlled. Historical SQL migrations 011 and 015 remain on disk and existing DB rows are NOT deleted; no rollback/drop SQL is run. Existing money/bonus and transaction semantics are unchanged. The release must pass double materialization, tests, package audit, VK browser smoke and production rollout review before merge/deploy.
 
 # Module map and "do not break" list
+
+## Animated reward frames and private CREATOR (2026-10-30)
+
+`personal-profile-frames.js` defines four giftable reward frames and the private
+`creator-violet` frame. Existing Business rewards/grant/revoke routes and CRM UI
+reuse `GRANTABLE_FRAMES` and `user_frames`; CREATOR is excluded from that catalog.
+Both root servers resolve the same reward codes and expose CREATOR only for the
+configured `OWNER_TELEGRAM_ID` or database-verified `OWNER_VK_ID`, not an arbitrary admin role or username. Shared
+`OWNER_FRAME_REPAIR_SQL` preserves these selections during startup/auth repair.
+`app.js` renders fixed art plus independent light/particle layers; only the
+separate half-circle diamond dragon orbits the stationary CREATOR plaque.
+As of the 2026-11-05 review branch, `creatorDragonPoint` bends a shared polar
+triangle mesh of the original PNG. Negative 18s orbit keeps head ahead of neck;
+2.8s travelling radial waves run head-to-tail. One 576px buffer (384px texture plus transparent rotation guards) is shared by
+visible portraits/previews at 30fps; disconnected/hidden portraits are skipped,
+page visibility suspends RAF and reduced-motion retains the static PNG.
+Canvas failure keeps the same static artwork. The dragon layer sits above the
+glass (z-index 6) and its plane is expanded by six percentage points beyond
+the previous orbit, including picker previews, so it flies just outside the rim.
+No frame entitlement/grant changes.
+`styles.css` respects reduced motion; `assets/frames` is included by the existing
+VK bundle asset copy. No startup patch, schema or automatic gift distribution.
+Regression: `test/reward-profile-frames.test.js`, `test/personal-profile-frames.test.js`.
+Release evidence and usage: `ops/REWARD-PROFILE-FRAMES-20261030.md`.
 
 ## Evotor durable store binding (2026-10-26, UNMOUNTED)
 
@@ -216,6 +445,106 @@ not_provisioned and unpublished. Core SQL supports the existing minimal
 customer/auth/wallet contracts, not the complete legacy runtime or financial
 operations. Runbook: `ops/SPACEVERSE-EMPTY-DATABASE-RUNBOOK.md`.
 
+## Manual CRM contacts — CHAT 03 / item 24, DEFAULT-OFF POST draft (2026-11-01)
+
+`crm-manual-contact-create.js` writes only separate owner-entered contact
+records to a **dedicated prepared tenant DB**, never authenticated `users`,
+`user_identities`, `wallets`, guest bonuses or legacy PIVNIK identities.
+Do not use provider-authenticated `customer-provisioning.js` for manually
+entered phone/email. The **explicit-only**, NOT startup-mounted
+`admin-platform/tenant-migrations/002_manual_crm_contacts.sql` must be
+reviewed and applied to the exact tenant target before enabling this feature;
+no production migration has been performed.
+
+New `POST /api/admin/onboarding/drafts/:draftId/crm/contacts` in
+`admin-platform/server/router.ts` is default-off behind
+`ADMIN_ENABLE_TENANT_CRM_CONTACT_CREATE=false`, plus existing Admin writes
+and onboarding draft switches. It requires signed Admin session,
+Origin/CSRF, per-actor/IP rate limiting, no URL/query-supplied tenant scope,
+strict pure contact validation **before** tenant DB resolution and an existing
+prepared owner-scoped draft. `tenant-crm-contact-owner-gate.ts` locks
+active account/session, canonical draft and current owner or explicit owner
+invite while `tenant-crm-contact-create.ts` verifies the exact tenant
+binding and calls the existing actor-bound transactional idempotent writer.
+A scoped metadata Admin audit is committed after target write confirmation.
+The target contact/request-ledger transaction is atomic; the two DB commits
+are not. If metadata audit/response fails after target commit, retry the SAME
+UUIDv4 request key for replay and audit recovery. The permission gate already
+locks the canonical draft `FOR UPDATE` for the full metadata transaction.
+After confirming the target ledger result, it now checks existing scoped
+`admin_audit_log` records for the same actor/venue/requestKey under this lock.
+An exact replay adds no second audit event; a mismatched recorded contact,
+entity type or safety metadata fails closed. This is **serialized replay audit
+deduplication within the canonical draft**, NOT a distributed transaction,
+database-wide unique constraint, cleanup of historical duplicates or a proof
+of active venue. Explicit review is still required before production use.
+The HTTP endpoint is **not enabled or deployed** in any production environment.
+
+Signed HTTP tests cover owner, invited manager denial, cross-company
+isolation, CSRF/Origin, malformed scope, replay, rate limiting, duplicate
+channels and audit recovery. Native PG16 CI now exercises both the concurrent
+tenant writer and actual signed Admin HTTP on three isolated test databases.
+
+The separate `TenantCrmContactCreate.tsx` form is mounted only within a
+prepared, confirmed-owner draft in `VenueOnboarding.tsx` when the independent
+`tenantCrmContactCreate` capability is TRUE; managers and unconfirmed roles
+see no create control. Its request UUIDv4 is reused on uncertain responses and
+its disabled inputs prevent modifying a potentially committed request;
+success explicitly says the manual contact is NOT an app identity/wallet.
+Neither the read-only legacy customer list nor CHAT03 #23 directory is changed.
+Responsive CSS is scoped to this form; no fabricated metrics or statuses.
+
+An isolated `playwright.crm-contact.config.ts` and
+`e2e/tenant-crm-contact.spec.ts` run the **built real Admin panel** in
+Chromium desktop/mobile on a disposable loopback onboarding fixture.
+The feature is enabled **only** in that explicit test process through
+`SPACEVERSE_E2E_CRM_CONTACTS=true`; the browser's manual contact POST
+responses are synthetic and intercepted. Real signed HTTP owner/scope/CSRF
+and PostgreSQL 16 remain independently covered by the native workflow.
+Browser checks prove synthetic SUPER_ADMIN and VENUE_ADMIN owner form
+visibility, request payload/CSRF, 503→429→success retry with the same UUID
+and no mobile overflow. The isolated fixture also demonstrates that an
+uninvited trusted director cannot read another owner's draft; after a real
+scoped **synthetic** manager invitation is recorded in disposable metadata,
+the manager can open/edit that draft but cannot see the create-contact form
+or use its signed Admin POST. Both viewport checks use actual Chromium.
+None of this proves production tenant permissions or live activation.
+
+The form now persists a **request UUIDv4, random nonce and salted SHA-256
+fingerprint only** in same-origin browser localStorage, separately keyed by
+the exact actor and draft. It does not persist names, phone or email. Before
+the first POST, storing and rereading that checkpoint must succeed; corrupted
+or inaccessible storage blocks new submission. On browser reload/reopen,
+the form requires re-entering identical normalized contact fields; differing
+input cannot consume the saved UUID or create another contact. Once matched,
+the same UUID is retried through uncertain HTTP responses (also 401/429).
+Confirmed success or definitive initial rejection removes the checkpoint.
+React unit tests and built desktop/mobile Playwright cover the reload,
+mismatch/no-network, retry and storage-corruption controls. These browser
+checks use intercepted contact writes; native PostgreSQL signed HTTP is
+independently tested. Clearing browser storage externally or concurrent tabs
+cannot be treated as an exactly-once guarantee: the server request ledger and
+per-venue contact uniqueness remain essential.
+
+Read-only manual migration preflight is defined in
+`admin-platform/server/tenant-crm-manual-migration-preflight.ts`. It checks
+the exact expected database name, public schema, 017–019 prerequisites,
+prepared runtime/manifest/company/venue binding and absence of already/partially
+applied 002 tables. It issues only SELECT statements and returns
+`review_required` with `approvalGranted:false`; it never connects to a
+database, resolves credentials, applies SQL or enables a feature. Fixture
+tests confirm fail-closed mismatches. Operator runbook:
+`ops/CHAT03-MANUAL-CRM-MIGRATION-002-RUNBOOK.md`. This does NOT establish
+real company ownership or target isolation by itself: a separately verified
+Admin grant/manifest and the protected target registry are mandatory.
+
+Still pending: **actual** manual migration review/owner approval and
+explicit application to a confirmed tenant target, live owner permissions
+and E2E authorization, global two-database audit policy, safe handling if
+browser storage is externally erased, and CHAT01 coordinator integration.
+This Draft form does NOT prove commercial readiness. Never merge, activate
+or deploy automatically.
+
 ## Owner network search (2026-10-19, existing default-off workflow gate)
 
 `GET /api/admin/onboarding/venues` accepts optional `q` (up to 100 characters,
@@ -353,6 +682,15 @@ capability inside the existing `VenueOnboarding`; it does not activate a venue.
 `playwright.tenant-crm.config.ts` exercises the built App and real frozen registry
 on three dedicated local native PostgreSQL targets, including disabled mode.
 The directory/UI was merged in #285 after the read diagnostic #284.
+
+CHAT 03, task 23 isolated draft: the **prepared tenant-only** directory now accepts
+server-validated `sort=id|name|username`, `direction=asc|desc`, and
+`wallet=all|present|missing`. The verified binding/ownership join filters
+before count and 1..100-row server pagination; SQL orders before LIMIT with
+stable customer ID ties, then returns the selected order. Client validates
+scope and echoed filters, clears stale selections and resets page on changes.
+The default-off onboarding boundary and legacy PIVNIK guard are unchanged.
+This does NOT activate third-party main CRM or license/Market access.
 The readiness slice #286 adds GET
 `.../crm/readiness` with the same read/access/audit boundary. It uses a real
 scoped DB count and the existing encrypted POS projection; saved provider
@@ -440,6 +778,8 @@ save the UI opens the tracked list. Refresh stays at 120 seconds; sync quality
 and warnings remain visible, with detailed watermarks in a disclosure. This is a
 UI-only view: no second counter, migration, provider write or importer change.
 
+The owner action **«Изменить остаток»** uses the existing audited `count` baseline to replace a negative or stale calculated value with the owner's chosen nonnegative actual liters (including zero). The previous receipts and journal remain unchanged, and future sales still deduct from the new baseline. The count form prefills a nonnegative current balance, leaves negative balances blank for explicit correction, and provides a default human-readable audit note. It never sends product quantity to Evotor. The existing server write flag, owner authorization, and confirmation gates remain unchanged. Browser regression: `admin-platform/e2e/beer-inventory.spec.ts`.
+
 ### Evotor stock intake safety (2026-10-25)
 
 PR #309 introduced the intake screen; #310 changed it to the existing cloud
@@ -501,7 +841,13 @@ logo is stationary in the upper-right corner.
 
 `phaseC/SalesDashboard.tsx` adds inclusive `from`/`to` controls to the existing
 POS read endpoint. `cash-period.ts` follows its existing 1–366-day/Moscow
-contract. `CashDashboard.tsx` switches the existing `summary.hours` and
+contract. POS period URL parsing in `server/evotor-read.ts:evotorPeriod`
+rejects mixed `days/date/from/to` modes or duplicated keys with HTTP 400,
+matching the already strict app-operations parser; normal inclusive dates,
+presets and unrelated authorized query keys retain their semantics.
+`SalesDashboard.tsx` clears a stale form error when a valid preset/day
+replaces a draft invalid range, so the visible state matches the applied
+API query. `CashDashboard.tsx` switches the existing `summary.hours` and
 `summary.days` projections without changing totals, products, comparison,
 permissions, monetary logic or API contracts. Arbitrary-day and preset controls
 remain. `pages/Dashboard.tsx` initially shows four demo KPIs and keeps all twelve
@@ -512,6 +858,48 @@ Browser coverage: `e2e/owner-design.spec.ts`, custom interval coverage in
 `playwright.evotor.config.ts` on desktop/mobile with synthetic fixture data.
 Release evidence and the separately discovered dependency blocker are recorded
 in `ops/SPACEVERSE-OWNER-DESIGN-20261025.md`. No root runtime route changes.
+
+### CHAT 08 · owner KPI hierarchy (2026-11-01, Draft #343)
+
+The `ProductionDashboard.tsx` operations-ledger mode originally used four primary **period**
+KPI cards; the 2026-11-04 owner-approved corrective Draft branch
+`spaceverse/fix-app-dashboard-client-kpis-20261104` restores six owner-facing
+period indicators: tracked ledger amount (not POS revenue), purchase records,
+completed ledger operation count (not the same as purchase records), unique
+clients with completed operations, newly registered clients (by `users.created_at`,
+**not** installations or first-ever purchases), and mean purchase-record amount.
+Seven other indicators, including total customers / bonus-balance snapshots and
+unavailable visits, remain reachable through native `details`. This change
+only reorders existing response fields and does not alter query, accounting,
+client identity, authorization, data or route contracts.
+Previous-period deltas are only shown for known values with a nonzero baseline.
+Their direction is explicit in text (+ or −); an unchanged metric renders 0%
+without a misleading upward arrow. This is cosmetic only: prior/current
+metric values and API contracts do not change.
+
+`CashDashboard.tsx` uses four primary **POS** cards in both all/app modes:
+net revenue (SELL less PAYBACK), confirmed SELL receipts (null stays unavailable),
+known PIVNIK-linked buyers (app cohort, **not** all unique anonymous customers),
+and average sale receipt. The document operation count and app repeat-purchase
+details remain reachable under `details`; the existing full calculation
+disclosure stays intact. Cash comparison is still opt-in via `CashComparison`,
+so the main dashboard never triggers a second POS history read just to show a
+delta. When the owner enables comparison, the already-fetched previous POS
+report feeds **BigInt-safe % changes directly onto the primary KPI cards**,
+without another network request. Comparisons stay unknown for missing numbers,
+a zero baseline stays explicitly uncomparable, and stale/error or disabled
+comparison clears the change labels. The source/period and stale/error states
+remain unchanged. Responsive layout: four columns desktop and two on narrow
+touch screens.
+
+Only UI, CSS, unit/browser tests and documentation changed. No server routes,
+tenancy, monetary source, migration, patch-chain, POS ingestion or runtime auth
+modifications. E2E regression is `admin-platform/e2e/evotor-sales.spec.ts`,
+component coverage is `src/tests/cash-dashboard.spec.ts`,
+`cash-sales.spec.ts`, and `app-operations-periods.spec.ts`.
+Approval and deploy are separately gated; this section describes a Draft branch,
+**not** the deployed production version.
+
 
 ## Application operations overview: calendar filters (2026-10-25)
 
@@ -599,7 +987,11 @@ Manual admin migration 012 stores only the operator checkpoint, terminal ID/name
 and cash-report choice for the existing draft. `server/onboarding-workflow.ts`
 derives the eight step statuses from canonical company/venue, frozen application,
 existing provider verification and provisioning ledger; request statuses and
-scope are rejected. `GET/PUT .../progress` share the same revocable read/write
+scope are rejected. A scoped venue must resolve to an inactive row belonging to
+its saved company; missing/misbound or already-active venues fail the `venue`
+step with `scope_changed` rather than showing `venue_reserved`. POS proxy
+projection is skipped for invalid scopes; this does not activate a venue.
+`GET/PUT .../progress` share the same revocable read/write
 permissions, revision/replay checks and atomic audit. `OnboardingProgress.tsx`
 restores these choices after reload. `ADMIN_ENABLE_ONBOARDING_WORKFLOW` defaults
 off. A configured terminal has no confirmed binding/event yet; its status stays
@@ -627,6 +1019,9 @@ read financial/customer rows. A successful connection probe does not bypass
 (`GET /api/admin/onboarding/venues`, 25 entries/page) under the existing default-off
 workflow switch. It combines the canonical active-venue resolver with scoped
 draft access; inactive prepared points reuse `onboarding-workflow.ts` projection.
+The list includes a prepared venue ID only when the canonical venue belongs to
+its saved company and remains inactive. Mismatched or already-active scopes
+retain their draft and failed status but omit the unverified venue ID.
 Company/venue/status input cannot choose scope. An existing active metadata row
 without verified connectivity remains pending/unknown, never false connected or
 zero revenue. Device and operator activity are distinct. `OwnerVenues.tsx`
@@ -1278,6 +1673,17 @@ What actually ships after `npm run materialize` / `prestart`:
   deploy 2026-09-18, from before white-gold landed on 2026-09-22/23). If
   `vk.ru/app54694987` is served from VK Hosting, it shows whatever bundle was
   last uploaded until someone redeploys it.
+
+## PIVNIK CRM scoped director
+
+An optional pair of trusted deployment settings binds one existing admin ID
+to one active canonical PIVNIK venue ID. Provision the account as VENUE_ADMIN
+with no legacy company, owner, trusted or onboarding grants. Without the
+binding, including on rollback, that account has no venue access. The router
+allows venue GET routes, own session/password management, logout, sending
+broadcasts, and editing existing app promotions only;
+the venue lookup checks both canonical codes and the configured venue ID.
+Never turn on global write settings or use an owner account to provision this director. Keep credentials and the actual account ID out of the repository.
 
 ## "Do not break" — invariants the test suite already enforces
 
