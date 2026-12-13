@@ -81,7 +81,7 @@ test('adjustment HTTP: connection failures return server-confirmed 500 through E
   app.post('/api/admin/users/:id/adjust', (req, res, next) => {
     req.user = { id: '10' }; next();
   }, execute);
-  new Function('app', 'console', between('app.use((error, _req, res, _next)', 'await initDatabase();'))(app, { error() {} });
+  new Function('app', 'console', (between('app.use((error, _req, res, _next)', '\n});') + '\n});'))(app, { error() {} });
   const child = app.listen(0, '127.0.0.1');
   await once(child, 'listening');
   t.after(() => new Promise(resolve => child.close(resolve)));
