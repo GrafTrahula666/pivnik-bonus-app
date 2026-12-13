@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 const source=await readFile(new URL('../server.js',import.meta.url),'utf8');
 const start=source.indexOf('async function sendVkCommunityMessage');
 const end=source.indexOf('const BROADCAST_CHANNELS',start);assert.ok(start>=0&&end>start);
-function sender(fetch,extra={}){const context=vm.createContext({vkCommunityToken:'fixture-token',vkCommunityId:'1',vkApiVersion:'5.199',URLSearchParams,crypto,fetch,console:{error(){}},...extra});vm.runInContext(source.slice(start,end)+';globalThis.send=sendVkCommunityMessage',context);return context.send;}
+function sender(fetch,extra={}){const context=vm.createContext({vkCommunityToken:'fixture-token',vkCommunityId:'1',vkApiVersion:'5.199',URLSearchParams,crypto,fetch,AbortSignal,console:{error(){}},...extra});vm.runInContext(source.slice(start,end)+';globalThis.send=sendVkCommunityMessage',context);return context.send;}
 
 test('single-recipient VK sends require a safe non-negative message ID without retry',async()=>{
   for(const value of [null,[],true,{}, {response:null},{response:'7'},{response:{}},{response:[]},{response:[{peer_id:1910,message_id:7}]},{response:-1},{response:1.5},{response:Number.MAX_SAFE_INTEGER+1}]){

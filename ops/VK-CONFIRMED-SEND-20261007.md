@@ -61,3 +61,8 @@ Limits: isolated in-memory PGlite adapter replaces network PostgreSQL; advisory
 locks adapted. No PostgreSQL concurrency, live VK/Telegram delivery, production
 configuration/data or end-to-end tenant isolation proof. UI unchanged, hence
 no new desktop/mobile claim. Existing browser runtime blocker remains.
+
+
+## 2026-12-13 — PR-01 VK sender consolidation (Draft, not a release)
+
+Current main: `a41467413845bcfbd7cd49c7707f08de7370b772`. The existing #223 candidate combines only the disjoint VK sender deltas from #227, #230 and #231. All four original regression files and source reports are retained. The three older VM fixtures receive the real AbortSignal global so they can execute the deadline-enabled sender; assertions are unchanged. The deadline regression is byte-identical. All changes outside the VK sender in server.js are byte-identical to current main, and universal-server.js is unchanged (no duplicate sender). Each individual delta exactly reproduced the corresponding source branch, and forward/reverse composition matched. Fresh complete CI is mandatory before considering any source PR superseded. Source branches remain intact. #221 Telegram and #222 startup schema/error summary stay independent; #222 will need to recognize vk_invalid_response when later integrated, and neither is imported here. No live sends, production merge, or deployment authorized.

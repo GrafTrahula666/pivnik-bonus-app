@@ -1400,6 +1400,7 @@ async function sendVkCommunityMessage(vkId, text) {
     return { ok: false, status: 0, error: 'vk_not_configured' };
   }
   try {
+    const signal = AbortSignal.timeout(8_000);
     const form = new URLSearchParams({
       user_id: String(vkId),
       random_id: String(crypto.randomInt(1, 2_147_483_647)),
@@ -1410,16 +1411,21 @@ async function sendVkCommunityMessage(vkId, text) {
     const response = await fetch('https://api.vk.com/method/messages.send', {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-      body: form
+      body: form,
+      signal
     });
     const payload = await response.json().catch(() => ({}));
+    // JSON parsing catches body aborts; keep an aborted send out of success.
+    signal.throwIfAborted();
     if (!response.ok || payload?.error) {
-      const code = payload?.error?.error_code ? `vk_${payload.error.error_code}` : 'vk_send_failed';
+      const providerCode = payload?.error?.error_code;
+      const code = Number.isSafeInteger(providerCode) && providerCode > 0
+        ? `vk_${providerCode}` : 'vk_send_failed';
       console.error('VK messages.send failed:', code);
       return {
         ok: false,
         status: response.status,
-        error: String(payload?.error?.error_msg || code).slice(0, 180)
+        error: code
       };
     }
     // This request targets one user_id, whose success result is a message ID.
@@ -1432,8 +1438,8 @@ async function sendVkCommunityMessage(vkId, text) {
       status: response.status,
       messageId: payload.response
     };
-  } catch (error) {
-    console.error('VK messages.send error:', error.message);
+  } catch {
+    console.error('VK messages.send error:', 'vk_network_error');
     return { ok: false, status: 0, error: 'vk_network_error' };
   }
 }
