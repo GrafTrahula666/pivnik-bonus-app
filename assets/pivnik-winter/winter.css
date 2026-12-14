@@ -295,12 +295,12 @@
   left: 73.5%;
   margin-top: 20.1%;
   border-radius: 50%;
-  background: #070e20 url("earth.webp") left top / 100% 9600% no-repeat;
-  animation: winter-earth-turn 40s steps(96) infinite;
+  height: auto;
+  background: #070e20;
   box-shadow: .1rem 0 .45rem #7abfff66;
 }
 
-@keyframes winter-earth-turn { to { background-position: 0 101.05263%; } }
+
 
 .winter-tree-hit {
   position: absolute;
@@ -492,7 +492,7 @@
   animation-play-state: paused !important;
 }
 
-.winter-static .winter-earth { visibility: hidden; }
+
 
 .winter-visit-dialog {
   box-sizing: border-box;
@@ -617,21 +617,16 @@ body:has(#appShell.pivnik-winter) dialog.lab-dialog[open] {
 
 .winter-frame-details { font-size: 13px; color: var(--winter-ice); }
 .winter-frame-details summary { cursor: pointer; min-height: 44px; padding: 10px 0; }
-.winter-frame-preview {
-  width: 76px;
-  height: 76px;
-  border-radius: 50%;
-  border: 3px double #c7e9ff;
-  box-shadow: 0 0 11px #91b9f4, inset 0 0 9px #c7e9ff86;
+.winter-frame-preview { margin: 38px 28px; }
+.winter-fitting.avatar-render {
   display: grid;
   place-items: center;
-  font-size: 28px;
-  margin: 8px 0;
+  position: relative;
+  width: 76px;
+  height: 76px;
   background: #182b47;
-}
-.winter-frame-aurora {
-  border-color: #b7ffc9;
-  box-shadow: 0 -3px 11px #b19dff, 0 3px 11px #72ffd1, inset 0 0 12px #9aebf8;
+  border-radius: 50%;
+  font-size: 28px;
 }
 .winter-frame-preview img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
 
@@ -737,7 +732,7 @@ body:has(#appShell.pivnik-winter .client-screen.active)
       #notificationsModal, #deleteAccountModal, #wheelRulesModal, #achievementsModal) .modal-sheet
   :is(.status-level, .help-section, .profile-stats-grid article, .privacy-switches label,
       .primary-avatar-choice, .secondary-avatar-choice, .selected-avatar-line, .profile-frame-choice,
-      #profileAgeOptions button, .achievement-tile, .achievement-next, .achievement-tabs button,
+      #profileAgeOptions button,
       .close, .profile-back, .secondary, .copy-code, .help-footer) {
   border-color: #ffffff30 !important;
   background: #19273e !important;
@@ -864,3 +859,46 @@ body:has(#appShell.pivnik-winter) #profileSetupModal :is(.telegram-avatar-previe
 .winter-visit-check[hidden], .winter-choose-frame[hidden] { display: none !important; }
 .winter-visit-dialog .winter-pickup-state:empty { display: none; }
 .winter-visit-dialog .winter-pickup-state { color: var(--winter-ice); }
+
+/* Planet light on the destination glass. */
+body:has(#appShell.pivnik-winter) #labPlaygroundDialog { --planet: #94ccff; }
+body:has(#appShell.pivnik-winter) #labShopDialog { --planet: #83ebc0; }
+body:has(#appShell.pivnik-winter) #achievementsModal { --planet: #e1bdff; }
+body:has(#appShell.pivnik-winter) #wheelRulesModal,
+#appShell.pivnik-winter .client-screen.active[data-screen="wheel"] { --planet: #ffd18d; }
+#appShell.pivnik-winter .client-screen.active[data-screen^="league"] { --planet: #ffa9cb; }
+
+body:has(#appShell.pivnik-winter .client-screen.active)
+  :is(#labPlaygroundDialog, #labShopDialog, #achievementsModal, #wheelRulesModal) > :is(.lab-sheet, .modal-sheet),
+#appShell.pivnik-winter .client-screen.active:is([data-screen="wheel"],[data-screen^="league"]) {
+  background: radial-gradient(ellipse at 75% -10%, color-mix(in srgb, var(--planet) 32%, transparent), transparent 68%), #070b17ed !important;
+  border-color: color-mix(in srgb, var(--planet) 45%, transparent) !important;
+  box-shadow: inset 0 1px 0 #ffffff35 !important;
+  color: #fff !important;
+}
+body:has(#appShell.pivnik-winter .client-screen.active)
+  :is(#labPlaygroundDialog, #labShopDialog, #achievementsModal, #wheelRulesModal) :is(.lab-sheet, .modal-sheet)
+  :is(#achievementCatalog .achievement-tile, #achievementCatalog .achievement-next, #achievementsModal .achievement-tabs button, .lab-menu button, .lab-secondary, .lab-primary),
+#appShell.pivnik-winter .client-screen.active:is([data-screen="wheel"],[data-screen^="league"])
+  :is(#leaderboardPreview > span, .client-page-title, .vip-glass-card, .wheel-history, .wheel-control-card, .wheel-rules-link, .league-prev-month, .leaderboard-row) {
+  background: linear-gradient(125deg, color-mix(in srgb,var(--planet) 14%, transparent),#ffffff04) !important;
+  border-color: color-mix(in srgb,var(--planet) 32%, transparent) !important;
+  color: #fff !important;
+}
+body:has(#appShell.pivnik-winter .client-screen.active) #achievementsModal .modal-sheet #achievementCatalog .achievement-state,
+body:has(#appShell.pivnik-winter .client-screen.active) #achievementsModal .modal-sheet .achievement-tabs button.active[data-achievement-tab] {
+  background: var(--planet) !important;
+  color: #251633 !important;
+}
+body:has(#appShell.pivnik-winter .client-screen.active) :is(#labPlaygroundDialog, #labShopDialog, #achievementsModal) :is(h2,.lab-sheet-kicker),
+#appShell.pivnik-winter .client-screen.active:is([data-screen="wheel"],[data-screen^="league"]) :is(h1,h2) {
+  color: var(--planet) !important;
+}
+
+body:has(#appShell.pivnik-winter .client-screen.active) #achievementsModal #achievementCatalog .achievement-progress i {
+  background: var(--planet) !important;
+}
+body:has(#appShell.pivnik-winter .client-screen.active) #achievementsModal #achievementCatalog .achievement-tile-icon {
+  color: var(--planet) !important;
+  background: #c493ff1c !important;
+}

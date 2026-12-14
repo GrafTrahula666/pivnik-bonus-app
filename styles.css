@@ -10272,15 +10272,20 @@ html:not(.theme-halloween) body .client-home.home-v2 .home-wheel-cta {
 html:not(.theme-halloween) body .client-home.home-v2 .home-wheel-cta > i { display: none; }
 
 /* Earned visit frames are available with every home theme. */
-.avatar-frame.avatar-frame-visit-frost,
-.avatar-frame.avatar-frame-visit-aurora {
-  border: 3px double #c7e9ff;
-  box-shadow: 0 0 10px #91b9f4, inset 0 0 7px #c7e9ff86;
+.avatar-frame-visit-aurora { --reward-art: url('/assets/frames/creator-violet-base.png'); }
+.avatar-frame-visit-aurora .reward-frame-base::after {
+  content: "";
+  position: absolute;
+  inset: 79.1% 28% 12%;
+  background: url('/assets/pivnik-winter/vip.svg') center / 100% 100% no-repeat;
 }
-.avatar-frame.avatar-frame-visit-aurora {
-  border-color: #b7ffc9;
-  box-shadow: 0 -3px 9px #b19dff, 0 3px 9px #72ffd1, inset 0 0 7px #9aebf8;
+.avatar-frame-visit-frost .reward-frame-hat {
+  inset: -24% -21% auto auto;
+  width: 77%;
+  transform: rotate(25deg);
+  filter: drop-shadow(0 1px 2px #19041166);
 }
+.reward-frame-hat svg { display: block; width: 100%; }
 
 #staffVisitControls > :is(h4, p) { margin: 8px 0; }
 #staffVisitControls button { min-height: 44px; margin-block: 4px; }

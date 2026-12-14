@@ -457,6 +457,11 @@ try {
         await page.goto(`${origin}/?winter=1`);
         await page.getByRole('button', { name: /Путь Пивника.*2 из 3/ }).click();
         await page.getByText('Ещё 1 визит', { exact: true }).waitFor();
+        await page.locator('.winter-frame-details summary').first().click();
+        await waitFor('.winter-frame-preview .reward-frame-hat svg');
+        await page.locator('.winter-frame-details summary').last().click();
+        await waitFor('.winter-frame-preview .avatar-frame-visit-aurora .creator-dragon-orbit');
+        assert.equal(await page.locator('.winter-earth').evaluate(canvas => canvas.width), 72);
         await page.evaluate(() => window.fixtureTelegramBack());
         await page.locator('.winter-visit-dialog').waitFor({ state: 'hidden' });
         await page.locator('.winter-lab-entry').click();

@@ -184,7 +184,6 @@ function avatarFallback(entity = {}) {
 
 // PIVNIK_ICECREAM69A_FRAME_20260909
 function avatarFrameClass(entity = {}) {
-  if (['visit-frost', 'visit-aurora'].includes(entity.profileFrame)) return `avatar-frame avatar-frame-${entity.profileFrame}`;
   if (rewardFrameDefinition(entity.profileFrame)) return `avatar-frame avatar-frame-reward avatar-frame-${entity.profileFrame}`;
   if (entity.profileFrame === 'gold-bars') return 'avatar-frame avatar-frame-gold-bars';
   if (entity.profileFrame === 'money') return 'avatar-frame avatar-frame-money';
@@ -203,7 +202,9 @@ function rewardFrameDefinition(code) {
     'infernal-warden': 'ember',
     'frost-tyrant': 'frost',
     'eclipse-sovereign': 'sovereign',
-    'creator-violet': 'creator'
+    'creator-violet': 'creator',
+    'visit-aurora': 'creator',
+    'visit-frost': 'hat'
   };
   return Object.prototype.hasOwnProperty.call(frames, code) ? frames[code] : null;
 }
@@ -317,7 +318,8 @@ function startCreatorDragonAnimation() {
       for(const target of runtime.targets) target.parentElement?.classList.remove('creator-dragon-ready');
       wake();
     };
-    media.addEventListener('change',motionChange);
+    if (media.addEventListener) media.addEventListener('change', motionChange);
+    else media.addListener?.(motionChange);
     document.addEventListener('visibilitychange',()=>{ document.hidden ? stop() : wake(); });
     image.onload=wake;
     image.src='/assets/frames/creator-diamond-dragon.png';
@@ -336,6 +338,18 @@ function startCreatorDragonAnimation() {
 
 function avatarOrbitHtml(entity = {}) {
   const reward = rewardFrameDefinition(entity.profileFrame);
+  if (reward === 'hat') {
+    return `<span class="reward-frame-shell reward-frame-hat" aria-hidden="true">
+      <svg viewBox="0 0 110 86" fill="none">
+        <path d="M6 57Q31 -3 66 6Q88 9 99 53L88 58L72 39L75 64Z" fill="#aa0620"/>
+        <path d="M10 54Q40 -5 69 8Q79 11 84 21Q57 5 64 58Z" fill="#ed1633"/>
+        <path d="M19 48Q40 9 64 10Q41 16 32 45Z" fill="#ff5861"/>
+        <path d="M70 47Q64 18 78 23L73 33L89 53Z" fill="#800922"/>
+        <circle cx="95" cy="58" r="13" fill="#d4e4fa"/><circle cx="94" cy="55" r="11" fill="white"/>
+        <path d="M9 49Q41 38 73 54Q84 60 76 74Q73 80 66 76Q39 63 10 71Q-3 72 3 55Z" fill="#d6e5fa"/>
+        <path d="M7 49Q40 37 74 53Q83 58 76 69Q46 54 4 65Q0 57 7 49Z" fill="#fff"/>
+      </svg></span>`;
+  }
   if (reward) {
     const particles = reward === 'pumpkin' ? '' : Array.from({ length: 12 }, (_, index) => {
       const angle = index * Math.PI / 6;
@@ -2404,12 +2418,17 @@ function renderAchievementCatalog() {
   if (!catalog) return;
   const rarity = state.achievementTab || 'common';
   $$('#achievementsModal [data-achievement-tab]').forEach((button) => button.classList.toggle('active', button.dataset.achievementTab === rarity));
-  const items = rarity === 'legendary'
-    ? (state.profile?.achievements || []).filter((item) => item.rarity === 'legendary').map((item) => ({ ...item, earned: true, locked: false }))
-    : state.achievements.filter((item) => item.rarity === rarity);
+  const items = state.achievements.filter((item) => item.rarity === rarity);
+  if (rarity === 'legendary') {
+    for (const item of state.profile?.achievements || []) {
+      if (item.rarity === rarity && !items.some(entry => entry.code === item.code)) {
+        items.push({ ...item, earned: true, locked: false });
+      }
+    }
+  }
   if (!items.length) {
     const message = rarity === 'legendary'
-      ? 'Легендарные достижения выдаются только за уникальные события.'
+      ? 'Загружаем легендарные квесты…'
       : state.achievementsLoaded
         ? 'Для этой редкости пока нет доступных достижений.'
         : 'Загружаем условия и ваш прогресс…';
@@ -2679,8 +2698,9 @@ function startVisitProgress() {
   if (IS_VK || visitProgressMount || !state.profile?.termsAccepted) return;
   visitProgressMount = Promise.resolve(window.__PIVNIK_HOME_READY__)
     .catch(() => {})
-    .then(() => import('/assets/pivnik-winter/winter.js?v=3'))
+    .then(() => import('/assets/pivnik-winter/winter.js?v=4'))
     .then(({ mountVisitProgress }) => mountVisitProgress({
+      renderFrame: (code) => avatarInlineHtml({ ...state.profile, profileFrame: code }, "winter-fitting"),
       fetchProgress: () => api('/api/me/visits', { retries: 0 }),
       onUpdated: () => {
         void refreshMe().catch(() => {});
@@ -2991,7 +3011,7 @@ async function resolveQr(payload) {
 
 async function loadStaffVisitProgress(client) {
   if (IS_VK || !$('#staffVisitControls')) return;
-  const { VISIT_REWARDS } = await import('/assets/pivnik-winter/visit-rewards.js?v=1');
+  const { VISIT_REWARDS } = await import('/assets/pivnik-winter/visit-rewards.js?v=2');
   if (state.resolvedClient !== client) return;
   const controls = $('#staffVisitControls');
   const status = $('#staffVisitStatus');

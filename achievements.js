@@ -16,6 +16,100 @@ const visitAchievement = Object.freeze({
   rewardBonus: companion.bonus
 });
 
+// One entry per verified Moscow visit date, including linked Evotor receipts.
+// UTC is used only for calendar arithmetic on already-local DATE values.
+const quests = [
+  ['weekend', 'Полный выходной', 'Зайдите в субботу и следующее воскресенье.', 1],
+  ['monday', 'С понедельника', 'Зайдите в два разных понедельника.', 2],
+  ['mirror', 'Зеркало', 'Зайдите дважды в одно и то же число разных месяцев.', 2],
+  ['gap', 'Снова вместе', 'Вернитесь после перерыва минимум в 7 полных дней.', 1],
+  ['midweek', 'Экватор', 'Зайдите в среду и пятницу одной недели.', 1],
+  ['bridge', 'Мостик', 'Зайдите в воскресенье и следующий понедельник.', 1],
+  ['odd', 'Нечётная компания', 'Зайдите в четыре разных дня с нечётным числом месяца.', 4],
+  ['trio', 'Три аккорда', 'Зайдите три раза с интервалом ровно два дня между датами.', 1],
+  ['halves', 'Две половины', 'Зайдите до 16-го и после 15-го числа одного месяца.', 2],
+  ['border', 'На стыке', 'Зайдите в последний день месяца и первое число следующего.', 1],
+  ['squares', 'В квадрате', 'В одном месяце посетите три даты из списка 1, 4, 9, 16, 25.', 3],
+  ['cycle', 'Один ритм', 'Зайдите в один и тот же день недели три недели подряд.', 3],
+  ['week', 'Семь нот', 'Соберите все семь дней недели в пределах одного месяца.', 7],
+  ['pairs', 'Парные билеты', 'Соберите четыре пары суббота–воскресенье.', 4],
+  ['orbit', 'На орбите', 'Зайдите хотя бы раз в неделю восемь недель подряд. Начало недели — понедельник.', 8],
+  ['quarters', 'Четыре главы', 'В одном месяце зайдите в каждый период дважды. Периоды — 1–7, 8–14, 15–21 и 22–конец.', 4],
+  ['prime', 'Простые числа', 'Зайдите в шесть разных простых чисел одного месяца. Подойдут 2, 3, 5, 7, 11, 13, 17, 19, 23, 29 и 31.', 6],
+  ['constellation', 'Созвездие', 'В трёх разных месяцах соберите все семь дней недели в каждом.', 3],
+  ['seasons', 'Времена года', 'Соберите зиму, весну, лето и осень. В каждом сезоне одного года нужны 6 визитов, включая субботу и воскресенье. Зима начинается в декабре.', 4],
+  ['voyage', 'Кругосветка', 'Шесть месяцев подряд заходите минимум в четыре разных дня каждого месяца, включая будний и выходной.', 6]
+].map(([key,title,description,target], index) => ({
+  code: 'quest-' + key, metric: 'quest-' + key, title, description, target,
+  icon: index < 12 ? 'calendar' : 'spark',
+  rarity: index < 6 ? 'common' : index < 12 ? 'rare' : index < 17 ? 'epic' : 'legendary',
+  rewardBonus: index < 6 ? 5 : index < 12 ? 10 : index < 17 ? 30 : 100
+}));
+
+export function visitQuestMetrics(days) {
+  const dates = new Set(days);
+  const months = new Map(), seasons = new Map(), weeks = new Set(), numbers = new Map();
+  const result = {};
+  const best = (key, n) => { result[key] = Math.max(result[key] || 0, n); };
+  const add = key => { result[key] = (result[key] || 0) + 1; };
+  function group(map, key) {
+    if (!map.has(key)) map.set(key, { weekdays: new Set(), dates: [] });
+    return map.get(key);
+  }
+  let previous;
+  const chains = new Map();
+  for (const day of [...dates].sort((a,b) => a-b)) {
+    const date = new Date(day * 86400000);
+    const weekday = (date.getUTCDay()+6)%7, n = date.getUTCDate();
+    const month = date.getUTCFullYear()*12 + date.getUTCMonth();
+    const week = day-weekday;
+    for (const bucket of [group(months,month),group(seasons,Math.floor((month+1)/3))]) {
+      bucket.weekdays.add(weekday);
+      bucket.dates.push(n);
+    }
+    weeks.add(week);
+    numbers.set(n,(numbers.get(n)||0)+1);
+    best('mirror',numbers.get(n));
+    if (weekday === 0) add('monday');
+    if (weekday === 6 && dates.has(day-1)) { add('weekend'); add('pairs'); }
+    if (day-previous >= 8) add('gap');
+    if (weekday === 4 && dates.has(day-2)) add('midweek');
+    if (weekday === 0 && dates.has(day-1)) add('bridge');
+    if (n%2) add('odd');
+    if (dates.has(day-2) && dates.has(day-4)) add('trio');
+    if (n === 1 && dates.has(day-1)) add('border');
+    chains.set(day, (chains.get(day-7)||0)+1);
+    best('cycle',chains.get(day));
+    previous = day;
+  }
+  let streak = 0;
+  for (const week of weeks) {
+    streak = weeks.has(week-7) ? streak+1 : 1;
+    best('orbit',streak);
+  }
+  let lastMonth, voyage = 0;
+  for (const [month,{weekdays,dates:nums}] of months) {
+    best('halves',new Set(nums.map(n=>n<16)).size);
+    best('squares',nums.filter(n=>Number.isInteger(Math.sqrt(n))).length);
+    best('prime',nums.filter(n=>[2,3,5,7,11,13,17,19,23,29,31].includes(n)).length);
+    best('week',weekdays.size);
+    if (weekdays.size===7) add('constellation');
+    const parts = [0,0,0,0];
+    for (const n of nums) parts[Math.min(3,Math.floor((n-1)/7))]++;
+    best('quarters',parts.filter(count=>count>=2).length);
+    if (nums.length>=4 && [...weekdays].some(w=>w<5) && (weekdays.has(5)||weekdays.has(6))) {
+      voyage = lastMonth===month-1 ? voyage+1 : 1;
+      best('voyage',voyage);
+      lastMonth=month;
+    }
+  }
+  const collected = new Set();
+  for (const [season, bucket] of seasons) {
+    if (bucket.dates.length>=6 && bucket.weekdays.has(5) && bucket.weekdays.has(6)) collected.add(season%4);
+  }
+  return Object.fromEntries(Object.entries({...result,seasons:collected.size}).map(([k,v])=>['quest-'+k,v]));
+}
+
 const catalog = [
   {
     code: 'first-purchase',
@@ -188,6 +282,7 @@ const catalog = [
     unit: 'liter',
     rewardBonus: 30
   },
+  ...quests,
   {
     code: 'twenty-visit-days',
     title: 'Летописец Пивника',
@@ -417,7 +512,13 @@ async function collectMetrics(db, userId) {
     [userId, MOSCOW_TIME_ZONE]
   );
   const row = result.rows[0] || {};
+  // The standalone legacy server can run without the gateway visit migration.
+  const schema = await db.query("SELECT to_regclass('pivnik_visits') AS ledger");
+  const days = schema.rows[0]?.ledger ? (await db.query(
+    "SELECT visit_day - DATE '1970-01-01' AS day FROM pivnik_visits WHERE user_id = $1", [userId]
+  )).rows.map(row => Number(row.day)) : [];
   return {
+    ...visitQuestMetrics(days),
     purchaseCount: number(row.purchase_count),
     redemptionCount: number(row.redemption_count),
     purchaseDays: number(row.purchase_days),
