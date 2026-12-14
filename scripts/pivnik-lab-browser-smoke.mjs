@@ -79,6 +79,7 @@ try {
       let leagueMode = 'full';
       let chessAvailable = false;
       let inquirySaved = false;
+      let visitCount = 2;
       const leader = { rank: 1, name: 'Лидер QA', spend: 1234, showAvatar: false };
       const wheelStatus = { freeAvailable: true, nextFreeAt: null };
       const spin = { kind: 'free', prize: { code: 'bonus-20' }, createdAt: '2026-11-01T10:00:00Z' };
@@ -113,7 +114,7 @@ try {
           calls.push({ path: url.pathname, method: request.method(), body: request.postData(), auth: request.headers().authorization });
           let body = {};
           if (['/api/auth', '/api/bootstrap', '/api/me'].includes(url.pathname)) body = payload;
-          if (url.pathname === '/api/me/visits') body = { visits: 2, markedToday: true, delivered: [] };
+          if (url.pathname === '/api/me/visits') body = { visits: visitCount, markedToday: true, delivered: [] };
           if (url.pathname === '/api/me/qr') body = { shortCode: 'QA4242', image: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>' };
           let status = 200;
           if (url.pathname === '/api/achievements') body = { achievements: [earned, locked], profileAchievements: [earned] };
@@ -488,6 +489,16 @@ try {
         await page.locator('.winter-frame-details summary').last().click();
         await waitFor('.winter-frame-preview .avatar-frame-visit-aurora .creator-dragon-orbit');
         assert.equal(await page.locator('.winter-earth').evaluate(canvas => canvas.width), 72);
+        assert.equal(await page.locator('.winter-visit-dialog').getByRole('button', { name: 'Применить', exact: true }).count(), 0);
+        await page.evaluate(() => window.fixtureTelegramBack());
+        await page.locator('.winter-visit-dialog').waitFor({ state: 'hidden' });
+        visitCount = 25;
+        profile.availableFrames.push({ code: 'visit-aurora', title: 'VIP' });
+        await page.getByRole('button', { name: /Путь Пивника/ }).click();
+        const vipReward = page.locator('.winter-visit-dialog li').filter({ hasText: 'Соратник Пивника' });
+        await vipReward.getByRole('button', { name: 'Применить', exact: true }).click();
+        await vipReward.getByRole('button', { name: 'На аватаре' }).waitFor();
+        assert.equal(profile.profileFrame, 'visit-aurora');
         await page.evaluate(() => window.fixtureTelegramBack());
         await page.locator('.winter-visit-dialog').waitFor({ state: 'hidden' });
         await page.locator('.winter-lab-entry').click();

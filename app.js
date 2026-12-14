@@ -1582,7 +1582,7 @@ function openFrameStore(fromLab = false) {
   renderFrameStores();
 }
 
-async function applyStoreFrame(frameCode) {
+async function applyOwnedFrame(frameCode) {
   const available = state.profile?.availableFrames || [];
   if (!available.some(frame => frame.code === frameCode)) throw new Error('Рамка недоступна.');
   const draft = { ...profileDraftFromCurrent(), profileFrame: frameCode };
@@ -1659,7 +1659,7 @@ function renderFrameStores() {
           await buyShopItem(shopBuy);
           frameStoreMessage = 'Рамка куплена и применена';
         } else {
-          frameStoreMessage = await applyStoreFrame(frameApply) ? 'Рамка применена' : 'Профиль не принял эту рамку';
+          frameStoreMessage = await applyOwnedFrame(frameApply) ? 'Рамка применена' : 'Профиль не принял эту рамку';
         }
       } catch (error) {
         frameStoreMessage = error.message;
@@ -2780,7 +2780,7 @@ function startVisitProgress() {
   if (IS_VK || visitProgressMount || !state.profile?.termsAccepted) return;
   visitProgressMount = Promise.resolve(window.__PIVNIK_HOME_READY__)
     .catch(() => {})
-    .then(() => import('/assets/pivnik-winter/winter.js?v=5'))
+    .then(() => import('/assets/pivnik-winter/winter.js?v=6'))
     .then(({ mountVisitProgress }) => mountVisitProgress({
       renderFrame: (code) => avatarInlineHtml({ ...state.profile, profileFrame: code }, "winter-fitting"),
       fetchProgress: () => api('/api/me/visits', { retries: 0 }),
@@ -2790,11 +2790,11 @@ function startVisitProgress() {
         haptic('heavy');
       },
       onError: (error) => toast(error.message),
-      openFrames: () => {
-        void refreshMe().then(() => {
-          navigateScreen('profile');
-          openProfileSetup(1);
-        }).catch((error) => toast(error.message));
+      selectedFrame: () => state.profile?.profileFrame,
+      applyFrame: async (code) => {
+        if (!state.profile?.availableFrames?.some(frame => frame.code === code)) await refreshMe();
+        if (!await applyOwnedFrame(code)) throw new Error('Профиль не принял эту рамку.');
+        renderFrameStores();
       }
     }))
     .then((refresh) => { refreshVisitProgress = refresh; })

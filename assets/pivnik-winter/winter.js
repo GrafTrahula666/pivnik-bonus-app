@@ -43,7 +43,7 @@ function loadStylesheet() {
   stylesheet ||= new Promise((resolve, reject) => {
     const style = document.createElement('link');
     style.rel = 'stylesheet';
-    style.href = root + 'winter.css?v=3';
+    style.href = root + 'winter.css?v=4';
     style.onload = resolve;
     style.onerror = reject;
     document.head.append(style);
@@ -64,7 +64,7 @@ async function demonstrationProgress(params) {
   }
 }
 
-export async function mountVisitProgress({ renderFrame, fetchProgress, onUpdated, onError, openFrames }) {
+export async function mountVisitProgress({ renderFrame, fetchProgress, onUpdated, onError, selectedFrame, applyFrame }) {
   await loadStylesheet();
   const shell = byId('appShell');
   const stage = shell.querySelector('.winter-home');
@@ -72,6 +72,7 @@ export async function mountVisitProgress({ renderFrame, fetchProgress, onUpdated
   const demo = await demonstrationProgress(new URLSearchParams(location.search));
   let visits = null;
   let markedToday = false;
+  let applyingFrame = false;
   let request;
   let opening = false;
   const dialog = document.createElement('dialog');
@@ -106,12 +107,26 @@ export async function mountVisitProgress({ renderFrame, fetchProgress, onUpdated
       preview.dataset.frame = reward.frame;
       preview.setAttribute('role', 'img');
       preview.setAttribute('aria-label', 'Предпросмотр рамки «' + (reward.frameTitle || reward.title) + '»');
-      const choose = button('Выбрать в профиле', 'winter-choose-frame', () => {
-        pendingAction = openFrames;
-        close();
+      const status = document.createElement('small');
+      status.className = 'winter-frame-status';
+      status.setAttribute('role', 'status');
+      const choose = button('Применить', 'winter-choose-frame', async () => {
+        if (applyingFrame || demo || visits < reward.visits || selectedFrame() === reward.frame) return;
+        applyingFrame = true;
+        status.textContent = 'Применяем…';
+        updateFrameActions();
+        try {
+          await applyFrame(reward.frame);
+          for (const status of dialog.querySelectorAll('.winter-frame-status')) status.textContent = '';
+        } catch (error) {
+          status.textContent = error.message || 'Не удалось применить рамку.';
+        } finally {
+          applyingFrame = false;
+          updateFrameActions();
+        }
       });
       choose.hidden = true;
-      details.append(label, preview, choose);
+      details.append(label, preview, choose, status);
       row.querySelector('div').append(details);
     }
     list.append(row);
@@ -138,11 +153,25 @@ export async function mountVisitProgress({ renderFrame, fetchProgress, onUpdated
       row.querySelector('.winter-visit-check').hidden = !earned;
       row.querySelector('.winter-pickup-state').textContent = reward.pickup && earned && !demo
         ? (progress.delivered.includes(reward.visits) ? 'Выдано' : 'Забрать у сотрудника') : '';
-      const choose = row.querySelector('.winter-choose-frame');
-      if (choose) choose.hidden = !earned || Boolean(demo);
     }
+    updateFrameActions();
     if (previous !== null && !demo && VISIT_REWARDS.some((reward) => reward.visits > previous && reward.visits <= visits)) {
       onUpdated();
+    }
+  }
+
+  function updateFrameActions() {
+    for (const { reward, row } of rowViews) {
+      if (!reward.frame) continue;
+      const choose = row.querySelector('.winter-choose-frame');
+      const status = row.querySelector('.winter-frame-status');
+      const unlocked = visits !== null && visits >= reward.visits;
+      const active = selectedFrame() === reward.frame;
+      choose.hidden = !unlocked || Boolean(demo);
+      choose.disabled = applyingFrame || active;
+      choose.textContent = active ? 'На аватаре' : 'Применить';
+      if (!unlocked) status.textContent = 'Нужно визитов: ' + reward.visits;
+      else if (active && !applyingFrame) status.textContent = '';
     }
   }
 

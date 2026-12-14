@@ -902,3 +902,7 @@ body:has(#appShell.pivnik-winter .client-screen.active) #achievementsModal #achi
   color: var(--planet) !important;
   background: #c493ff1c !important;
 }
+
+.winter-frame-status { display: block; margin-top: 6px; }
+.winter-frame-status:empty { display: none; }
+.winter-choose-frame:disabled { opacity: .8; }
