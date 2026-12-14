@@ -2674,7 +2674,7 @@ function startVisitProgress() {
   if (IS_VK || visitProgressMount || !state.profile?.termsAccepted) return;
   visitProgressMount = Promise.resolve(window.__PIVNIK_HOME_READY__)
     .catch(() => {})
-    .then(() => import('/assets/pivnik-winter/winter.js?v=2'))
+    .then(() => import('/assets/pivnik-winter/winter.js?v=3'))
     .then(({ mountVisitProgress }) => mountVisitProgress({
       fetchProgress: () => api('/api/me/visits', { retries: 0 }),
       onUpdated: () => {
@@ -2990,7 +2990,7 @@ async function loadStaffVisitProgress(client) {
   if (state.resolvedClient !== client) return;
   const controls = $('#staffVisitControls');
   const status = $('#staffVisitStatus');
-  const mark = $('#staffMarkVisit');
+  const retry = $('#staffVisitRetry');
   const pickups = $('#staffVisitPickups');
   const verified = $('#staffVisitAge');
   let progress;
@@ -3001,17 +3001,19 @@ async function loadStaffVisitProgress(client) {
   async function submit(action, milestone) {
     if (busy || state.resolvedClient !== client) return;
     busy = true;
-    mark.disabled = true;
+    retry.disabled = true;
     for (const button of pickups.querySelectorAll('button')) button.disabled = true;
     try {
       const result = await api('/api/staff/visits', {
         method: 'POST',
         retries: 0,
-        body: JSON.stringify({ action, milestone, qrToken: client.qrToken, ageVerified: verified.checked })
+        body: JSON.stringify({
+          action, milestone, qrToken: client.qrToken,
+          ageVerified: verified.checked, receiptConfirmed: verified.checked
+        })
       });
       if (state.resolvedClient !== client) return;
       progress = result;
-      if (action === 'mark') toast(result.changed ? 'Визит засчитан' : 'Сегодня визит уже засчитан');
       if (action === 'deliver') {
         verified.checked = false;
         toast(result.changed ? 'Выдача подарка сохранена' : 'Подарок уже выдан');
@@ -3028,8 +3030,8 @@ async function loadStaffVisitProgress(client) {
     status.textContent = progress
       ? `Визитов: ${progress.visits}${progress.markedToday ? ' · сегодня засчитано' : ''}`
       : 'Прогресс пока недоступен';
-    mark.textContent = progress ? 'Засчитать визит' : 'Повторить загрузку';
-    mark.disabled = progress?.markedToday === true;
+    retry.hidden = Boolean(progress);
+    retry.disabled = false;
     const available = VISIT_REWARDS.filter(({ pickup, visits }) =>
       pickup && progress?.visits >= visits && !progress.delivered.includes(visits));
     $('#staffVisitAgeLabel').classList.toggle('hidden', available.length === 0);
@@ -3045,7 +3047,7 @@ async function loadStaffVisitProgress(client) {
   }
 
   verified.onchange = () => { if (!busy) render(); };
-  mark.onclick = () => void submit(progress ? 'mark' : 'status');
+  retry.onclick = () => void submit('status');
   pickups.replaceChildren();
   $('#staffVisitAgeLabel').classList.add('hidden');
   status.textContent = 'Загружаем визиты…';
@@ -3305,6 +3307,7 @@ async function createSale() {
     state.resolvedClient = { ...state.resolvedClient, profile: data.client };
     $('#foundMeta').textContent = `${fmt(data.client.balance)} бонусов · ${data.client.status.bonusPercent}% начисление`;
     updateResolvedBeer(data.client);
+    void loadStaffVisitProgress(state.resolvedClient).catch(() => {});
     if (state.profile?.id === data.client.id) {
       state.profile = data.client;
       renderProfile();

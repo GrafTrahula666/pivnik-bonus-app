@@ -1,4 +1,4 @@
-import { getVisitProgress, updateVisitProgress, removeVisitProgress } from './pivnik-visits.js';
+import { getVisitProgress, recordVisitForPurchase, updateVisitProgress, removeVisitProgress } from './pivnik-visits.js';
 import { getLeagueSeasons } from './league-seasons.js';
 import { registerWalletRoutes } from './routes/wallet.js';
 import { createSpaceverseCustomerHttp } from './routes/spaceverse-customer.js';
@@ -78,6 +78,7 @@ const appleWalletIssuerUrl = String(process.env.APPLE_WALLET_ISSUER_URL || '').t
 const googleWalletIssuerUrl = String(process.env.GOOGLE_WALLET_ISSUER_URL || '').trim();
 const allowDemo = String(process.env.ALLOW_DEMO || '').toLowerCase() === 'true';
 const isChildServer = process.env.PIVNIK_CHILD_SERVER === '1';
+const visitPurchasesEnabled = isChildServer && process.env.SPACEVERSE_RUNTIME_MODE !== 'tenant';
 const sessionSecret = crypto
   .createHash('sha256')
   .update(process.env.SESSION_SECRET || `pivnik:${botToken || 'local-development'}`)
@@ -2221,8 +2222,10 @@ app.post('/api/staff/visits', authRequired, requireRole('staff', 'admin'), async
   try {
     const staff = await resolveActingStaff(req);
     if (!staff) return res.status(401).json({ error: 'Сессия сотрудника истекла. Введите PIN снова.' });
-    const { qrToken, action, milestone, ageVerified } = req.body || {};
-    const progress = await updateVisitProgress(pool, { qrToken, action, milestone, ageVerified, staffId: staff.id });
+    const { qrToken, action, milestone, ageVerified, receiptConfirmed } = req.body || {};
+    const progress = await updateVisitProgress(pool, {
+      qrToken, action, milestone, ageVerified, receiptConfirmed, staffId: staff.id
+    });
     res.json(progress);
   } catch (error) {
     if (error.statusCode) return res.status(error.statusCode).json({ error: error.message });
@@ -2351,6 +2354,11 @@ app.post('/api/staff/transactions', authRequired, requireRole('staff', 'admin'),
       'UPDATE beer_loyalty SET paid_ml_total = $1, gift_ml_balance = $2, updated_at = NOW() WHERE user_id = $3',
       [newPaidMl, newGiftBalanceMl, targetUser.id]
     );
+    if (visitPurchasesEnabled) {
+      await recordVisitForPurchase(client, {
+        userId: targetUser.id, staffId: actingStaff.id, purchasedAt: persistedTransaction.completed_at
+      });
+    }
     await client.query('COMMIT');
     await syncUserAchievements(pool, targetUser.id).catch((error) => console.warn('Purchase achievements sync failed:', error.code || 'unknown'));
 
@@ -2813,6 +2821,7 @@ const posBonusLedger = {
     if (tx) await db.query('INSERT INTO beer_loyalty (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING', [tx.client_id]);
     return cancelCompletedTransaction(db, transactionId, null, reason, requestKey);
   },
+  recordVisit: visitPurchasesEnabled ? recordVisitForPurchase : undefined,
   async afterCommit(result) {
     // Failed achievement sync must not hide the guest's POS message.
     await syncUserAchievements(pool, result.user.id).catch((error) => console.warn('POS achievements sync failed:', error.message));

@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { getUserEarnedAchievementState } from '../achievements.js';
-import { getVisitProgress, removeVisitProgress, updateVisitProgress } from '../pivnik-visits.js';
+import { getVisitProgress, recordVisitForPurchase, removeVisitProgress, updateVisitProgress } from '../pivnik-visits.js';
 
 test('Pivnik visit rewards are atomic, one per Moscow day, and offered once per milestone', async (t) => {
   const db = new PGlite();
@@ -38,28 +38,38 @@ test('Pivnik visit rewards are atomic, one per Moscow day, and offered once per 
   const submit = (action, opts = {}) => updateVisitProgress(pool, {
     qrToken: 'VisitTestQR_123456789', staffId: 2, action, ...opts
   });
-  const mark = () => submit('mark');
-  // Simulate older distinct days and a gap in visit history without modifying
-  // the production clock or exposing a client-supplied date.
-  const moveTodayToPast = (distance) => db.query(
-    'UPDATE pivnik_visits SET visit_day = visit_day - $1::integer WHERE user_id = 1 AND visit_day = (NOW() AT TIME ZONE \'Europe/Moscow\')::date',
-    [distance]
-  );
+  async function purchase(purchasedAt) {
+    await db.exec('BEGIN');
+    try {
+      await recordVisitForPurchase(db, { userId: 1, staffId: 2, purchasedAt });
+      await db.exec('COMMIT');
+    } catch (error) {
+      await db.exec('ROLLBACK');
+      throw error;
+    }
+  }
 
   assert.deepEqual(await getVisitProgress(db, 1), { visits: 0, markedToday: false, delivered: [] });
-  await assert.rejects(submit('deliver', { milestone: 10, ageVerified: true }), { statusCode: 409 });
-  await assert.rejects(submit('mark', { qrToken: 'NoGuest_1234567890' }), { statusCode: 404 });
+  await assert.rejects(submit('deliver', { milestone: 10, ageVerified: true, receiptConfirmed: true }), { statusCode: 409 });
+  await assert.rejects(submit('status', { qrToken: 'NoGuest_1234567890' }), { statusCode: 404 });
+  await assert.rejects(submit('mark'), { statusCode: 400 });
+  await purchase('2026-12-13T20:59:59Z');
+  assert.equal((await getVisitProgress(db, 1)).visits, 0);
 
+  const firstDay = Date.parse('2026-12-13T21:00:00Z');
   for (let day = 1; day <= 25; day++) {
-    if (day > 1) await moveTodayToPast(day * 2);
+    // Different dates can be separated by a gap. Times are supplied by the
+    // trusted purchase writer and include the Moscow midnight boundary.
+    const date = firstDay + (day - 1) * 2 * 86_400_000;
     if (day === 5) {
-      await assert.rejects(mark(), /wallet missing/);
+      await assert.rejects(purchase(new Date(date)), /wallet missing/);
       assert.equal((await getVisitProgress(db, 1)).visits, 4);
       assert.equal((await db.query('SELECT code FROM reward_grants')).rows.length, 0);
       await db.exec('INSERT INTO wallets (user_id, balance) VALUES (1, 0)');
     }
-    assert.equal((await mark()).visits, day);
-    assert.deepEqual(await mark(), { visits: day, markedToday: true, delivered: [], changed: false });
+    await purchase(new Date(date));
+    await purchase(new Date(date + 86_399_999));
+    assert.equal((await getVisitProgress(db, 1)).visits, day);
   }
   assert.equal(Number((await db.query('SELECT balance FROM wallets')).rows[0].balance), 200);
   assert.deepEqual((await db.query('SELECT frame_id FROM user_frames ORDER BY frame_id')).rows.map((row) => row.frame_id),
@@ -69,8 +79,10 @@ test('Pivnik visit rewards are atomic, one per Moscow day, and offered once per 
 
   for (const milestone of [10, 20, 25]) {
     await assert.rejects(submit('deliver', { milestone }), { statusCode: 400 });
-    assert.equal((await submit('deliver', { milestone, ageVerified: true })).changed, true);
-    assert.equal((await submit('deliver', { milestone, ageVerified: true })).changed, false);
+    await assert.rejects(submit('deliver', { milestone, ageVerified: true }), { statusCode: 400 });
+    const checked = { milestone, ageVerified: true, receiptConfirmed: true };
+    assert.equal((await submit('deliver', checked)).changed, true);
+    assert.equal((await submit('deliver', checked)).changed, false);
   }
   assert.deepEqual((await getVisitProgress(db, 1)).delivered.sort((a, b) => a - b), [10, 20, 25]);
   await removeVisitProgress(db, 1);

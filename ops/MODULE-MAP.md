@@ -133,17 +133,18 @@ profile year-round. The five ornaments open the existing Lab sections.
 
 The authenticated `GET /api/me/visits` and staff-only `POST /api/staff/visits`
 are implemented by the canonical Express server behind the existing gateway.
-Staff use an active shift or an authorized administrator session and select
-the guest through the existing personal QR resolver. No purchase is required.
-The current calendar day comes from PostgreSQL in Europe/Moscow. Migration 027
-adds only the visit and physical pickup ledgers. Existing receipts are not
-backfilled. A user lock and unique constraints serialize visits and pickups.
+Both confirmed staff purchases and verified Evotor bonus receipts call the
+visit ledger after writing their regular wallet effect, under the customer lock
+in the same transaction. The visit date uses the receipt closing time in
+Europe/Moscow. Migration 027 adds only the visit and physical pickup ledgers.
+Processing starts with purchases dated December 14, 2026 or later. Historic
+purchase rows are not backfilled. Repeated purchases on the same local date
+do not count twice. Ordinary returns keep the original visit.
 
 Milestones grant a frame at 3 and 100 bonuses at 5. At 25 they grant «Соратник
 Пивника», the aurora frame and 100 bonuses. Wallet credits also appear in
 transaction history. At 10, 20 and 25, staff record separate one-time physical
-pickups of 1 litre, pizza and beer, and 3 litres. Staff must verify age before
-pickup. Physical rewards do not change the standard beer balance. Guest
+pickups of 1 litre, pizza and beer, and 3 litres. Staff verify age and register the gift at the till before confirming pickup. Physical rewards do not change the standard beer balance. Guest
 progress and automatic awards roll back together on transaction failure.
 
 In development, `?demo=1&winter=1&winter-demo=1&visits=25` can display a

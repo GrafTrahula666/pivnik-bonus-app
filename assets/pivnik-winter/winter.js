@@ -84,7 +84,7 @@ export async function mountVisitProgress({ fetchProgress, onUpdated, onError, op
       <small></small><strong></strong><progress aria-label="Прогресс до награды"></progress><span></span>
     </div>
     <ol class="winter-visit-rewards"></ol>
-    <p>Покажите личный QR сотруднику. Засчитывается один визит в сутки по Москве. Визиты копятся бессрочно.</p>
+    <p>Первая подтверждённая покупка по вашему бонусному аккаунту за сутки считается визитом. Сутки считаются по Москве. Визиты копятся бессрочно.</p>
     <div class="winter-visit-dock"></div>`;
   shell.append(dialog);
   const summary = dialog.querySelector('.winter-visit-summary');
@@ -246,6 +246,15 @@ export async function mountVisitProgress({ fetchProgress, onUpdated, onError, op
   profileEntry.innerHTML = '<span aria-hidden="true">✦</span><div><b>Путь Пивника</b><small>Награды за визиты</small></div><i aria-hidden="true">›</i>';
   menu?.prepend(profileEntry);
   void refresh().catch(() => {});
+  const qrModal = byId('qrModal');
+  if (qrModal) {
+    let wasOpen = qrModal.classList.contains('open');
+    new MutationObserver(() => {
+      const open = qrModal.classList.contains('open');
+      if (wasOpen && !open) void refresh().catch(() => {});
+      wasOpen = open;
+    }).observe(qrModal, { attributes: true, attributeFilter: ['class'] });
+  }
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) void refresh().catch(() => {});
   });

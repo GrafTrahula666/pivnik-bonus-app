@@ -56,11 +56,27 @@ async function grantMilestone(db, userId, reward) {
   } });
 }
 
-export async function updateVisitProgress(pool, { qrToken, staffId, action, milestone, ageVerified }) {
-  if (!['status', 'mark', 'deliver'].includes(action)) throw rejection(400, 'Неизвестное действие.');
+// The purchase writer already holds the customer's row lock. Execute after the
+// purchase writes its wallet balance, inside that same transaction.
+export async function recordVisitForPurchase(db, { userId, staffId = null, purchasedAt }) {
+  const inserted = await db.query(
+    `INSERT INTO pivnik_visits (user_id, visit_day, staff_id)
+     SELECT $1, ($3::timestamptz AT TIME ZONE 'Europe/Moscow')::date, $2
+     WHERE $3::timestamptz >= TIMESTAMPTZ '2026-12-14 00:00:00+03'
+     ON CONFLICT DO NOTHING RETURNING visit_day`,
+    [userId, staffId, purchasedAt]
+  );
+  if (!inserted.rows.length) return;
+  const { visits } = await getVisitProgress(db, userId);
+  const milestone = VISIT_REWARDS.find((reward) => reward.visits === visits);
+  if (milestone) await grantMilestone(db, userId, milestone);
+}
+
+export async function updateVisitProgress(pool, { qrToken, staffId, action, milestone, ageVerified, receiptConfirmed }) {
+  if (!['status', 'deliver'].includes(action)) throw rejection(400, 'Неизвестное действие.');
   const reward = VISIT_REWARDS.find((item) => item.pickup && item.visits === milestone);
-  if (action === 'deliver' && (!reward || ageVerified !== true)) {
-    throw rejection(400, 'Проверьте возраст гостя и выберите подарок.');
+  if (action === 'deliver' && (!reward || ageVerified !== true || receiptConfirmed !== true)) {
+    throw rejection(400, 'Проверьте возраст гостя и подтвердите операцию по кассе.');
   }
   const db = await pool.connect();
   try {
@@ -76,18 +92,7 @@ export async function updateVisitProgress(pool, { qrToken, staffId, action, mile
     const currentQr = await resolvePersonalQrRecord(db, qrToken);
     if (!user || String(currentQr?.id) !== String(user.id)) throw rejection(404, 'Личный QR-код не найден.');
     let changed = false;
-    if (action === 'mark') {
-      const inserted = await db.query(
-        `INSERT INTO pivnik_visits (user_id, visit_day, staff_id) VALUES ($1, ${localDay}, $2)
-         ON CONFLICT DO NOTHING RETURNING visit_day`, [user.id, staffId]
-      );
-      changed = inserted.rows.length > 0;
-    }
     const progress = await getVisitProgress(db, user.id);
-    if (action === 'mark' && changed) {
-      const reached = VISIT_REWARDS.find((item) => item.visits === progress.visits);
-      if (reached) await grantMilestone(db, user.id, reached);
-    }
     if (action === 'deliver') {
       if (progress.visits < milestone) throw rejection(409, 'Подарок пока недоступен.');
       const delivered = await db.query(
