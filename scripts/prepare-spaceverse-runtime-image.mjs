@@ -20,7 +20,7 @@ try{
   ||/^assets\/[a-zA-Z0-9_./-]+\.(?:svg|png|jpg|jpeg|webp|gif|woff|woff2|mp3|mp4)$/.test(name)
   ||/^migrations\/[0-9]{3}_[a-zA-Z0-9_-]+\.sql$/.test(name)));
  const files=new Set([...release.files.map(file=>file.path),...publicFiles,
-  'spaceverse-runtime-release.js','scripts/spaceverse-runtime-container-entrypoint.mjs']);
+  'assets/pivnik-winter/visit-rewards.js','spaceverse-runtime-release.js','scripts/spaceverse-runtime-container-entrypoint.mjs']);
  let total=0;
  for(const name of [...files].sort()){
   if(name.split('/').some(part=>!part||part==='..'||part.startsWith('.')))throw new Error();

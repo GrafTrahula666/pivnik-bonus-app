@@ -12,6 +12,7 @@ const litersText=(value:number)=>new Intl.NumberFormat('ru-RU',{maximumFractionD
 const aliasesFor=(name:string)=>BEER_CATALOG.find(item=>beerSearchKey(item.name)===beerSearchKey(name))?.aliases??[]
 
 export function BeerIntake({venue}:{venue:ApiVenue}){
+  const readOnly=venue.accessKind==='viewer'
   const [query,setQuery]=useState('')
   const [selected,setSelected]=useState<string|null>(null)
   const [liters,setLiters]=useState('')
@@ -53,7 +54,7 @@ export function BeerIntake({venue}:{venue:ApiVenue}){
   function select(id:string){setSelected(id);setLiters('');setError('');setNotice('');pendingOperation.current=null}
   function changeVolume(next:string){setLiters(next);setNotice('');pendingOperation.current=null}
   async function add(){
-    if(!product||parsed===null||saving||loading||!catalog?.writeEnabled)return
+    if(readOnly||!product||parsed===null||saving||loading||!catalog?.writeEnabled)return
     const operationId=pendingOperation.current??crypto.randomUUID()
     pendingOperation.current=operationId
     setSaving(true);setNotice('');setError('')
@@ -74,10 +75,10 @@ export function BeerIntake({venue}:{venue:ApiVenue}){
     }finally{setSaving(false)}
   }
   return <div className="page beer-intake">
-    <PageHead eyebrow="ЭВОТОР · ОСТАТКИ" title="Добавить литры в кассу" sub={venue.companyName+' → '+venue.name}
+    <PageHead eyebrow="ЭВОТОР · ОСТАТКИ" title={readOnly?'Остатки в кассе':'Добавить литры в кассу'} sub={venue.companyName+' → '+venue.name}
       actions={<button type="button" className="btn secondary" disabled={loading||saving} onClick={refresh}><RefreshCw size={16}/>Обновить</button>}/>
     <section className="card beer-intake-card">
-      <div className="beer-intake-heading"><PackagePlus size={22}/><div><h3>Найди сорт, введи литры и добавь</h3><p>Остатки загружаются непосредственно из Облака Эвотор.</p></div></div>
+      <div className="beer-intake-heading"><PackagePlus size={22}/><div><h3>{readOnly?'Просмотр остатков':'Найди сорт, введи литры и добавь'}</h3><p>Остатки загружаются непосредственно из Облака Эвотор.</p></div></div>
       <label className="beer-intake-label" htmlFor="beer-search">Поиск товара</label>
       <div className="beer-intake-search"><Search size={18}/><input id="beer-search" type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Например, Хадыженское"/></div>
       {loading&&<p role="status">Проверяю остатки в Эвоторе…</p>}
@@ -93,7 +94,7 @@ export function BeerIntake({venue}:{venue:ApiVenue}){
               <span className="beer-intake-name">{item.name}</span>
               <small>В Эвоторе: {litersText(item.quantity)} л</small>
             </button>
-            {open&&<div className="beer-intake-inline">
+            {open&&!readOnly&&<div className="beer-intake-inline">
               <span className="beer-intake-current">Сейчас в Эвоторе: <b>{litersText(item.quantity)} л</b></span>
               <label htmlFor="beer-volume">Добавить литров</label>
               <div className="beer-intake-volume"><input ref={volumeInput} id="beer-volume" inputMode="decimal" type="text" value={liters}
@@ -105,7 +106,7 @@ export function BeerIntake({venue}:{venue:ApiVenue}){
           </div>
         })}
       </div>
-      <p className="beer-intake-source">Только товары, учитываемые в литрах. Запись происходит в Облаке Эвотор. Появление остатка на терминале зависит от синхронизации кассы.</p>
+      <p className="beer-intake-source">Только товары, учитываемые в литрах. {!readOnly&&'Запись происходит в Облаке Эвотор. Появление остатка на терминале зависит от синхронизации кассы.'}</p>
     </section>
   </div>
 }
