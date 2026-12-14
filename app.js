@@ -1300,6 +1300,11 @@ function switchScreen(target, navigation = {}) {
 // Back must retain fromHistory even when the legacy overlay wraps switchScreen.
 const navigateScreen = switchScreen;
 window.__PIVNIK_GO_BACK__ = () => {
+  const visitDialog = $('.winter-visit-dialog[open]');
+  if (visitDialog) {
+    visitDialog.close();
+    return;
+  }
   if (labSession) {
     if (closeLabDialog()) return;
     const modal = $$('.modal.open').at(-1);
@@ -1683,7 +1688,7 @@ window.addEventListener('popstate', () => {
   if (labSession) pushLabHistory();
 });
 if (!IS_VK) tg?.BackButton?.onClick(() => {
-  if (labSession) window.__PIVNIK_GO_BACK__();
+  if (labSession || $('.winter-visit-dialog[open]')) window.__PIVNIK_GO_BACK__();
 });
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || !labSession || $('dialog.lab-dialog[open]') || !$('.modal.open')) return;

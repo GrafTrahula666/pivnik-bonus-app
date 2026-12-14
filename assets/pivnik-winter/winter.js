@@ -167,16 +167,12 @@ export async function mountVisitProgress({ fetchProgress, onUpdated, onError, op
     pendingAction = () => byId('heroQrButton').click();
     close();
   }));
-  function platformBack() {
-    if (dialog.open) close();
-  }
   window.addEventListener('popstate', () => {
     if (!dialog.open || history.state?.pivnikWinterVisits) return;
     historyEntry = false;
     close();
   });
   const telegramBack = window.Telegram?.WebApp?.BackButton;
-  telegramBack?.onClick?.(platformBack);
   dialog.addEventListener('close', () => {
     shell.classList.remove('winter-paused');
     telegramBack?.hide?.();
