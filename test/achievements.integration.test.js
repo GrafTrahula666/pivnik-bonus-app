@@ -188,6 +188,7 @@ test('PostgreSQL: достижения и пинта выдаются один �
 
     const state = await getUserAchievementState(db, userId, { sync: false });
     assert.equal(state.achievements.length, 37);
+    assert.ok(state.achievements.filter(item => item.code.startsWith('quest-')).every(item => item.progress.percent === 0));
     assert.equal(state.earned.length, 17);
     assert.equal(state.unannounced.length, 17);
     const monthly = state.earned.find((item) => item.code === 'monthly-top-spender');
@@ -198,7 +199,10 @@ test('PostgreSQL: достижения и пинта выдаются один �
     assert.equal(acknowledged.unannounced.length, 16);
 
     await db.exec(`CREATE TABLE pivnik_visits (user_id bigint, visit_day date, PRIMARY KEY(user_id,visit_day))`);
-    await db.query("INSERT INTO pivnik_visits SELECT $1, DATE '2026-12-14' + n FROM generate_series(0,364) n WHERE n NOT BETWEEN 70 AND 78", [userId]);
+    await db.query("INSERT INTO pivnik_visits VALUES ($1, DATE '2026-12-14')", [userId]);
+    const partial = await getUserAchievementState(db, userId, { sync: false });
+    assert.equal(partial.achievements.find(item => item.code === 'quest-monday').progress.percent, 50);
+    await db.query("INSERT INTO pivnik_visits SELECT $1, DATE '2026-12-14' + n FROM generate_series(1,364) n WHERE n NOT BETWEEN 70 AND 78", [userId]);
     const quests = await syncUserAchievements(db, userId);
     assert.equal(quests.granted.length, 20);
     assert.ok(quests.granted.every(code => code.startsWith('achievement:quest-')));

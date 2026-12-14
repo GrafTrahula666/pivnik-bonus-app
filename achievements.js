@@ -772,7 +772,10 @@ function awardedAchievementState(grants) {
     }
   }
 
-  const byCode = new Map([...activeAchievementCatalog(), visitAchievement].map((definition) => {
+  // Only actual grants may replace the measured progress with a completed definition.
+  const byCode = new Map([...activeAchievementCatalog(), visitAchievement]
+    .filter(definition => latestByAchievement.has(definition.code))
+    .map((definition) => {
     const grant = latestByAchievement.get(definition.code);
     return [definition.code, {
       ...publicDefinition(definition, definition.target),
