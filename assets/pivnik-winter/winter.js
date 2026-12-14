@@ -496,7 +496,6 @@ export async function mountWinter() {
   home.classList.add('winter-home-screen');
   shell.classList.add('pivnik-winter');
   document.querySelector('#labPlaygroundTitle').textContent = 'Игры';
-  document.querySelector('#labShopTitle').textContent = 'Магазин';
   document.querySelector('#labPlaygroundDialog .lab-sheet-kicker').textContent = 'Пивник Лаб';
 
   function syncOverlay() {

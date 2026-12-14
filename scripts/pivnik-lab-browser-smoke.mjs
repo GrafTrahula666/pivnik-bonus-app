@@ -89,7 +89,7 @@ try {
       page.on('console', msg => {
         if (msg.type() === 'error') diagnostics.push(msg.text());
       });
-      const profile = { id: '4242', provider: platform, firstName: 'Lab', lastName: 'QA', role: 'user', balance: 321, termsAccepted: true, onboardingComplete: true, avatarSource: 'preset_male', profileFrame: 'none', totalLiters: 12.5, beerProgressLiters: 3, beerGiftLiters: 0, status: { name: 'Путник', bonusPercent: 5 }, privacy: {} };
+      const profile = { id: '4242', provider: platform, firstName: 'Lab', lastName: 'QA', role: 'user', balance: 321, termsAccepted: true, onboardingComplete: true, avatarSource: 'preset_male', profileFrame: 'none', totalLiters: 12.5, beerProgressLiters: 3, beerGiftLiters: 0, status: { name: 'Путник', bonusPercent: 5 }, privacy: {}, availableFrames: [{ code: 'visit-frost', title: 'Новогодняя шапочка' }] };
       const payload = { token: 'fixture-session', profile, statuses: [], design: null };
       await page.addInitScript(() => {
         window.fixtureTelegramSwipesEnabled = true;
@@ -131,6 +131,19 @@ try {
           if (url.pathname === '/api/lab/chess') {
             status = chessAvailable ? 200 : 503;
             body = chessAvailable ? { url: 'https://ruslanych-ai-production.up.railway.app/' } : { error: 'Недоступно' };
+          }
+          if (url.pathname === '/api/shop/catalog') body = { items: [
+            { code: 'frame-lights', title: 'Огоньки', priceType: 'bonus', bonusPrice: 100, active: true }
+          ] };
+          if (url.pathname === '/api/me/profile' && request.method() === 'PUT') {
+            profile.profileFrame = request.postDataJSON().profileFrame;
+            body = { profile };
+          }
+          if (url.pathname === '/api/shop/buy') {
+            profile.availableFrames.push({ code: 'lights', title: 'Огоньки' });
+            profile.profileFrame = 'lights';
+            profile.balance -= 100;
+            body = { profile };
           }
           if (url.pathname === '/api/shop/inquiries') body = inquirySaved ? { ok: true, inquiry: { id: '72' } } : { ok: true, inquiry: { id: 'preview' } };
           return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -410,7 +423,20 @@ try {
       await page.locator('#achievementsModal.open').waitFor({ state: 'hidden' });
 
       await page.locator('#labShop').click();
-      await textIs('#labShopDialog', 'Мы в скором времени добавим ассортимент');
+      const frameStore = page.locator('#labShopDialog');
+      const buy = frameStore.getByRole('button', { name: /Купить.*100 Б/ });
+      await buy.waitFor();
+      if (width === 390) {
+        await frameStore.getByRole('button', { name: 'Мои рамки' }).click();
+        await frameStore.getByRole('button', { name: 'Применить' }).click();
+        await frameStore.getByRole('button', { name: 'На аватаре' }).waitFor();
+        assert.equal(profile.profileFrame, 'visit-frost');
+        await frameStore.getByRole('button', { name: 'За бонусы' }).click();
+        page.once('dialog', dialog => dialog.accept());
+        await buy.click();
+        await frameStore.getByRole('button', { name: 'На аватаре' }).waitFor();
+        assert.equal(profile.profileFrame, 'lights');
+      }
       await page.goBack();
       await page.locator('#labShopDialog[open]').waitFor({ state: 'hidden' });
       await screen('spaceverse-lab');
