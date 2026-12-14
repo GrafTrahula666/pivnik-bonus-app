@@ -1,6 +1,20 @@
+import { VISIT_REWARDS } from './assets/pivnik-winter/visit-rewards.js';
 import { createAchievementTransactionPersistence } from './achievement-transaction-persistence.js';
 
 const MOSCOW_TIME_ZONE = 'Europe/Moscow';
+
+const companion = VISIT_REWARDS.find((reward) => reward.achievement);
+const visitAchievement = Object.freeze({
+  code: companion.achievement,
+  title: companion.title,
+  description: 'Накопите 25 подтверждённых визитов в «Пути Пивника».',
+  rarity: 'legendary',
+  icon: 'spark',
+  unit: 'count',
+  target: companion.visits,
+  rewardBeerMl: 0,
+  rewardBonus: companion.bonus
+});
 
 const catalog = [
   {
@@ -627,7 +641,7 @@ export async function getUserAchievementState(db, userId, { sync = true } = {}) 
   }));
   // Switched-off and manual achievements stay visible to the guests who already have them.
   const shown = new Set(achievements.map((item) => item.code));
-  for (const definition of activeAchievementCatalog()) {
+  for (const definition of [...activeAchievementCatalog(), visitAchievement]) {
     const earned = awarded.byCode.get(definition.code);
     if (!shown.has(definition.code) && earned?.earned) achievements.push({ ...earned, eligible: true });
   }
@@ -657,7 +671,7 @@ function awardedAchievementState(grants) {
     }
   }
 
-  const byCode = new Map(activeAchievementCatalog().map((definition) => {
+  const byCode = new Map([...activeAchievementCatalog(), visitAchievement].map((definition) => {
     const grant = latestByAchievement.get(definition.code);
     return [definition.code, {
       ...publicDefinition(definition, definition.target),

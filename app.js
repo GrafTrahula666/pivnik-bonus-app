@@ -184,6 +184,7 @@ function avatarFallback(entity = {}) {
 
 // PIVNIK_ICECREAM69A_FRAME_20260909
 function avatarFrameClass(entity = {}) {
+  if (['visit-frost', 'visit-aurora'].includes(entity.profileFrame)) return `avatar-frame avatar-frame-${entity.profileFrame}`;
   if (rewardFrameDefinition(entity.profileFrame)) return `avatar-frame avatar-frame-reward avatar-frame-${entity.profileFrame}`;
   if (entity.profileFrame === 'gold-bars') return 'avatar-frame avatar-frame-gold-bars';
   if (entity.profileFrame === 'money') return 'avatar-frame avatar-frame-money';
@@ -809,9 +810,14 @@ function renderWheelStatus() {
   const nextFreeHint = $('#wheelNextFreeHint');
   const balanceHint = $('#wheelBalanceHint');
   const homeStatus = $('#homeWheelStatus');
+  const homeEntry = $('#openWheelButton');
+  const pending = pendingWheelRequest();
+  if (homeEntry?.dataset) {
+    homeEntry.dataset.freeSpin = String(state.wheel.status?.freeAvailable === true && !pending);
+  }
   if (!button || !availability || !nextFreeHint || !balanceHint) return;
 
-  if (pendingWheelRequest()) {
+  if (pending) {
     button.textContent = state.wheel.busy ? 'Проверяем результат…' : 'Проверить результат';
     button.disabled = state.wheel.busy;
     availability.textContent = 'Результат предыдущего вращения ещё не подтверждён.';
@@ -1168,7 +1174,13 @@ function toast(text) {
   element._timer = setTimeout(() => element.classList.remove('show'), 2800);
 }
 
+let lastWinterHaptic = -Infinity;
 function haptic(type = 'light') {
+  if (document.querySelector('#appShell.pivnik-winter:not(.service-mode) .client-screen.active')) {
+    const now = performance.now();
+    if (type !== 'heavy' || now - lastWinterHaptic < 12000) return;
+    lastWinterHaptic = now;
+  }
   try { refreshTelegramBridge()?.HapticFeedback?.impactOccurred(type); } catch (_) {}
 }
 
@@ -1288,6 +1300,11 @@ function switchScreen(target, navigation = {}) {
 // Back must retain fromHistory even when the legacy overlay wraps switchScreen.
 const navigateScreen = switchScreen;
 window.__PIVNIK_GO_BACK__ = () => {
+  const visitDialog = $('.winter-visit-dialog[open]');
+  if (visitDialog) {
+    visitDialog.close();
+    return;
+  }
   if (labSession) {
     if (closeLabDialog()) return;
     const modal = $$('.modal.open').at(-1);
@@ -1301,7 +1318,10 @@ window.__PIVNIK_GO_BACK__ = () => {
   let previous = state.screenHistory.pop();
   while (previous === active && state.screenHistory.length) previous = state.screenHistory.pop();
   navigateScreen(previous || (active === 'client' ? 'profile' : 'client'), { fromHistory: true });
-  if (active === 'wheel' && previous === 'spaceverse-lab') openLabPlayground();
+  if (active === 'wheel' && previous === 'spaceverse-lab' &&
+      (!$('#spaceverseLabScreen')?.classList.contains('winter-lab') || wheelFromPlayground)) {
+    openLabPlayground();
+  }
 };
 
 function currentLevelIndex() {
@@ -1644,6 +1664,7 @@ async function contactOwnerAboutItem(code) {
 const LAB_SCREENS = new Set(['spaceverse-lab', 'spaceverse-business', 'wheel', 'league', 'league-seasons']);
 let labSession = false;
 let labLeaving = false;
+let wheelFromPlayground = false;
 let spaceverseLeadMode = 'business';
 let spaceverseLeadPending = false;
 
@@ -1667,7 +1688,7 @@ window.addEventListener('popstate', () => {
   if (labSession) pushLabHistory();
 });
 if (!IS_VK) tg?.BackButton?.onClick(() => {
-  if (labSession) window.__PIVNIK_GO_BACK__();
+  if (labSession || $('.winter-visit-dialog[open]')) window.__PIVNIK_GO_BACK__();
 });
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || !labSession || $('dialog.lab-dialog[open]') || !$('.modal.open')) return;
@@ -1677,10 +1698,12 @@ document.addEventListener('keydown', (event) => {
 
 function openSpaceverseLab() {
   if (labSession || labLeaving) return;
-  $$('[data-lab-art]:not([href])').forEach((image) => {
-    image.setAttribute('href', image.getAttribute('data-lab-art'));
-  });
   const screen = $('[data-screen="spaceverse-lab"]');
+  if (!screen.classList.contains('winter-lab')) {
+    [...screen.querySelectorAll('[data-lab-art]:not([href])')].forEach((image) => {
+      image.setAttribute('href', image.getAttribute('data-lab-art'));
+    });
+  }
   screen.classList.remove('lab-projectors-reveal');
   pushLabHistory();
   labSession = true;
@@ -2605,6 +2628,7 @@ async function refreshMe() {
   const data = await api('/api/me');
   applyProfilePayload(data);
   void loadSecondaryData();
+  void refreshVisitProgress?.().catch(() => {});
   void loadWheelStatus().catch((error) => console.warn('Wheel status refresh skipped:', error));
 }
 
@@ -2649,6 +2673,32 @@ function renderCoreProfile() {
   }
 }
 
+let visitProgressMount;
+let refreshVisitProgress;
+function startVisitProgress() {
+  if (IS_VK || visitProgressMount || !state.profile?.termsAccepted) return;
+  visitProgressMount = Promise.resolve(window.__PIVNIK_HOME_READY__)
+    .catch(() => {})
+    .then(() => import('/assets/pivnik-winter/winter.js?v=3'))
+    .then(({ mountVisitProgress }) => mountVisitProgress({
+      fetchProgress: () => api('/api/me/visits', { retries: 0 }),
+      onUpdated: () => {
+        void refreshMe().catch(() => {});
+        void showHistory().catch(() => {});
+        haptic('heavy');
+      },
+      onError: (error) => toast(error.message),
+      openFrames: () => {
+        void refreshMe().then(() => {
+          navigateScreen('profile');
+          openProfileSetup(1);
+        }).catch((error) => toast(error.message));
+      }
+    }))
+    .then((refresh) => { refreshVisitProgress = refresh; })
+    .catch(() => { visitProgressMount = null; });
+}
+
 function applyProfilePayload(data) {
   if (!data?.profile) throw new Error('Сервер не передал профиль.');
   state.profile = data.profile;
@@ -2658,6 +2708,7 @@ function applyProfilePayload(data) {
     catch (error) { console.warn('Design update skipped:', error); }
   }
   renderCoreProfile();
+  if (!IS_VK) startVisitProgress();
 }
 
 async function loadSecondaryData() {
@@ -2776,6 +2827,7 @@ async function acceptTerms() {
     if (data?.profile) state.profile = data.profile;
     closeModal('consentModal');
     renderProfile();
+    startVisitProgress();
     toast('Правила приняты');
     void loadSecondaryData();
   } finally {
@@ -2923,6 +2975,8 @@ async function deleteOwnAccount() {
 async function resolveQr(payload) {
   const data = await api('/api/staff/qr/resolve', { method: 'POST', body: JSON.stringify({ payload }) });
   state.resolvedClient = { qrToken: data.qrToken, shortCode: data.shortCode, profile: data.client };
+  $('#staffVisitControls')?.classList.add('hidden');
+  void loadStaffVisitProgress(state.resolvedClient).catch(() => {});
   $('#scanClient').classList.add('hidden');
   $('#manualCodeButton').classList.add('hidden');
   $('#clientFound').classList.remove('hidden');
@@ -2933,6 +2987,76 @@ async function resolveQr(payload) {
   updateResolvedBeer(data.client);
   updateCalculation();
   haptic('medium');
+}
+
+async function loadStaffVisitProgress(client) {
+  if (IS_VK || !$('#staffVisitControls')) return;
+  const { VISIT_REWARDS } = await import('/assets/pivnik-winter/visit-rewards.js?v=1');
+  if (state.resolvedClient !== client) return;
+  const controls = $('#staffVisitControls');
+  const status = $('#staffVisitStatus');
+  const retry = $('#staffVisitRetry');
+  const pickups = $('#staffVisitPickups');
+  const verified = $('#staffVisitAge');
+  let progress;
+  let busy = false;
+  verified.checked = false;
+  controls.classList.remove('hidden');
+
+  async function submit(action, milestone) {
+    if (busy || state.resolvedClient !== client) return;
+    busy = true;
+    retry.disabled = true;
+    for (const button of pickups.querySelectorAll('button')) button.disabled = true;
+    try {
+      const result = await api('/api/staff/visits', {
+        method: 'POST',
+        retries: 0,
+        body: JSON.stringify({
+          action, milestone, qrToken: client.qrToken,
+          ageVerified: verified.checked, receiptConfirmed: verified.checked
+        })
+      });
+      if (state.resolvedClient !== client) return;
+      progress = result;
+      if (action === 'deliver') {
+        verified.checked = false;
+        toast(result.changed ? 'Выдача подарка сохранена' : 'Подарок уже выдан');
+      }
+    } catch (error) {
+      if (state.resolvedClient === client) toast(error.message);
+    } finally {
+      busy = false;
+      if (state.resolvedClient === client) render();
+    }
+  }
+
+  function render() {
+    status.textContent = progress
+      ? `Визитов: ${progress.visits}${progress.markedToday ? ' · сегодня засчитано' : ''}`
+      : 'Прогресс пока недоступен';
+    retry.hidden = Boolean(progress);
+    retry.disabled = false;
+    const available = VISIT_REWARDS.filter(({ pickup, visits }) =>
+      pickup && progress?.visits >= visits && !progress.delivered.includes(visits));
+    $('#staffVisitAgeLabel').classList.toggle('hidden', available.length === 0);
+    pickups.replaceChildren(...available.map((reward) => {
+      const action = document.createElement('button');
+      action.type = 'button';
+      action.className = 'secondary';
+      action.textContent = 'Отметить выдачу · ' + reward.pickup;
+      action.disabled = !verified.checked;
+      action.addEventListener('click', () => void submit('deliver', reward.visits));
+      return action;
+    }));
+  }
+
+  verified.onchange = () => { if (!busy) render(); };
+  retry.onclick = () => void submit('status');
+  pickups.replaceChildren();
+  $('#staffVisitAgeLabel').classList.add('hidden');
+  status.textContent = 'Загружаем визиты…';
+  await submit('status');
 }
 
 function scanQr() {
@@ -2989,6 +3113,7 @@ function manualCode() {
 
 function clearResolvedClient() {
   state.resolvedClient = null;
+  $('#staffVisitControls')?.classList.add('hidden');
   $('#scanClient').classList.remove('hidden');
   $('#manualCodeButton').classList.remove('hidden');
   $('#clientFound').classList.add('hidden');
@@ -3187,6 +3312,7 @@ async function createSale() {
     state.resolvedClient = { ...state.resolvedClient, profile: data.client };
     $('#foundMeta').textContent = `${fmt(data.client.balance)} бонусов · ${data.client.status.bonusPercent}% начисление`;
     updateResolvedBeer(data.client);
+    void loadStaffVisitProgress(state.resolvedClient).catch(() => {});
     if (state.profile?.id === data.client.id) {
       state.profile = data.client;
       renderProfile();
@@ -3981,7 +4107,10 @@ $('#navQrButton')?.addEventListener('click', () => showQr().catch((error) => toa
 $('#heroQrButton')?.addEventListener('click', () => showQr().catch((error) => toast(error.message)));
 $('#openPromosButton')?.addEventListener('click', () => switchScreen('actions'));
 $('#openShopButton')?.addEventListener('click', () => { openModal('shopModal'); renderShopCatalog(); });
-$('#openWheelButton')?.addEventListener('click', openWheel);
+$('#openWheelButton')?.addEventListener('click', () => {
+  wheelFromPlayground = false;
+  openWheel();
+});
 $('#openSpaceverseBusiness')?.addEventListener('click', openSpaceverseBusinessPage);
 $('#spaceverseBusinessBack')?.addEventListener('click', () => window.__PIVNIK_GO_BACK__?.());
 $('#openSpaceverseLab')?.addEventListener('click', openSpaceverseLab);
@@ -3995,7 +4124,11 @@ $('#labPartner')?.addEventListener('click', () => openSpaceverseLeadPage('partne
 $('#labShop')?.addEventListener('click', () => showLabDialog('labShopDialog'));
 $('#labPlayground')?.addEventListener('click', openLabPlayground);
 $('#labPantheon')?.addEventListener('click', () => showLabDialog('labPantheonDialog'));
-$('#labWheel')?.addEventListener('click', () => { closeLabDialog(); openWheel(); });
+$('#labWheel')?.addEventListener('click', () => {
+  wheelFromPlayground = true;
+  closeLabDialog();
+  openWheel();
+});
 $('#labLeague')?.addEventListener('click', () => { closeLabDialog(); switchScreen('league'); });
 $('#labAchievements')?.addEventListener('click', () => { closeLabDialog(); openAchievementHub(); });
 $('#labWelcomeContinue')?.addEventListener('click', closeLabDialog);
