@@ -117,6 +117,7 @@ async function accrueSale(db, doc, ledger) {
   if (!unlimited) await db.query('UPDATE wallets SET balance=$1,updated_at=NOW() WHERE user_id=$2', [balanceAfter, user.id]);
   await db.query(`INSERT INTO pos_bonus_accruals(source,store_id,document_id,kind,client_id,transaction_id,bonus_delta,status)
     VALUES('evotor',$1,$2,'accrue',$3,$4,$5,'applied')`, [doc.store_id, doc.document_id, user.id, transaction.id, bonus]);
+  await ledger.recordVisit?.(db, { userId: user.id, purchasedAt: doc.closed_at });
   return { documentId: doc.document_id, kind: 'accrue', status: 'applied', bonus, beerMl, balanceAfter, amountCents, user, transaction };
 }
 
@@ -215,7 +216,7 @@ export async function processPosBonuses(pool, { storeId, ledger, limit = 50 }) {
     try {
       await db.query('BEGIN');
       await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`pos-bonus:${storeId}:${candidate.document_id}`]);
-      const doc = (await db.query(`SELECT d.store_id,d.document_id,d.type,d.amount_cents,d.snapshot FROM pos_documents d
+      const doc = (await db.query(`SELECT d.store_id,d.document_id,d.type,d.amount_cents,d.closed_at,d.snapshot FROM pos_documents d
         WHERE d.source='evotor' AND d.store_id=$1 AND d.document_id=$2 AND NOT EXISTS (SELECT 1 FROM pos_bonus_accruals a
           WHERE a.source=d.source AND a.store_id=d.store_id AND a.document_id=d.document_id)`,
       [storeId, candidate.document_id])).rows[0];
