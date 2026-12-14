@@ -115,3 +115,25 @@ if (failures.length) {
   console.error(`Production probe failed: ${failures.join('; ')}`);
   process.exitCode = 1;
 }
+
+// Compare public Telegram resources with the release checkout without logging payloads.
+const { readFile } = await import('node:fs/promises');
+const document = results.find(item => item.service.name === 'telegram' && item.pathname === '/');
+const appPath = (await readFile('index.html', 'utf8')).match(/src="(app\.js\?v=[^"]+)"/)[1];
+const files = [
+  appPath, 'assets/home-mazut/home.js?v=15', 'assets/pivnik-winter/winter.js?v=3',
+  'assets/pivnik-winter/visit-rewards.js?v=1', 'assets/pivnik-winter/winter.css?v=2',
+  ...['moon', 'tree', 'earth'].map(name => 'assets/pivnik-winter/' + name + '.webp')
+];
+const marks = [document.body.includes(appPath) ? 'entry=match' : 'entry=different'];
+for (const path of files) {
+  const name = path.split('?')[0];
+  const local = await readFile(name);
+  const response = await fetch(new URL(path, document.service.baseUrl), { signal: AbortSignal.timeout(15000) });
+  const same = response.ok && local.equals(Buffer.from(await response.arrayBuffer()));
+  marks.push(name.split('/').pop() + '=' + (same ? 'match' : 'different-' + response.status));
+}
+const visits = await fetch(new URL('/api/me/visits', document.service.baseUrl), { signal: AbortSignal.timeout(15000) });
+marks.push('visits-anonymous=' + visits.status);
+console.log('::notice title=Telegram release resources::' + marks.join(' '));
+if (marks.some(mark => mark.includes('different')) || ![401, 403].includes(visits.status)) process.exitCode = 1;

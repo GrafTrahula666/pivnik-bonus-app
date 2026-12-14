@@ -89,6 +89,13 @@ async function main() {
     telegramUrl: productionUrl('telegram', process.env.TELEGRAM_APP_URL),
     vkUrl: productionUrl('vk', process.env.VK_APP_URL)
   });
+  if (process.env.GITHUB_ACTIONS === 'true') {
+    for (const platform of ['telegram', 'vk']) {
+      const sha = result[platform]?.releaseCommit;
+      const verified = typeof sha === 'string' && /^[a-f0-9]{40}$/i.test(sha);
+      console.log(`::notice title=Railway ${platform}::release=${verified ? sha : 'unknown'}`);
+    }
+  }
   console.log(JSON.stringify(result, null, 2));
   if (!result.ok) process.exitCode = 1;
 }
