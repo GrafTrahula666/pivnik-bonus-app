@@ -117,6 +117,7 @@ if (failures.length) {
 }
 
 // Compare public Telegram resources with the release checkout without logging payloads.
+const { createHash } = await import('node:crypto');
 const { readFile } = await import('node:fs/promises');
 const document = results.find(item => item.service.name === 'telegram' && item.pathname === '/');
 const appPath = (await readFile('index.html', 'utf8')).match(/src="(app\.js\?v=[^"]+)"/)[1];
@@ -130,8 +131,17 @@ for (const path of files) {
   const name = path.split('?')[0];
   const local = await readFile(name);
   const response = await fetch(new URL(path, document.service.baseUrl), { signal: AbortSignal.timeout(15000) });
-  const same = response.ok && local.equals(Buffer.from(await response.arrayBuffer()));
+  const remote = Buffer.from(await response.arrayBuffer());
+  // app.js is rewritten by npm run materialize. Pin its prepared SHA256 for 7f3ee5a.
+  const same = response.ok && (path === appPath
+    ? createHash('sha256').update(remote).digest('hex') === '19dd4a2f9227d46f584f2d35fa18e2439df5ea35ca2c57ebe834aa142492192f'
+    : local.equals(remote));
   marks.push(name.split('/').pop() + '=' + (same ? 'match' : 'different-' + response.status));
+}
+for (const item of results.filter(r => r.pathname === '/api/release-readiness')) {
+  const sha = JSON.parse(item.body).releaseCommit;
+  if (typeof sha === 'string' && /^[a-f0-9]{40}$/i.test(sha)) marks.push(item.service.name + '=' + sha);
+  if (sha !== '7f3ee5a3eca49c1005c526d19905312d86d648a1') process.exitCode = 1;
 }
 const visits = await fetch(new URL('/api/me/visits', document.service.baseUrl), { signal: AbortSignal.timeout(15000) });
 marks.push('visits-anonymous=' + visits.status);
