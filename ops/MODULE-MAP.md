@@ -123,6 +123,34 @@ changes are required.
 client and VK bundle with fixture APIs. `test/league-seasons.test.js`
 checks the historical query in PGlite and both HTTP bindings.
 
+
+### Winter client and Pivnik visits
+
+The Telegram client selects the winter theme from December 14, 2026 through
+January 14, 2027, Moscow time. The `winter=0` query disables the theme and
+`winter=1` previews it outside the dates. «Путь Пивника» remains in the
+profile year-round. The five ornaments open the existing Lab sections.
+
+The authenticated `GET /api/me/visits` and staff-only `POST /api/staff/visits`
+are implemented by the canonical Express server behind the existing gateway.
+Staff use an active shift or an authorized administrator session and select
+the guest through the existing personal QR resolver. No purchase is required.
+The current calendar day comes from PostgreSQL in Europe/Moscow. Migration 027
+adds only the visit and physical pickup ledgers. Existing receipts are not
+backfilled. A user lock and unique constraints serialize visits and pickups.
+
+Milestones grant a frame at 3 and 100 bonuses at 5. At 25 they grant «Соратник
+Пивника», the aurora frame and 100 bonuses. Wallet credits also appear in
+transaction history. At 10, 20 and 25, staff record separate one-time physical
+pickups of 1 litre, pizza and beer, and 3 litres. Staff must verify age before
+pickup. Physical rewards do not change the standard beer balance. Guest
+progress and automatic awards roll back together on transaction failure.
+
+In development, `?demo=1&winter=1&winter-demo=1&visits=25` can display a
+read-only fixture. Remove `winter-demo=1` to test the real visit ledger against
+the demo database. Rolling back the release leaves the additive tables and
+earned rewards in the database.
+
 ## Temporary white-gold restoration (2026-11-05, review branch)
 
 `app.js:applyDesign` ignores the stale published Halloween skin without changing

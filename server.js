@@ -1,3 +1,4 @@
+import { getVisitProgress, updateVisitProgress, removeVisitProgress } from './pivnik-visits.js';
 import { getLeagueSeasons } from './league-seasons.js';
 import { registerWalletRoutes } from './routes/wallet.js';
 import { createSpaceverseCustomerHttp } from './routes/spaceverse-customer.js';
@@ -276,6 +277,7 @@ function profileFrameFromRow(row) {
   if (isIceCream69ARow(row)) return 'icecream69a';
   if (isOwnerRow(row)) {
     const selectedFrame = String(row?.profile_frame || row?.profileFrame || '');
+    if (selectedRewardFrame(row) && row.owned_frame_ids?.includes(selectedFrame)) return selectedFrame;
     return OWNER_FRAME_CODES.has(selectedFrame) ? selectedFrame : 'money';
   }
   if (isAnnaRow(row) || String(row?.profile_frame || row?.profileFrame || '') === 'anna') return 'anna';
@@ -321,7 +323,8 @@ function achievementsFromRow(row) {
 function availableFramesFromRow(row) {
   if (isIceCream69ARow(row)) return [{ code: 'icecream69a', title: 'Персональная рамка 🔞 😈' }];
   if (isOwnerRow(row)) return OWNER_FRAME_CATALOG.map((frame) => ({ ...frame }))
-    .filter((frame) => frame.code !== CREATOR_FRAME.code || isCreatorFrameOwner(row, ownerTelegramId, ownerVkId));
+    .filter((frame) => frame.code !== CREATOR_FRAME.code || isCreatorFrameOwner(row, ownerTelegramId, ownerVkId))
+    .concat(giftedFrameChoices(row).filter((frame) => frame.code.startsWith('visit-')));
   if (isAnnaRow(row)) return [{ code: 'anna', title: 'Персональная рамка Анны' }];
   if (String(row?.profile_frame || '') === 'olesya') return [{ code: 'olesya', title: 'Рамка из множества сердечек' }];
   if (String(row?.profile_frame || '') === 'vladislav') return [{ code: 'vladislav', title: 'Рамка из 12 пульсирующих какашек' }];
@@ -1221,6 +1224,7 @@ async function deleteAccountData(userId, confirmation) {
     await client.query('DELETE FROM account_link_attempts WHERE user_id = $1::bigint', [userId]);
     await client.query('DELETE FROM user_identities WHERE user_id = $1::bigint', [userId]);
     await client.query('DELETE FROM bar_customers WHERE user_id = $1::bigint', [userId]);
+    await removeVisitProgress(client, userId);
     await client.query('DELETE FROM reward_grants WHERE user_id = $1::bigint', [userId]);
     await client.query('DELETE FROM beta_grants WHERE user_id = $1::bigint', [userId]);
     await client.query('DELETE FROM qr_aliases WHERE user_id = $1::bigint OR source_user_id = $1::bigint', [userId]);
@@ -1782,7 +1786,8 @@ app.delete('/api/me/account', authRequired, async (req, res, next) => {
 app.get('/api/achievements', authRequired, async (req, res, next) => {
   try {
     const state = await getUserAchievementState(pool, req.user.id);
-    const legendary = (req.user.achievements || []).filter((item) => item.rarity === 'legendary');
+    const legendary = (req.user.achievements || []).filter((item) =>
+      item.rarity === 'legendary' && !state.earned.some(({ code }) => code === item.code));
     res.json({
       achievements: state.achievements,
       profileAchievements: [...legendary, ...state.earned],
@@ -2197,6 +2202,30 @@ app.post('/api/staff/qr/resolve', authRequired, requireRole('staff', 'admin'), a
     if (!user) return res.status(404).json({ error: 'Персональный код не найден.' });
     res.json({ qrToken: user.qr_token, shortCode: user.qr_short_code, client: await getProfile(user.id) });
   } catch (error) {
+    next(error);
+  }
+});
+
+// The gateway checks its current consent version before proxying to the loopback child.
+app.get('/api/me/visits', authRequired, async (req, res, next) => {
+  if (!isChildServer && !req.user.termsAccepted) return res.status(428).json({ error: 'Сначала примите правила программы.' });
+  try {
+    res.json(await getVisitProgress(pool, req.user.id));
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post('/api/staff/visits', authRequired, requireRole('staff', 'admin'), async (req, res, next) => {
+  if (!isChildServer && !req.user.termsAccepted) return res.status(428).json({ error: 'Сначала примите правила программы.' });
+  try {
+    const staff = await resolveActingStaff(req);
+    if (!staff) return res.status(401).json({ error: 'Сессия сотрудника истекла. Введите PIN снова.' });
+    const { qrToken, action, milestone, ageVerified } = req.body || {};
+    const progress = await updateVisitProgress(pool, { qrToken, action, milestone, ageVerified, staffId: staff.id });
+    res.json(progress);
+  } catch (error) {
+    if (error.statusCode) return res.status(error.statusCode).json({ error: error.message });
     next(error);
   }
 });
