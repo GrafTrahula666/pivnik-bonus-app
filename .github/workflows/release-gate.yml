@@ -6,10 +6,28 @@ on:
     branches:
       - main
       - 'audit/**'
+  workflow_dispatch:
+    inputs:
+      release_sha:
+        description: 'Exact 40-character main commit SHA to deploy (not a PR SHA)'
+        type: string
+        required: true
+      release_confirm:
+        description: 'Explicit production release approval'
+        type: choice
+        required: true
+        options:
+          - CANCEL
+          - DEPLOY_PIVNIK_PRODUCTION
+        default: CANCEL
 
 concurrency:
+  # Keep release checks serialized per ref and never cancel any queued run.
+  # Railway Wait for CI may ignore cancelled workflows when another CI passes.
+  # Do not give main unique concurrent groups: the workflow includes a deploy.
   group: release-gate-${{ github.ref }}
-  cancel-in-progress: true
+  queue: max
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -33,17 +51,57 @@ jobs:
       - name: Install exact dependencies
         run: npm ci
 
+      - name: Install exact Business dependencies
+        run: npm ci --prefix admin-platform
+
+      - name: Audit canonical runtime retirement evidence
+        env:
+          RUNTIME_RETIREMENT_REPORT_DIR: artifacts/runtime-retirement
+          RUNTIME_RETIREMENT_PHASE: canonical
+        run: npm run audit:runtime-retirement
+
+      - name: Verify canonical VK startup survives prestart and materialization
+        run: npm run verify:vk-startup-parity
+
       - name: Materialize release sources
         run: npm run materialize
 
       - name: Verify materialized release state
         run: test -f .pivnik-materialized
 
+      - name: Verify release materialization is idempotent
+        shell: bash
+        run: |
+          before="$(git diff --binary -- . ':(exclude).pivnik-materialized' ':(exclude)artifacts/runtime-retirement' | sha256sum | cut -d' ' -f1)"
+          npm run materialize
+          after="$(git diff --binary -- . ':(exclude).pivnik-materialized' ':(exclude)artifacts/runtime-retirement' | sha256sum | cut -d' ' -f1)"
+          if [ "$before" != "$after" ]; then
+            echo "::error title=Non-idempotent release materialization::A second materialization changed the prepared release sources."
+            git diff --stat -- . ':(exclude).pivnik-materialized' ':(exclude)artifacts/runtime-retirement'
+            exit 1
+          fi
+
+      - name: Audit materialized runtime retirement evidence
+        env:
+          RUNTIME_RETIREMENT_REPORT_DIR: artifacts/runtime-retirement
+          RUNTIME_RETIREMENT_PHASE: materialized
+        run: npm run audit:runtime-retirement
+
+      - name: Upload runtime retirement audit evidence
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtime-retirement-audit-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/runtime-retirement/
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Check JavaScript syntax
         run: npm run check
 
-      - name: Check shell scripts
-        run: bash -n ops/backup-postgres.sh ops/restore-postgres.sh vk-api-gateway/bootstrap-nip.sh
+      - name: Check backup and restore scripts
+        run: bash -n ops/backup-postgres.sh ops/restore-postgres.sh
 
       - name: Run automated tests
         shell: bash
@@ -62,24 +120,35 @@ jobs:
             exit "$status"
           fi
 
+      - name: Run Business tests with Vitest
+        run: npm test --prefix admin-platform
+
+      - name: Audit Business dependencies
+        run: npm audit --prefix admin-platform --audit-level=high
+
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high
 
       - name: Verify package contents
         run: npm pack --dry-run
 
-      - name: Synchronize strong production secrets
+      - name: Verify existing production secrets without changing them
         if: >-
           (github.event_name == 'push' &&
            (github.ref == 'refs/heads/audit/final-release-gate-20260804' || github.ref == 'refs/heads/main')) ||
           (github.event_name == 'pull_request' &&
            github.event.pull_request.head.repo.full_name == github.repository &&
-           github.head_ref == 'audit/final-release-gate-20260804')
+           github.head_ref == 'audit/final-release-gate-20260804') ||
+          (github.event_name == 'workflow_dispatch' &&
+          github.ref == 'refs/heads/main' &&
+          inputs.release_sha == github.sha &&
+          inputs.release_confirm == 'DEPLOY_PIVNIK_PRODUCTION')
         env:
           RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_API_TOKEN }}
+          RAILWAY_PRODUCTION_READ_TOKEN: ${{ github.ref == 'refs/heads/main' && secrets.RAILWAY_PRODUCTION_READ_TOKEN || '' }}
         run: |
           node --check scripts/railway-ensure-production-secrets.mjs
-          node scripts/railway-ensure-production-secrets.mjs
+          node scripts/railway-ensure-production-secrets.mjs --check
 
       - name: Unify VK legacy database into canonical production
         if: >-
@@ -106,25 +175,49 @@ jobs:
         run: node scripts/railway-repair-anna-frame-and-consent.mjs
 
       - name: Deploy exact commit and verify both production services
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: >-
+          github.event_name == 'workflow_dispatch' &&
+          github.ref == 'refs/heads/main' &&
+          inputs.release_sha == github.sha &&
+          inputs.release_confirm == 'DEPLOY_PIVNIK_PRODUCTION'
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
           RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_API_TOKEN }}
           RELEASE_COMMIT_SHA: ${{ github.sha }}
-        run: node scripts/railway-deploy-and-verify-production.mjs
+        shell: bash
+        run: |
+          # Fail closed if main moved while a manually approved release waited.
+          current_main="$(git ls-remote --heads origin main | cut -f1)"
+          if [ -z "$current_main" ] || [ "$current_main" != "$RELEASE_COMMIT_SHA" ]; then
+            echo "::error title=Stale production release::origin/main changed or could not be verified; no deployment attempted."
+            exit 1
+          fi
+          node scripts/railway-deploy-and-verify-production.mjs
 
       - name: Probe production documents and public endpoints
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: >-
+          github.event_name == 'workflow_dispatch' &&
+          github.ref == 'refs/heads/main' &&
+          inputs.release_sha == github.sha &&
+          inputs.release_confirm == 'DEPLOY_PIVNIK_PRODUCTION'
         run: node scripts/probe-current-production.mjs
 
       - name: Verify separate Telegram and VK production accounts
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: >-
+          github.event_name == 'workflow_dispatch' &&
+          github.ref == 'refs/heads/main' &&
+          inputs.release_sha == github.sha &&
+          inputs.release_confirm == 'DEPLOY_PIVNIK_PRODUCTION'
         env:
           RELEASE_COMMIT_SHA: ${{ github.sha }}
         run: node scripts/verify-platform-separation-production.mjs
 
       - name: Verify signed Telegram and VK production sessions
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: >-
+          github.event_name == 'workflow_dispatch' &&
+          github.ref == 'refs/heads/main' &&
+          inputs.release_sha == github.sha &&
+          inputs.release_confirm == 'DEPLOY_PIVNIK_PRODUCTION'
         env:
           RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_API_TOKEN }}
           RELEASE_COMMIT_SHA: ${{ github.sha }}

@@ -1,125 +1,87 @@
-# VK Native Hosting migration runbook
+# VK Native Hosting production runbook
 
-Цель: убрать зависимость браузера пользователя VK от прямой доступности Railway/Vercel из России.
+## Current production architecture
 
-## Целевая схема
+`vk.ru/app54694987 -> VK Mini Apps Hosting -> Selectel HTTPS gateway -> Vercel server relay -> Railway VK backend -> PostgreSQL`
 
-`VK -> VK Mini Apps Hosting -> Selectel RU HTTPS Gateway -> Vercel server relay -> Railway VK backend -> existing PostgreSQL`
+The browser must not load Railway or Vercel directly.
 
-Важно: Vercel в этой схеме не загружается браузером пользователя. Он используется только как server-to-server relay между Selectel и существующим Railway backend. На этом этапе Railway backend и production PostgreSQL не переносятся.
+Current fixed gateway:
 
-Проверка 2026-09-02 из Selectel `ru-3b`:
+`https://139.100.238.159.nip.io`
 
-- прямой `Selectel -> Railway` устанавливает TCP/443, но зависает на TLS ClientHello;
-- `Selectel -> pivnik-vk-proxy.vercel.app -> Railway` успешно возвращает HTTP 200;
-- production metadata через relay: database fingerprint `7546c67ea9d5cfeb2792`, release commit `bd5ce4df161c724e3097ce70ebdde3bc458429b3`.
+Current production VK Hosting URL observed on 2026-09-19:
 
-## 1. Dev gateway в Selectel без покупки домена
+`https://prod-app54694987-989ea78abfeb.pages-ac.vk-apps.ru/index.html`
 
-Рекомендуемая минимальная конфигурация для gateway:
+The public user/QR link remains:
 
-- регион: Санкт-Петербург;
-- сегмент: `ru-3b`;
-- Ubuntu 24.04 LTS;
-- 1 vCPU;
-- 2 GB RAM;
-- 25 GB SSD;
-- прямой публичный IPv4;
-- открытые входящие TCP 22, 80, 443.
+`https://vk.ru/app54694987`
 
-При создании сервера передать содержимое `vk-api-gateway/selectel-cloud-init.yaml` как cloud-init/user-data.
+VK App ID remains `54694987`.
 
-Cloud-init автоматически:
+## Important origin rules
 
-1. устанавливает curl/tar/Docker;
-2. забирает архив ветки `fix/vk-native-hosting-gateway` через GitHub archive endpoint с API fallback;
-3. определяет публичный IPv4;
-4. создаёт временный dev hostname `PUBLIC_IP.nip.io`;
-5. запускает gateway + Caddy;
-6. получает публичный HTTPS-сертификат;
-7. направляет upstream через `https://pivnik-vk-proxy.vercel.app`;
-8. проверяет `/healthz` и `/readyz` до существующего production backend.
+VK DEV Hosting uses hosts like:
 
-После завершения установки адрес gateway можно получить на сервере:
+`stage-app54694987-<hash>.pages.vk-apps.ru`
 
-```bash
-cat /opt/pivnik-vk-gateway/vk-api-gateway/.env
-docker compose -f /opt/pivnik-vk-gateway/vk-api-gateway/docker-compose.yml ps
-```
+VK production Hosting uses hosts like:
 
-Для диагностики cloud-init:
+`prod-app54694987-<hash>.pages-ac.vk-apps.ru`
 
-```bash
-journalctl -u cloud-final.service --no-pager
-```
+The Selectel gateway must allow both `*.pages.vk-apps.*` and `*.pages-ac.vk-apps.*`.
+Rejecting `pages-ac` causes the VK shell to open but API preflight to fail with:
 
-`readyz` должен вернуть `ok:true`, `upstream.vk:true`, `environment:production`.
+`403 {"ok":false,"error":"VK Hosting Origin is required."}`
 
-Критически важно открыть `https://PUBLIC_IP.nip.io/healthz` и `/readyz` с российского мобильного интернета без VPN до деплоя VK Hosting.
+## Verified production fix
 
-### Уже созданный сервер
+On 2026-09-19 production was verified after the Selectel gateway hotfix:
 
-Если `.env` был создан со старым прямым Railway upstream, переключить только upstream и пересоздать gateway container:
+- VK production Hosting returned 200;
+- JS/CSS/assets loaded from VK Hosting;
+- browser bundle contained Selectel API base and no `*.up.railway.app` browser origin;
+- Selectel `/healthz` and `/readyz` passed;
+- production VK CORS preflight to Selectel passed;
+- a real iPhone VK session produced `VK_BRIDGE_INIT_OK`, `VK_AUTH_SUCCESS`, `VK_BOOT_COMPLETE`, `VK_PROFILE_SUCCESS`;
+- auth/profile/wallet/shop/wheel/achievements/QR requests returned 200.
 
-```bash
-cd /opt/pivnik-vk-gateway/vk-api-gateway
-sed -i 's#^RAILWAY_ORIGIN=.*#RAILWAY_ORIGIN=https://pivnik-vk-proxy.vercel.app#' .env
-docker compose up -d --force-recreate gateway
-curl -fsS https://$(grep '^GATEWAY_DOMAIN=' .env | cut -d= -f2)/readyz
-```
+## Deploy order
 
-Для production позже заменить `nip.io` на собственный стабильный домен; код gateway менять не требуется.
+1. Run the VK parity/release gates.
+2. Verify Selectel:
+   - `https://139.100.238.159.nip.io/healthz`
+   - `https://139.100.238.159.nip.io/readyz`
+3. Deploy DEV VK Hosting first.
+4. Verify DEV CORS from the exact stage origin.
+5. For production use the manual `VK native hosting PRODUCTION deploy` workflow.
+6. The production deploy must wait for VK Hosting propagation because a new `pages-ac` URL can return transient 403 immediately after a successful upload.
+7. Verify the exact production origin against Selectel CORS before declaring success.
+8. Confirm a real VK client reaches `VK_BOOT_COMPLETE` and `VK_PROFILE_SUCCESS`.
 
-## 2. Собрать VK static bundle
+## Selectel gateway update
 
-```bash
-PIVNIK_VK_API_BASE=https://GATEWAY_DOMAIN npm run build:vk-hosting
-```
+Gateway source lives in `vk-api-gateway/`.
 
-Сборка должна завершиться с `ok:true`. Она специально запрещает Railway/Vercel в качестве browser API base.
+The rollback-safe one-shot hotfix is:
 
-## 3. Сначала VK Hosting dev
+`vk-api-gateway/apply-pages-ac-hotfix.sh`
 
-В GitHub добавить repository secret:
+It backs up `server.mjs`, rebuilds only the gateway container, checks health/readiness and validates production CORS. On verification failure it restores the previous file.
 
-`VK_MINI_APPS_ACCESS_TOKEN`
+## Railway
 
-Используется официальный `@vkontakte/vk-miniapps-deploy@1.0.2`. CI принимает `MINI_APPS_ACCESS_TOKEN`; `MINI_APPS_ENVIRONMENT=dev` обновляет dev URL.
+Railway is still required for the backend and PostgreSQL in the current architecture.
+The no-VPN fix removes Railway from the browser path; it does not remove Railway from the server-side backend path.
 
-Запустить вручную workflow `VK native hosting deploy`:
+If Railway is stopped, VK Hosting can still serve static files but auth/profile/wallet/QR/API operations will fail through the gateway.
 
-- `api_base` = URL gateway;
-- `environment` = `dev`;
-- `confirm` пустой.
+## Rollback
 
-## 4. E2E без VPN
+If a new VK Hosting build is bad:
 
-На dev URL VK Hosting проверить:
-
-1. запуск приложения;
-2. VK auth;
-3. профиль и аватар;
-4. баланс и история;
-5. QR;
-6. согласие;
-7. служебные кнопки admin/staff для пользователя с ролью;
-8. GET и POST операции через gateway;
-9. повторный вход;
-10. одинаковое поведение Wi-Fi и мобильного интернета без VPN.
-
-Параллельно проверить `gateway/readyz` и `/api/platform-health`: fingerprint БД и release commit должны соответствовать текущему production backend.
-
-## 5. Production switch
-
-Только после успешного dev E2E повторно запустить workflow:
-
-- `environment` = `production`;
-- `confirm` = `DEPLOY_VK_PRODUCTION`.
-
-VK deploy tool сам обновляет production URL на URL нативного Hosting. Прямой Railway/Vercel URL в настройках запуска больше не использовать.
-
-## 6. Rollback
-
-Если native Hosting/gateway даёт дефект приложения, вернуть VK launch URL на предыдущую известную рабочую точку. Базу данных не откатывать. Railway backend не менять.
-
-Gateway можно остановить независимо — он не хранит пользовательские данные и не является источником истины.
+- do not roll back the database;
+- restore the previous known-good VK Hosting deployment or launch configuration;
+- keep the Selectel gateway and backend unchanged unless the fault is proven there;
+- re-run the production probe before reopening traffic.

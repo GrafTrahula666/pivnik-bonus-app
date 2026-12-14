@@ -6,12 +6,12 @@
 
 `VK Hosting -> HTTPS gateway -> Railway VK backend -> PostgreSQL`
 
-Production PostgreSQL и Railway backend при этом не переносятся и не меняются.
+Production PostgreSQL и Railway backend при этом не переносятся и не меняются. Browser VK не обращается к Railway/Vercel напрямую.
 
 ## Что делает шлюз
 
 - наружу публикует только `/api/*`, `/healthz` и `/readyz`;
-- принимает browser CORS с нативного VK Hosting (`*.pages.vk-apps.com`, `*.pages.vk-apps.ru`);
+- принимает browser CORS с нативного VK Hosting (`*.pages.vk-apps.com`, `*.pages.vk-apps.ru`, `*.pages-ac.vk-apps.com`, `*.pages-ac.vk-apps.ru`);
 - сохраняет Bearer-токены, служебные заголовки и тело запроса;
 - не проксирует browser `sec-fetch-site`/`origin` напрямую в Railway;
 - после проверки browser-origin выполняет второй hop как server-to-server запрос к Railway;

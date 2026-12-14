@@ -1,5 +1,8 @@
 import crypto from 'node:crypto';
 
+// Platform hosts allowed to frame the Mini App and its embedded Run document.
+export const PIVNIK_PLATFORM_FRAME_ANCESTORS = 'https://vk.com https://*.vk.com https://vk.ru https://*.vk.ru https://web.telegram.org https://*.telegram.org';
+
 export const DEFAULT_AUTH_MAX_AGE_SECONDS = 24 * 60 * 60;
 export const DEFAULT_AUTH_CLOCK_SKEW_SECONDS = 5 * 60;
 export const LINK_CODE_PATTERN = /^PIV-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
@@ -366,6 +369,19 @@ export function chooseCanonicalUser(first, second, activityByUser = new Map()) {
           ? left.createdAt < right.createdAt
           : left.id < right.id;
   return firstWins ? { canonical: first, archived: second } : { canonical: second, archived: first };
+}
+
+export function isConfiguredOwnerIdentity(provider, providerUserId, configuredOwners = {}) {
+  const normalizedProvider = provider === 'vk' ? 'vk' : provider === 'telegram' ? 'telegram' : '';
+  if (!normalizedProvider) return false;
+  const actualId = String(providerUserId || '').trim();
+  const configuredId = String(configuredOwners[normalizedProvider] || '').trim();
+  return Boolean(actualId && configuredId && actualId === configuredId);
+}
+
+export function effectiveRoleForAuthenticatedIdentity(storedRole, provider, providerUserId, configuredOwners = {}) {
+  if (isConfiguredOwnerIdentity(provider, providerUserId, configuredOwners)) return 'admin';
+  return String(storedRole || 'client');
 }
 
 export function strongestRole(left, right) {

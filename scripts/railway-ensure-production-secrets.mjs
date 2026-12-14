@@ -2,7 +2,12 @@ import { createHash, randomBytes } from 'node:crypto';
 import { RAILWAY_PRODUCTION } from './railway-production-config.mjs';
 
 const ENDPOINT = 'https://backboard.railway.com/graphql/v2';
-const TOKEN = String(process.env.RAILWAY_API_TOKEN || '').trim();
+const checkOnly = process.argv.includes('--check');
+// Read-only CI has its own least-privilege credential; never use it for provisioning.
+// Existing operator writes keep the original RAILWAY_API_TOKEN contract.
+const TOKEN = String((checkOnly
+  ? process.env.RAILWAY_PRODUCTION_READ_TOKEN || process.env.RAILWAY_API_TOKEN
+  : process.env.RAILWAY_API_TOKEN) || '').trim();
 const PROJECT_ID = RAILWAY_PRODUCTION.projectId;
 const ENVIRONMENT_ID = RAILWAY_PRODUCTION.environmentId;
 const SERVICES = Object.freeze({
@@ -20,11 +25,16 @@ function strongSecret() {
   return randomBytes(48).toString('base64url');
 }
 
-async function graphql(query, variables = {}) {
+// Account/workspace tokens use Bearer; project tokens require a separate header.
+// Only the read-only --check path is allowed to detect and switch token type.
+let variableReadHeader = 'authorization';
+const PROJECT_TOKEN_SCOPE_QUERY = 'query DetectProjectToken { projectToken { projectId environmentId } }';
+
+async function railwayRequest(query, variables, headerName) {
   const response = await fetch(ENDPOINT, {
     method: 'POST',
     headers: {
-      authorization: `Bearer ${TOKEN}`,
+      [headerName]: headerName === 'authorization' ? `Bearer ${TOKEN}` : TOKEN,
       'content-type': 'application/json',
       'user-agent': 'pivnik-production-secret-sync/1.0'
     },
@@ -32,11 +42,28 @@ async function graphql(query, variables = {}) {
     signal: AbortSignal.timeout(30_000)
   });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok || payload.errors?.length) {
-    throw new Error(payload.errors?.map((item) => item.message).join('; ')
-      || `Railway API returned HTTP ${response.status}`);
+  return { response, payload };
+}
+
+async function graphql(query, variables = {}) {
+  let result = await railwayRequest(query, variables, variableReadHeader);
+  const denial = result.response.status === 401 || result.response.status === 403
+    || (result.response.ok && result.payload.errors?.some(error => error?.message === 'Not Authorized'));
+  if (checkOnly && variableReadHeader === 'authorization' && denial && /^\s*query\b/i.test(query)) {
+    const probe = await railwayRequest(PROJECT_TOKEN_SCOPE_QUERY, {}, 'Project-Access-Token');
+    const scope = probe.payload.data?.projectToken;
+    if (!probe.response.ok || probe.payload.errors?.length
+        || scope?.projectId !== PROJECT_ID || scope?.environmentId !== ENVIRONMENT_ID) {
+      throw new Error('Railway CI token lacks verified production project/environment scope; operator review required.');
+    }
+    variableReadHeader = 'Project-Access-Token';
+    result = await railwayRequest(query, variables, variableReadHeader);
   }
-  return payload.data;
+  if (!result.response.ok || result.payload.errors?.length) {
+    // Never reflect provider GraphQL errors, environment values, or token material.
+    throw new Error(`Railway CI authorization or read failed (HTTP ${result.response.status}); operator review required.`);
+  }
+  return result.payload.data;
 }
 
 async function variables(serviceId) {
@@ -46,7 +73,7 @@ async function variables(serviceId) {
         projectId: $projectId
         environmentId: $environmentId
         serviceId: $serviceId
-        unrendered: true
+        unrendered: ${checkOnly ? 'false' : 'true'}
       )
     }
   `, { projectId: PROJECT_ID, environmentId: ENVIRONMENT_ID, serviceId });
@@ -80,39 +107,60 @@ const before = {
   vk: await variables(SERVICES.vk)
 };
 
-const sessionSecret = String(before.telegram.SESSION_SECRET || before.vk.SESSION_SECRET || '').trim() || strongSecret();
-const tombstoneSecret = String(before.telegram.IDENTITY_TOMBSTONE_SECRET || before.vk.IDENTITY_TOMBSTONE_SECRET || '').trim() || strongSecret();
-if (sessionSecret.length < 32 || tombstoneSecret.length < 32 || sessionSecret === tombstoneSecret) {
-  throw new Error('Resolved production secrets are weak or identical.');
-}
-
-const common = {
-  SESSION_SECRET: sessionSecret,
-  IDENTITY_TOMBSTONE_SECRET: tombstoneSecret,
-  NODE_ENV: 'production',
-  ALLOW_DEMO: 'false'
-};
-
-await upsert(SERVICES.telegram, common);
-await upsert(SERVICES.vk, common);
-
-const after = {
-  telegram: await variables(SERVICES.telegram),
-  vk: await variables(SERVICES.vk)
-};
-for (const [key, value] of Object.entries(common)) {
-  if (String(after.telegram[key] ?? '') !== String(value)
-      || String(after.vk[key] ?? '') !== String(value)) {
-    throw new Error(`Railway secret synchronization failed for ${key}.`);
+if (checkOnly) {
+  // Normal releases verify the existing configuration and must never rotate a
+  // session/tombstone secret. Provisioning remains a separate operator action.
+  for (const [name, values] of Object.entries(before)) {
+    const session = String(values.SESSION_SECRET || '');
+    const tombstone = String(values.IDENTITY_TOMBSTONE_SECRET || '');
+    if (session.trim().length < 32 || tombstone.trim().length < 32 || session === tombstone) {
+      throw new Error(`${name}: existing production secrets are missing, weak or identical; operator review required.`);
+    }
+    if (values.NODE_ENV !== 'production' || String(values.ALLOW_DEMO).toLowerCase() !== 'false') {
+      throw new Error(`${name}: production environment/demo settings require operator review.`);
+    }
   }
-}
+  for (const key of ['SESSION_SECRET', 'IDENTITY_TOMBSTONE_SECRET']) {
+    if (before.telegram[key] !== before.vk[key]) {
+      throw new Error(`Existing ${key} differs between services; operator review required.`);
+    }
+  }
+  console.log(JSON.stringify({ ok: true, mode: 'check', checkedServices: ['telegram', 'vk'], mutations: 0 }));
+} else {
+  const sessionSecret = String(before.telegram.SESSION_SECRET || before.vk.SESSION_SECRET || '').trim() || strongSecret();
+  const tombstoneSecret = String(before.telegram.IDENTITY_TOMBSTONE_SECRET || before.vk.IDENTITY_TOMBSTONE_SECRET || '').trim() || strongSecret();
+  if (sessionSecret.length < 32 || tombstoneSecret.length < 32 || sessionSecret === tombstoneSecret) {
+    throw new Error('Resolved production secrets are weak or identical.');
+  }
 
-console.log(JSON.stringify({
-  ok: true,
-  generatedSessionSecret: !String(before.telegram.SESSION_SECRET || before.vk.SESSION_SECRET || '').trim(),
-  generatedIdentityTombstoneSecret: !String(before.telegram.IDENTITY_TOMBSTONE_SECRET || before.vk.IDENTITY_TOMBSTONE_SECRET || '').trim(),
-  sessionSecretFingerprint: digest(sessionSecret),
-  identityTombstoneSecretFingerprint: digest(tombstoneSecret),
-  synchronizedServices: ['telegram', 'vk'],
-  deployTriggered: false
-}, null, 2));
+  const common = {
+    SESSION_SECRET: sessionSecret,
+    IDENTITY_TOMBSTONE_SECRET: tombstoneSecret,
+    NODE_ENV: 'production',
+    ALLOW_DEMO: 'false'
+  };
+
+  await upsert(SERVICES.telegram, common);
+  await upsert(SERVICES.vk, common);
+
+  const after = {
+    telegram: await variables(SERVICES.telegram),
+    vk: await variables(SERVICES.vk)
+  };
+  for (const [key, value] of Object.entries(common)) {
+    if (String(after.telegram[key] ?? '') !== String(value)
+        || String(after.vk[key] ?? '') !== String(value)) {
+      throw new Error(`Railway secret synchronization failed for ${key}.`);
+    }
+  }
+
+  console.log(JSON.stringify({
+    ok: true,
+    generatedSessionSecret: !String(before.telegram.SESSION_SECRET || before.vk.SESSION_SECRET || '').trim(),
+    generatedIdentityTombstoneSecret: !String(before.telegram.IDENTITY_TOMBSTONE_SECRET || before.vk.IDENTITY_TOMBSTONE_SECRET || '').trim(),
+    sessionSecretFingerprint: digest(sessionSecret),
+    identityTombstoneSecretFingerprint: digest(tombstoneSecret),
+    synchronizedServices: ['telegram', 'vk'],
+    deployTriggered: false
+  }, null, 2));
+}
