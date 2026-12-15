@@ -1,3 +1,4 @@
+import { getVisitProgress, recordVisitForPurchase, updateVisitProgress, removeVisitProgress } from './pivnik-visits.js';
 import { getLeagueSeasons } from './league-seasons.js';
 import { registerWalletRoutes } from './routes/wallet.js';
 import { createSpaceverseCustomerHttp } from './routes/spaceverse-customer.js';
@@ -77,6 +78,7 @@ const appleWalletIssuerUrl = String(process.env.APPLE_WALLET_ISSUER_URL || '').t
 const googleWalletIssuerUrl = String(process.env.GOOGLE_WALLET_ISSUER_URL || '').trim();
 const allowDemo = String(process.env.ALLOW_DEMO || '').toLowerCase() === 'true';
 const isChildServer = process.env.PIVNIK_CHILD_SERVER === '1';
+const visitPurchasesEnabled = isChildServer && process.env.SPACEVERSE_RUNTIME_MODE !== 'tenant';
 const sessionSecret = crypto
   .createHash('sha256')
   .update(process.env.SESSION_SECRET || `pivnik:${botToken || 'local-development'}`)
@@ -276,6 +278,7 @@ function profileFrameFromRow(row) {
   if (isIceCream69ARow(row)) return 'icecream69a';
   if (isOwnerRow(row)) {
     const selectedFrame = String(row?.profile_frame || row?.profileFrame || '');
+    if (selectedRewardFrame(row) && row.owned_frame_ids?.includes(selectedFrame)) return selectedFrame;
     return OWNER_FRAME_CODES.has(selectedFrame) ? selectedFrame : 'money';
   }
   if (isAnnaRow(row) || String(row?.profile_frame || row?.profileFrame || '') === 'anna') return 'anna';
@@ -321,7 +324,8 @@ function achievementsFromRow(row) {
 function availableFramesFromRow(row) {
   if (isIceCream69ARow(row)) return [{ code: 'icecream69a', title: 'Персональная рамка 🔞 😈' }];
   if (isOwnerRow(row)) return OWNER_FRAME_CATALOG.map((frame) => ({ ...frame }))
-    .filter((frame) => frame.code !== CREATOR_FRAME.code || isCreatorFrameOwner(row, ownerTelegramId, ownerVkId));
+    .filter((frame) => frame.code !== CREATOR_FRAME.code || isCreatorFrameOwner(row, ownerTelegramId, ownerVkId))
+    .concat(giftedFrameChoices(row).filter((frame) => frame.code.startsWith('visit-')));
   if (isAnnaRow(row)) return [{ code: 'anna', title: 'Персональная рамка Анны' }];
   if (String(row?.profile_frame || '') === 'olesya') return [{ code: 'olesya', title: 'Рамка из множества сердечек' }];
   if (String(row?.profile_frame || '') === 'vladislav') return [{ code: 'vladislav', title: 'Рамка из 12 пульсирующих какашек' }];
@@ -1221,6 +1225,7 @@ async function deleteAccountData(userId, confirmation) {
     await client.query('DELETE FROM account_link_attempts WHERE user_id = $1::bigint', [userId]);
     await client.query('DELETE FROM user_identities WHERE user_id = $1::bigint', [userId]);
     await client.query('DELETE FROM bar_customers WHERE user_id = $1::bigint', [userId]);
+    await removeVisitProgress(client, userId);
     await client.query('DELETE FROM reward_grants WHERE user_id = $1::bigint', [userId]);
     await client.query('DELETE FROM beta_grants WHERE user_id = $1::bigint', [userId]);
     await client.query('DELETE FROM qr_aliases WHERE user_id = $1::bigint OR source_user_id = $1::bigint', [userId]);
@@ -1793,7 +1798,8 @@ app.delete('/api/me/account', authRequired, async (req, res, next) => {
 app.get('/api/achievements', authRequired, async (req, res, next) => {
   try {
     const state = await getUserAchievementState(pool, req.user.id);
-    const legendary = (req.user.achievements || []).filter((item) => item.rarity === 'legendary');
+    const legendary = (req.user.achievements || []).filter((item) =>
+      item.rarity === 'legendary' && !state.earned.some(({ code }) => code === item.code));
     res.json({
       achievements: state.achievements,
       profileAchievements: [...legendary, ...state.earned],
@@ -2212,6 +2218,32 @@ app.post('/api/staff/qr/resolve', authRequired, requireRole('staff', 'admin'), a
   }
 });
 
+// The gateway checks its current consent version before proxying to the loopback child.
+app.get('/api/me/visits', authRequired, async (req, res, next) => {
+  if (!isChildServer && !req.user.termsAccepted) return res.status(428).json({ error: 'Сначала примите правила программы.' });
+  try {
+    res.json(await getVisitProgress(pool, req.user.id));
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post('/api/staff/visits', authRequired, requireRole('staff', 'admin'), async (req, res, next) => {
+  if (!isChildServer && !req.user.termsAccepted) return res.status(428).json({ error: 'Сначала примите правила программы.' });
+  try {
+    const staff = await resolveActingStaff(req);
+    if (!staff) return res.status(401).json({ error: 'Сессия сотрудника истекла. Введите PIN снова.' });
+    const { qrToken, action, milestone, ageVerified, receiptConfirmed } = req.body || {};
+    const progress = await updateVisitProgress(pool, {
+      qrToken, action, milestone, ageVerified, receiptConfirmed, staffId: staff.id
+    });
+    res.json(progress);
+  } catch (error) {
+    if (error.statusCode) return res.status(error.statusCode).json({ error: error.message });
+    next(error);
+  }
+});
+
 app.post('/api/staff/transactions', authRequired, requireRole('staff', 'admin'), async (req, res, next) => {
   const mode = req.body?.mode === 'redeem' ? 'redeem' : 'accrue';
   const amountCents = centsFromInput(req.body?.amount);
@@ -2333,6 +2365,11 @@ app.post('/api/staff/transactions', authRequired, requireRole('staff', 'admin'),
       'UPDATE beer_loyalty SET paid_ml_total = $1, gift_ml_balance = $2, updated_at = NOW() WHERE user_id = $3',
       [newPaidMl, newGiftBalanceMl, targetUser.id]
     );
+    if (visitPurchasesEnabled) {
+      await recordVisitForPurchase(client, {
+        userId: targetUser.id, staffId: actingStaff.id, purchasedAt: persistedTransaction.completed_at
+      });
+    }
     await client.query('COMMIT');
     await syncUserAchievements(pool, targetUser.id).catch((error) => console.warn('Purchase achievements sync failed:', error.code || 'unknown'));
 
@@ -2795,6 +2832,7 @@ const posBonusLedger = {
     if (tx) await db.query('INSERT INTO beer_loyalty (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING', [tx.client_id]);
     return cancelCompletedTransaction(db, transactionId, null, reason, requestKey);
   },
+  recordVisit: visitPurchasesEnabled ? recordVisitForPurchase : undefined,
   async afterCommit(result) {
     // Failed achievement sync must not hide the guest's POS message.
     await syncUserAchievements(pool, result.user.id).catch((error) => console.warn('POS achievements sync failed:', error.message));
