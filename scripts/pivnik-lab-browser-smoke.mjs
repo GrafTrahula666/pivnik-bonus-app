@@ -113,6 +113,7 @@ try {
           calls.push({ path: url.pathname, method: request.method(), body: request.postData(), auth: request.headers().authorization });
           let body = {};
           if (['/api/auth', '/api/bootstrap', '/api/me'].includes(url.pathname)) body = payload;
+          if (url.pathname === '/api/me/visits') body = { visits: 2, markedToday: true, delivered: [] };
           if (url.pathname === '/api/me/qr') body = { shortCode: 'QA4242', image: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>' };
           let status = 200;
           if (url.pathname === '/api/achievements') body = { achievements: [earned, locked], profileAchievements: [earned] };
@@ -138,7 +139,7 @@ try {
         if (url.origin === origin) return route.continue();
         return route.fulfill({ status: 204, body: '' });
       });
-      await page.goto(`${origin}/?bundle=${platform === 'vk' ? 'vk' : 'tg'}&vk_app_id=54694987&vk_user_id=4242&vk_ts=123456&vk_platform=mobile_iphone&sign=fixture`, { waitUntil: 'domcontentloaded' });
+      await page.goto(`${origin}/?bundle=${platform === 'vk' ? 'vk' : 'tg'}&winter=0&vk_app_id=54694987&vk_user_id=4242&vk_ts=123456&vk_platform=mobile_iphone&sign=fixture`, { waitUntil: 'domcontentloaded' });
       await page.waitForFunction(() => !document.querySelector('#appShell').classList.contains('hidden') && document.querySelector('.mazut-home'));
       await page.waitForFunction(() => document.querySelector('#clientBalance')?.textContent === '321', null, { timeout: 5000 });
       if (androidTier) {
@@ -451,6 +452,20 @@ try {
       assert(calls.some(c => c.path === '/api/me/qr' && c.method === 'POST'), 'Real QR action must be retained');
       assert(!calls.some(c => /staff\/transactions|shop\/purchase/.test(c.path)), 'Navigation must not move money');
       results.push({ name, passed: true, checks: 'QR, five projectors, nested Back, wheel, League archive, achievements, Business/Partner, Shop, repeat entry; extended games and errors at 390 px' });
+      if (platform === 'telegram' && width === 320) {
+        await page.setViewportSize({ width, height: 568 });
+        await page.goto(`${origin}/?winter=1`);
+        await page.getByRole('button', { name: /Путь Пивника.*2 из 3/ }).click();
+        await page.getByText('Ещё 1 визит', { exact: true }).waitFor();
+        await page.evaluate(() => window.fixtureTelegramBack());
+        await page.locator('.winter-visit-dialog').waitFor({ state: 'hidden' });
+        await page.locator('.winter-lab-entry').click();
+        await screen('spaceverse-lab');
+        await page.evaluate(() => window.fixtureTelegramBack());
+        await screen('client');
+        assert.deepEqual(errors, [], 'winter Telegram: browser exceptions');
+        results.push({ name: 'telegram-winter-320', passed: true, checks: 'visits, Lab and Telegram Back' });
+      }
       await context.close();
       activePage = null;
       console.log(`PASS ${name}`);
