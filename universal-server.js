@@ -1,3 +1,4 @@
+import { removeVisitProgress } from './pivnik-visits.js';
 import { getLeagueSeasons } from './league-seasons.js';
 import { createPosHttp } from './pos/http.js';
 import crypto from 'node:crypto';
@@ -410,6 +411,7 @@ function profileFrameFromRow(row) {
   if (isIceCream69ARow(row)) return 'icecream69a';
   if (isOwnerRow(row)) {
     const selectedFrame = String(row?.profile_frame || row?.profileFrame || '');
+    if (selectedRewardFrame(row) && row.owned_frame_ids?.includes(selectedFrame)) return selectedFrame;
     return OWNER_FRAME_CODES.has(selectedFrame) ? selectedFrame : 'money';
   }
   if (isAnnaRow(row) || String(row?.profile_frame || row?.profileFrame || '') === 'anna') return 'anna';
@@ -426,7 +428,8 @@ function profileFrameFromRow(row) {
 function availableFramesFromRow(row) {
   if (isIceCream69ARow(row)) return [{ code: 'icecream69a', title: 'Персональная рамка 🔞 😈' }];
   if (isOwnerRow(row)) return OWNER_FRAME_CATALOG.map((frame) => ({ ...frame }))
-    .filter((frame) => frame.code !== CREATOR_FRAME.code || isCreatorFrameOwner(row, ownerTelegramId, ownerVkId));
+    .filter((frame) => frame.code !== CREATOR_FRAME.code || isCreatorFrameOwner(row, ownerTelegramId, ownerVkId))
+    .concat(giftedFrameChoices(row).filter((frame) => frame.code.startsWith('visit-')));
   if (isAnnaRow(row)) return [{ code: 'anna', title: 'Персональная рамка Анны' }];
   if (String(row?.profile_frame || '') === 'olesya') return [{ code: 'olesya', title: 'Рамка из множества сердечек' }];
   if (String(row?.profile_frame || '') === 'vladislav') return [{ code: 'vladislav', title: 'Рамка из 12 пульсирующих какашек' }];
@@ -1374,6 +1377,7 @@ async function deletePlatformAccount(userId, platform, providerUserId, confirmat
     await client.query('DELETE FROM account_link_attempts WHERE user_id = $1::bigint', [canonical]);
     await client.query('DELETE FROM user_identities WHERE user_id = $1::bigint', [canonical]);
     await client.query('DELETE FROM bar_customers WHERE user_id = $1::bigint', [canonical]);
+    await removeVisitProgress(client, canonical);
     await client.query('DELETE FROM reward_grants WHERE user_id = $1::bigint', [canonical]);
     await client.query('DELETE FROM beta_grants WHERE user_id = $1::bigint', [canonical]);
     await client.query('DELETE FROM qr_aliases WHERE user_id = $1::bigint OR source_user_id = $1::bigint', [canonical]);
