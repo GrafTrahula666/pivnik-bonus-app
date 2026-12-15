@@ -10271,6 +10271,21 @@ html:not(.theme-halloween) body .client-home.home-v2 .home-wheel-cta {
 }
 html:not(.theme-halloween) body .client-home.home-v2 .home-wheel-cta > i { display: none; }
 
+/* Earned visit frames are available with every home theme. */
+.avatar-frame.avatar-frame-visit-frost,
+.avatar-frame.avatar-frame-visit-aurora {
+  border: 3px double #c7e9ff;
+  box-shadow: 0 0 10px #91b9f4, inset 0 0 7px #c7e9ff86;
+}
+.avatar-frame.avatar-frame-visit-aurora {
+  border-color: #b7ffc9;
+  box-shadow: 0 -3px 9px #b19dff, 0 3px 9px #72ffd1, inset 0 0 7px #9aebf8;
+}
+
+#staffVisitControls > :is(h4, p) { margin: 8px 0; }
+#staffVisitControls button { min-height: 44px; margin-block: 4px; }
+#staffVisitAgeLabel:not(.hidden) { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+
 /* ============================================================
    Halloween "Midnight" theme (feature flag: design.theme === 'halloween').
    app.js applyDesign() toggles html.theme-halloween. Every rule below is

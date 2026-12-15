@@ -8,6 +8,7 @@ import { importEvotorPage } from '../pos/repository.js';
 import { processPosBonuses, posBonusConfig } from '../pos/bonus.js';
 import { isAutomaticStartupMigration } from '../migration-startup-policy.js';
 import { sale } from './fixtures/evotor.js';
+import { getVisitProgress, recordVisitForPurchase } from '../pivnik-visits.js';
 
 const config = { enabled: true, bonusEnabled: true, token: 'fixture-provider-only', storeId: 'bar' };
 const owner = { id: '3', role: 'admin', termsAccepted: true };
@@ -322,4 +323,26 @@ test('cashier liters use canonical beer loyalty only after a paid cloud receipt;
       assert.deepEqual(await run(f),[]);
     });
   } finally { await f.close(); }
+});
+
+test('verified Evotor sales use the receipt date for visits and ignore unclaimed sales', async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+  await f.db.exec(await readFile(new URL('../migrations/027_pivnik_visits.sql', import.meta.url), 'utf8'));
+  f.ledger.recordVisit = recordVisitForPurchase;
+  const second = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
+  for (const id of [RECEIPT, second]) {
+    await f.devices.bind(f.auth, { receiptUuid: id, payload: 'PVK-AAAA-2222' });
+  }
+  await f.db.exec("UPDATE pos_receipt_claims SET claimed_at = '2026-12-14T20:00:00Z'");
+  await f.importDocs([
+    sell(RECEIPT, 100, '2026-12-14T21:00:00Z'),
+    sell(second, 150, '2026-12-15T20:59:59Z'),
+    sell('unclaimed-visit', 200, '2026-12-15T21:00:00Z')
+  ]);
+  assert.equal((await run(f)).length, 2);
+  assert.equal((await getVisitProgress(f.db, 1)).visits, 1);
+  assert.deepEqual((await f.db.query('SELECT visit_day::text FROM pivnik_visits')).rows, [{ visit_day: '2026-12-15' }]);
+  assert.equal(await balance(f.db, 1), 112);
+  assert.deepEqual(await run(f), []);
 });
