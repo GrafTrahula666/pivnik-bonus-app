@@ -118,30 +118,30 @@ if (failures.length) {
 
 // Compare public Telegram resources with the release checkout without logging payloads.
 const { createHash } = await import('node:crypto');
-const { readFile } = await import('node:fs/promises');
 const document = results.find(item => item.service.name === 'telegram' && item.pathname === '/');
-const appPath = (await readFile('index.html', 'utf8')).match(/src="(app\.js\?v=[^"]+)"/)[1];
-const files = [
-  appPath, 'assets/home-mazut/home.js?v=15', 'assets/pivnik-winter/winter.js?v=3',
-  'assets/pivnik-winter/visit-rewards.js?v=1', 'assets/pivnik-winter/winter.css?v=2',
-  ...['moon', 'tree', 'earth'].map(name => 'assets/pivnik-winter/' + name + '.webp')
-];
+const appPath = 'app.js?v=20.9-service-entry-canonical-profile-placement-20260925-wheel-reference-20260926-wheel-approved-history-20260929-white-gold-creator-above-v2-20261105-android-motion-20261108-lab-20261108-winter-visits-6';
+const expected = {
+  "assets/home-mazut/home.js": "38852a3cabe9ffc6fb417283e850494f0f7a1778759d5f8e5da6a14f06336918",
+  "assets/pivnik-winter/winter.js": "2b42dad3bdd99ab1e724c2975acb94f64fef8fe5201533be4c4f97529753eb9d",
+  "assets/pivnik-winter/visit-rewards.js": "45abf5b08a68545ac7d186eb787308711876f83dc3f3af5a5396878b20b9d515",
+  "assets/pivnik-winter/winter.css": "4ade12ec7962a2504a67a998e2b8d3ca3ed04dbf51dd53c5e3145c0331cfe266",
+  "assets/pivnik-winter/vip.svg": "76ddf5cdd912a2649d04b8d8ce2228b6a6448d460c7859cfc7ddd209a878a74e",
+  "assets/pivnik-winter/earth.webp": "6fac7c4dc70c6fd0e28bffb4a3080f77604893219375e9173c733fd1f6a06fbd",
+  "assets/frames/creator-diamond-dragon.png": "09231b6b43ca90b1e9d045ccc2dc0f19e4b097a74c6e709ec3f75b17eda6450c",
+  "app.js": "04290b865b8e87c6379262f28a3777ca8ceb068a9b6378bee117620fa9b29199",
+  "styles.css": "6a7a1bcac6b436e747198c5d512458e6322b9ce1fd3b5e7c1850fe74db016297"
+};
 const marks = [document.body.includes(appPath) ? 'entry=match' : 'entry=different'];
-for (const path of files) {
-  const name = path.split('?')[0];
-  const local = await readFile(name);
-  const response = await fetch(new URL(path, document.service.baseUrl), { signal: AbortSignal.timeout(15000) });
+for (const [name, digest] of Object.entries(expected)) {
+  const response = await fetch(new URL(name === 'app.js' ? appPath : name, document.service.baseUrl), { signal: AbortSignal.timeout(15000) });
   const remote = Buffer.from(await response.arrayBuffer());
-  // app.js is rewritten by npm run materialize. Pin its prepared SHA256 for 7f3ee5a.
-  const same = response.ok && (path === appPath
-    ? createHash('sha256').update(remote).digest('hex') === '19dd4a2f9227d46f584f2d35fa18e2439df5ea35ca2c57ebe834aa142492192f'
-    : local.equals(remote));
+  const same = response.ok && createHash('sha256').update(remote).digest('hex') === digest;
   marks.push(name.split('/').pop() + '=' + (same ? 'match' : 'different-' + response.status));
 }
 for (const item of results.filter(r => r.pathname === '/api/release-readiness')) {
   const sha = JSON.parse(item.body).releaseCommit;
   if (typeof sha === 'string' && /^[a-f0-9]{40}$/i.test(sha)) marks.push(item.service.name + '=' + sha);
-  if (sha !== '7f3ee5a3eca49c1005c526d19905312d86d648a1') process.exitCode = 1;
+  if (sha !== '46368e485820e82104cd4e97557295dbe37d2509') process.exitCode = 1;
 }
 const visits = await fetch(new URL('/api/me/visits', document.service.baseUrl), { signal: AbortSignal.timeout(15000) });
 marks.push('visits-anonymous=' + visits.status);
