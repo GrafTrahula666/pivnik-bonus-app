@@ -1,6 +1,17 @@
 // Mount the approved home on the existing live profile and actions.
-if (new URLSearchParams(location.search).get('mazut') !== '0') {
-  enableMazutHome().catch((error) => {
+const pivnikHomeParams = new URLSearchParams(location.search);
+// The seasonal layout follows the bar's local dates. Progress lives in the profile year-round.
+const winterDate = Date.now();
+const winterEnabled = pivnikHomeParams.get('winter') === '1'
+  || (pivnikHomeParams.get('winter') !== '0' && pivnikHomeParams.get('demo') !== '1'
+    && winterDate >= Date.parse('2026-12-14T00:00:00+03:00')
+    && winterDate < Date.parse('2027-01-15T00:00:00+03:00'));
+if (pivnikHomeParams.get('mazut') !== '0') {
+  const homeReady = winterEnabled && window.__PIVNIK_PLATFORM__ !== 'vk'
+    ? import('/assets/pivnik-winter/winter.js?v=6').then(({ mountWinter }) => mountWinter())
+    : enableMazutHome();
+  window.__PIVNIK_HOME_READY__ = homeReady;
+  homeReady.catch((error) => {
     console.warn('Pivnik home unavailable:', error);
     document.getElementById('openSpaceverseLab')?.classList.remove('hidden');
   });
