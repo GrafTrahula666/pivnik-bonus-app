@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 const read = (relativePath) => readFile(new URL(`../${relativePath}`, import.meta.url), 'utf8');
 
@@ -71,3 +73,19 @@ test('pages-ac hotfix is rollback-safe and validates the current production orig
   assert.match(source, /Hotfix verification failed; restoring/);
   assert.match(source, /PIVNIK VK GATEWAY HOTFIX OK/);
 });
+
+// Parse each gateway shell script separately; never execute deployment scripts.
+for (const relativePath of [
+  'vk-api-gateway/bootstrap-nip.sh',
+  'vk-api-gateway/apply-pages-ac-hotfix.sh'
+]) {
+  test(`${relativePath} has valid Bash syntax`, {
+    skip: process.platform === 'win32' ? 'Bash syntax is checked in Linux CI' : false
+  }, () => {
+    execFileSync('bash', ['--noprofile', '--norc', '-n', fileURLToPath(new URL(`../${relativePath}`, import.meta.url))], {
+      stdio: 'pipe',
+      timeout: 10000,
+      env: { ...process.env, BASH_ENV: '', ENV: '' }
+    });
+  });
+}
