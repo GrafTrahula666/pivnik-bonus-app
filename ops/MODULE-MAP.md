@@ -132,6 +132,39 @@ changes are required.
 client and VK bundle with fixture APIs. `test/league-seasons.test.js`
 checks the historical query in PGlite and both HTTP bindings.
 
+
+### Winter client and Pivnik visits
+
+The Telegram client selects the winter theme from December 14, 2026 through
+January 14, 2027, Moscow time. The `winter=0` query disables the theme and
+`winter=1` previews it outside the dates. «Путь Пивника» remains in the
+profile year-round. The five ornaments open the existing Lab sections.
+
+The authenticated `GET /api/me/visits` and staff-only `POST /api/staff/visits`
+are implemented by the canonical Express server behind the existing gateway.
+Both confirmed staff purchases and verified Evotor bonus receipts call the
+visit ledger after writing their regular wallet effect, under the customer lock
+in the same transaction. The visit date uses the receipt closing time in
+Europe/Moscow. Migration 027 adds only the visit and physical pickup ledgers.
+Processing starts with purchases dated December 14, 2026 or later. Historic
+purchase rows are not backfilled. Repeated purchases on the same local date
+do not count twice. Ordinary returns keep the original visit.
+
+The Lab shop and the client shop modal share the frame catalog and owned collection. The existing bonus purchase endpoint applies a new frame immediately. Owned frames use the existing profile settings endpoint.
+
+The 20 calendar quests in achievements.js read distinct local dates from the existing visit ledger. Standard achievement settings, wallet persistence and one-time grant codes apply. The visit-frost hat and visit-aurora VIP dragon keep the original ownership IDs. Creator access remains separate.
+
+Milestones grant a Santa hat at 3 and 100 bonuses at 5. At 25 they grant «Соратник
+Пивника», the VIP frame and 100 bonuses. Wallet credits also appear in
+transaction history. At 10, 20 and 25, staff record separate one-time physical
+pickups of 1 litre, pizza and beer, and 3 litres. Staff verify age and register the gift at the till before confirming pickup. Physical rewards do not change the standard beer balance. Guest
+progress and automatic awards roll back together on transaction failure.
+
+In development, `?demo=1&winter=1&winter-demo=1&visits=25` can display a
+read-only fixture. Remove `winter-demo=1` to test the real visit ledger against
+the demo database. Rolling back the release leaves the additive tables and
+earned rewards in the database.
+
 ## Temporary white-gold restoration (2026-11-05, review branch)
 
 `app.js:applyDesign` ignores the stale published Halloween skin without changing

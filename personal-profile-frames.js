@@ -8,9 +8,14 @@ export const REWARD_FRAMES = Object.freeze([
   Object.freeze({ code: 'eclipse-sovereign', title: 'Владыка затмения · I место' })
 ]);
 export const CREATOR_FRAME = Object.freeze({ code: 'creator-violet', title: 'CREATOR · Алмазный дракон' });
-const REWARD_FRAME_CODES = new Set(REWARD_FRAMES.map((frame) => frame.code));
+export const VISIT_FRAMES = Object.freeze([
+  Object.freeze({ code: 'visit-frost', title: 'Новогодняя шапочка' }),
+  Object.freeze({ code: 'visit-aurora', title: 'VIP' })
+]);
+const earnedFrames = [...REWARD_FRAMES, ...VISIT_FRAMES];
+const REWARD_FRAME_CODES = new Set(earnedFrames.map((frame) => frame.code));
 // Shared by startup repair and both authentication implementations.
-export const OWNER_FRAME_REPAIR_SQL = `CASE WHEN profile_frame IN (${[GOLD_BARS_FRAME, ...REWARD_FRAMES, CREATOR_FRAME].map((frame) => `'${frame.code}'`).join(', ')}) THEN profile_frame ELSE 'money' END`;
+export const OWNER_FRAME_REPAIR_SQL = `CASE WHEN profile_frame IN (${[GOLD_BARS_FRAME, ...earnedFrames, CREATOR_FRAME].map((frame) => `'${frame.code}'`).join(', ')}) THEN profile_frame ELSE 'money' END`;
 
 export function isCreatorFrameOwner(row, ownerTelegramId, ownerVkId) {
   return Boolean(ownerTelegramId && String(row?.telegram_id || row?.telegramId || '') === String(ownerTelegramId))
@@ -48,7 +53,7 @@ export function giftedFrameChoices(row) {
   if (owned.has('fire')) choices.push({ ...GRANTABLE_FRAMES[2] });
   // The caller already lists a diamond frame bought earlier or currently selected.
   if (owned.has('diamond') && !row?.owns_diamond_frame && code !== 'diamond') choices.push({ ...GRANTABLE_FRAMES[3] });
-  for (const frame of REWARD_FRAMES) {
+  for (const frame of earnedFrames) {
     if (owned.has(frame.code)) choices.push({ ...frame });
   }
   return choices;
