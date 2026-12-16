@@ -126,6 +126,9 @@ keeps its live QR, copy and wallet controls. The owner-provided Mazut
 artwork is the background of the sheet. The live QR occupies the white square
 at (129, 255) on the 1092 × 1500 design grid, scaled with the sheet width.
 The controls can extend and scroll on short screens or when Wallet is enabled.
+The QR overlay reserves the vertical CSS safe-area insets and caps both sheet
+height bounds to the available viewport; the existing browser smoke checks
+scrollable controls and square QR geometry with nonzero insets.
 
 `scripts/pivnik-lab-browser-smoke.mjs` exercises the materialized Telegram
 client and VK bundle with fixture APIs. `test/league-seasons.test.js`
