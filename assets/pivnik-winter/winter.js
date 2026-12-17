@@ -1,4 +1,4 @@
-import { VISIT_REWARDS } from './visit-rewards.js?v=1';
+import { VISIT_REWARDS } from './visit-rewards.js?v=2';
 
 const root = '/assets/pivnik-winter/';
 const byId = (id) => document.getElementById(id);
@@ -43,7 +43,7 @@ function loadStylesheet() {
   stylesheet ||= new Promise((resolve, reject) => {
     const style = document.createElement('link');
     style.rel = 'stylesheet';
-    style.href = root + 'winter.css?v=2';
+    style.href = root + 'winter.css?v=4';
     style.onload = resolve;
     style.onerror = reject;
     document.head.append(style);
@@ -64,7 +64,7 @@ async function demonstrationProgress(params) {
   }
 }
 
-export async function mountVisitProgress({ fetchProgress, onUpdated, onError, openFrames }) {
+export async function mountVisitProgress({ renderFrame, fetchProgress, onUpdated, onError, selectedFrame, applyFrame }) {
   await loadStylesheet();
   const shell = byId('appShell');
   const stage = shell.querySelector('.winter-home');
@@ -72,6 +72,7 @@ export async function mountVisitProgress({ fetchProgress, onUpdated, onError, op
   const demo = await demonstrationProgress(new URLSearchParams(location.search));
   let visits = null;
   let markedToday = false;
+  let applyingFrame = false;
   let request;
   let opening = false;
   const dialog = document.createElement('dialog');
@@ -91,7 +92,7 @@ export async function mountVisitProgress({ fetchProgress, onUpdated, onError, op
   const list = dialog.querySelector('.winter-visit-rewards');
   const rowViews = VISIT_REWARDS.map((reward) => {
     const row = document.createElement('li');
-    const note = reward.achievement ? '3 литра пива, рамка и ' + reward.bonus + ' бонусов · 18+' : '';
+    const note = reward.achievement ? '3 литра пива, рамка VIP и ' + reward.bonus + ' бонусов · 18+' : '';
     row.innerHTML = `<span class="winter-visit-number" aria-label="${numberOfVisits(reward.visits)}">${reward.visits}</span>
       <div><b>${reward.title}${reward.pickup && !reward.achievement ? ' · 18+' : ''}</b>
       ${note ? '<small>' + note + '</small>' : ''}<small class="winter-pickup-state"></small></div>
@@ -102,15 +103,30 @@ export async function mountVisitProgress({ fetchProgress, onUpdated, onError, op
       const label = document.createElement('summary');
       label.textContent = 'Примерить рамку';
       const preview = document.createElement('div');
-      preview.className = 'winter-frame-preview' + (reward.achievement ? ' winter-frame-aurora' : '');
+      preview.className = 'winter-frame-preview';
+      preview.dataset.frame = reward.frame;
       preview.setAttribute('role', 'img');
       preview.setAttribute('aria-label', 'Предпросмотр рамки «' + (reward.frameTitle || reward.title) + '»');
-      const choose = button('Выбрать в профиле', 'winter-choose-frame', () => {
-        pendingAction = openFrames;
-        close();
+      const status = document.createElement('small');
+      status.className = 'winter-frame-status';
+      status.setAttribute('role', 'status');
+      const choose = button('Применить', 'winter-choose-frame', async () => {
+        if (applyingFrame || demo || visits < reward.visits || selectedFrame() === reward.frame) return;
+        applyingFrame = true;
+        status.textContent = 'Применяем…';
+        updateFrameActions();
+        try {
+          await applyFrame(reward.frame);
+          for (const status of dialog.querySelectorAll('.winter-frame-status')) status.textContent = '';
+        } catch (error) {
+          status.textContent = error.message || 'Не удалось применить рамку.';
+        } finally {
+          applyingFrame = false;
+          updateFrameActions();
+        }
       });
       choose.hidden = true;
-      details.append(label, preview, choose);
+      details.append(label, preview, choose, status);
       row.querySelector('div').append(details);
     }
     list.append(row);
@@ -129,7 +145,7 @@ export async function mountVisitProgress({ fetchProgress, onUpdated, onError, op
     const bar = summary.querySelector('progress');
     bar.max = next?.visits ?? 25;
     bar.value = visits;
-    if (entry) entry.querySelector('small').textContent = countLabel + (next ? ' · ' + (next.frame && !next.achievement ? 'Рамка' : next.title) : '');
+    if (entry) entry.querySelector('small').textContent = countLabel + (next ? ' · ' + (next.frame && !next.achievement ? 'Шапочка' : next.title) : '');
     for (const { reward, row } of rowViews) {
       const earned = visits >= reward.visits;
       row.classList.toggle('earned', earned);
@@ -137,11 +153,25 @@ export async function mountVisitProgress({ fetchProgress, onUpdated, onError, op
       row.querySelector('.winter-visit-check').hidden = !earned;
       row.querySelector('.winter-pickup-state').textContent = reward.pickup && earned && !demo
         ? (progress.delivered.includes(reward.visits) ? 'Выдано' : 'Забрать у сотрудника') : '';
-      const choose = row.querySelector('.winter-choose-frame');
-      if (choose) choose.hidden = !earned || Boolean(demo);
     }
+    updateFrameActions();
     if (previous !== null && !demo && VISIT_REWARDS.some((reward) => reward.visits > previous && reward.visits <= visits)) {
       onUpdated();
+    }
+  }
+
+  function updateFrameActions() {
+    for (const { reward, row } of rowViews) {
+      if (!reward.frame) continue;
+      const choose = row.querySelector('.winter-choose-frame');
+      const status = row.querySelector('.winter-frame-status');
+      const unlocked = visits !== null && visits >= reward.visits;
+      const active = selectedFrame() === reward.frame;
+      choose.hidden = !unlocked || Boolean(demo);
+      choose.disabled = applyingFrame || active;
+      choose.textContent = active ? 'На аватаре' : 'Применить';
+      if (!unlocked) status.textContent = 'Нужно визитов: ' + reward.visits;
+      else if (active && !applyingFrame) status.textContent = '';
     }
   }
 
@@ -200,17 +230,8 @@ export async function mountVisitProgress({ fetchProgress, onUpdated, onError, op
     } finally {
       opening = false;
     }
-    const photo = byId('profileAvatar').querySelector('img');
     for (const frame of dialog.querySelectorAll('.winter-frame-preview')) {
-      frame.replaceChildren();
-      if (photo) {
-        const image = new Image();
-        image.src = photo.currentSrc || photo.src;
-        image.alt = '';
-        frame.append(image);
-      } else {
-        frame.textContent = 'П';
-      }
+      frame.innerHTML = renderFrame(frame.dataset.frame);
     }
     dialog.showModal();
     shell.classList.add('winter-paused');
@@ -257,6 +278,50 @@ export async function mountVisitProgress({ fetchProgress, onUpdated, onError, op
   return refresh;
 }
 
+// The sprite contains 96 whole 72px frames. Blend neighbours at their native
+// resolution so fractional CSS pixels never sample a strip of the next frame.
+function animateEarth(canvas, shell, home) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const atlas = new Image();
+  let elapsed = 0, last = null, handle = 0;
+  function paint() {
+    const frame = elapsed * 96 / 80000;
+    const i = Math.floor(frame);
+    ctx.globalAlpha = 1;
+    ctx.clearRect(0, 0, 72, 72);
+    ctx.drawImage(atlas, 0, i * 72, 72, 72, 0, 0, 72, 72);
+    ctx.globalAlpha = frame - i;
+    ctx.drawImage(atlas, 0, ((i + 1) % 96) * 72, 72, 72, 0, 0, 72, 72);
+  }
+  function tick(now) {
+    if (last === null) last = now;
+    if (now - last >= 32) {
+      elapsed = (elapsed + Math.min(now - last, 80)) % 80000;
+      last = now;
+      paint();
+    }
+    handle = requestAnimationFrame(tick);
+  }
+  function update() {
+    const running = useMotion() && home.classList.contains('active') && !shell.classList.contains('winter-paused');
+    if (running && !handle) handle = requestAnimationFrame(tick);
+    if (!running && handle) {
+      cancelAnimationFrame(handle);
+      handle = 0;
+      last = null;
+    }
+  }
+  atlas.onload = () => {
+    paint();
+    const observer = new MutationObserver(update);
+    for (const target of [shell, home]) observer.observe(target, { attributeFilter: ['class'] });
+    document.addEventListener('visibilitychange', update);
+    update();
+  };
+  atlas.src = root + 'earth.webp';
+}
+
 export async function mountWinter() {
   const shell = byId('appShell');
   const home = document.querySelector('.client-home[data-screen="client"]');
@@ -291,7 +356,7 @@ export async function mountWinter() {
     <div class="winter-liters"><div><span>До подарка</span></div></div>
     <div class="winter-scene">
       <div class="winter-landscape" aria-hidden="true">
-        <span class="winter-earth"></span>
+        <canvas class="winter-earth" width="72" height="72"></canvas>
         <span class="winter-lights"></span>
       </div>
       <span class="winter-meteor" aria-hidden="true"></span>
@@ -393,6 +458,9 @@ export async function mountWinter() {
   for (const { title: name, target, x, y, color } of ornaments) {
     const spot = button('', 'winter-ornament', () => {
       if (inFlight) return;
+      animate(tree, [{ boxShadow: 'inset 0 0 0 transparent' },
+        { boxShadow: 'inset 0 0 100px ' + color + '88', backgroundColor: color + '38' }
+      ], { duration: 560, easing });
       treeArt.style.transformOrigin = `${x}% ${y}%`;
       void fly(treeArt, [{ transform: 'scale(1)' }, { transform: 'scale(4)', opacity: 0 }], 560, () => {
         if (lab.classList.contains('active') && !document.querySelector('dialog[open], .modal.open')) {
@@ -453,10 +521,10 @@ export async function mountWinter() {
   scene.querySelector('button').setAttribute('aria-label', 'Подлететь к ёлке');
   slot('.winter-dock').append(button('Пивник Лаб', 'winter-lab-entry', enterLab));
   home.prepend(stage);
+  animateEarth(slot('.winter-earth'), shell, home);
   home.classList.add('winter-home-screen');
   shell.classList.add('pivnik-winter');
   document.querySelector('#labPlaygroundTitle').textContent = 'Игры';
-  document.querySelector('#labShopTitle').textContent = 'Магазин';
   document.querySelector('#labPlaygroundDialog .lab-sheet-kicker').textContent = 'Пивник Лаб';
 
   function syncOverlay() {

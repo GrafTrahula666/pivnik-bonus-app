@@ -184,7 +184,9 @@ function avatarFallback(entity = {}) {
 
 // PIVNIK_ICECREAM69A_FRAME_20260909
 function avatarFrameClass(entity = {}) {
-  if (['visit-frost', 'visit-aurora'].includes(entity.profileFrame)) return `avatar-frame avatar-frame-${entity.profileFrame}`;
+  if (Object.hasOwn(STORE_FRAME_SYMBOLS, entity.profileFrame)) {
+    return `avatar-frame avatar-frame-reward avatar-frame-store avatar-frame-${entity.profileFrame}`;
+  }
   if (rewardFrameDefinition(entity.profileFrame)) return `avatar-frame avatar-frame-reward avatar-frame-${entity.profileFrame}`;
   if (entity.profileFrame === 'gold-bars') return 'avatar-frame avatar-frame-gold-bars';
   if (entity.profileFrame === 'money') return 'avatar-frame avatar-frame-money';
@@ -197,13 +199,23 @@ function avatarFrameClass(entity = {}) {
   return '';
 }
 
+const STORE_FRAME_SYMBOLS = Object.freeze({
+  'beer-mugs': ['🍺'],
+  'beer-bottles': ['🍾'],
+  lights: ['✦', '·', '✧', '·'],
+  'premium-smiling-fuck': ['🙂', '✧', '🖕', '✧'],
+  'middle-finger': ['🙂', '✧', '🖕', '✧']
+});
+
 function rewardFrameDefinition(code) {
   const frames = {
     'halloween-pumpkin': 'pumpkin',
     'infernal-warden': 'ember',
     'frost-tyrant': 'frost',
     'eclipse-sovereign': 'sovereign',
-    'creator-violet': 'creator'
+    'creator-violet': 'creator',
+    'visit-aurora': 'creator',
+    'visit-frost': 'hat'
   };
   return Object.prototype.hasOwnProperty.call(frames, code) ? frames[code] : null;
 }
@@ -317,7 +329,8 @@ function startCreatorDragonAnimation() {
       for(const target of runtime.targets) target.parentElement?.classList.remove('creator-dragon-ready');
       wake();
     };
-    media.addEventListener('change',motionChange);
+    if (media.addEventListener) media.addEventListener('change', motionChange);
+    else media.addListener?.(motionChange);
     document.addEventListener('visibilitychange',()=>{ document.hidden ? stop() : wake(); });
     image.onload=wake;
     image.src='/assets/frames/creator-diamond-dragon.png';
@@ -335,7 +348,28 @@ function startCreatorDragonAnimation() {
 }
 
 function avatarOrbitHtml(entity = {}) {
+  if (Object.hasOwn(STORE_FRAME_SYMBOLS, entity.profileFrame)) {
+    const symbols = STORE_FRAME_SYMBOLS[entity.profileFrame];
+    return `<span class="store-frame-ring" aria-hidden="true">${Array.from({ length: 8 }, (_, index) => {
+      const angle = index * Math.PI / 4;
+      const x = 50 + 45 * Math.cos(angle);
+      const y = 50 + 45 * Math.sin(angle);
+      return `<i style="left:${x.toFixed(1)}%;top:${y.toFixed(1)}%">${symbols[index % symbols.length]}</i>`;
+    }).join('')}</span>`;
+  }
   const reward = rewardFrameDefinition(entity.profileFrame);
+  if (reward === 'hat') {
+    return `<span class="reward-frame-shell reward-frame-hat" aria-hidden="true">
+      <svg viewBox="0 0 110 86" fill="none">
+        <path d="M6 57Q31 -3 66 6Q88 9 99 53L88 58L72 39L75 64Z" fill="#aa0620"/>
+        <path d="M10 54Q40 -5 69 8Q79 11 84 21Q57 5 64 58Z" fill="#ed1633"/>
+        <path d="M19 48Q40 9 64 10Q41 16 32 45Z" fill="#ff5861"/>
+        <path d="M70 47Q64 18 78 23L73 33L89 53Z" fill="#800922"/>
+        <circle cx="95" cy="58" r="13" fill="#d4e4fa"/><circle cx="94" cy="55" r="11" fill="white"/>
+        <path d="M9 49Q41 38 73 54Q84 60 76 74Q73 80 66 76Q39 63 10 71Q-3 72 3 55Z" fill="#d6e5fa"/>
+        <path d="M7 49Q40 37 74 53Q83 58 76 69Q46 54 4 65Q0 57 7 49Z" fill="#fff"/>
+      </svg></span>`;
+  }
   if (reward) {
     const particles = reward === 'pumpkin' ? '' : Array.from({ length: 12 }, (_, index) => {
       const angle = index * Math.PI / 6;
@@ -385,7 +419,7 @@ function avatarInlineHtml(entity = {}, className = 'avatar', respectPrivacy = fa
 
 function renderAvatarInto(element, entity = {}, respectPrivacy = false) {
   if (!element) return;
-  element.classList.toggle('has-reward-frame', Boolean(rewardFrameDefinition(entity.profileFrame)));
+  element.classList.toggle('has-reward-frame', Boolean(rewardFrameDefinition(entity.profileFrame) || Object.hasOwn(STORE_FRAME_SYMBOLS, entity.profileFrame)));
   element.classList.toggle('has-gold-bars-frame', entity.profileFrame === 'gold-bars');
   element.classList.toggle('has-money-frame', entity.profileFrame === 'money');
   element.classList.toggle('has-anna-frame', entity.profileFrame === 'anna');
@@ -1528,68 +1562,130 @@ function shopFrameOwned(item = {}) {
   return (state.profile?.availableFrames || []).some((frame) => frame.code === frameId);
 }
 
-function shopFramePreviewMarkup(item = {}) {
-  const frameId = RED_COSMOS_SHOP_FRAMES[item.code];
-  if (!frameId) return shopImageMarkup(item, 'shop-list-media');
-  const entity = {
-    ...(state.profile || {}),
-    firstName: state.profile?.firstName || 'П',
-    profileFrame: frameId
-  };
-  return `<div class="shop-list-media shop-frame-live-preview" data-frame-preview="${escapeHtml(frameId)}">
-    ${avatarInlineHtml(entity, 'shop-frame-preview-avatar')}
-    <span class="shop-frame-preview-caption">Так выглядит рамка</span>
-  </div>`;
+let frameStoreTab = 'bonus';
+let frameStoreStatus = 'idle';
+let frameStoreBusy = false;
+let frameStoreMessage = '';
+
+function openFrameStore(fromLab = false) {
+  frameStoreTab = 'bonus';
+  frameStoreMessage = '';
+  if (fromLab) showLabDialog('labShopDialog');
+  else openModal('shopModal');
+  if (frameStoreStatus !== 'loading') {
+    frameStoreStatus = 'loading';
+    void loadCatalog().catch(() => {
+      frameStoreStatus = 'error';
+      renderFrameStores();
+    });
+  }
+  renderFrameStores();
 }
 
-function shopActionLabel(item = {}) {
-  return shopFrameOwned(item) ? '✓ Куплено' : 'Купить';
+async function applyOwnedFrame(frameCode) {
+  const available = state.profile?.availableFrames || [];
+  if (!available.some(frame => frame.code === frameCode)) throw new Error('Рамка недоступна.');
+  const draft = { ...profileDraftFromCurrent(), profileFrame: frameCode };
+  const data = await api('/api/me/profile', { method: 'PUT', body: JSON.stringify(draft) });
+  state.profile = data.profile;
+  renderProfile();
+  return data.profile?.profileFrame === frameCode;
 }
 
-async function buyShopItem(code, button = null) {
+function renderFrameStores() {
+  const profile = state.profile || {};
+  const frame = profile.profileFrame || 'none';
+  const owned = (profile.availableFrames || []).filter(item => item.code !== 'none');
+  const offers = state.catalog.filter(item => Object.hasOwn(RED_COSMOS_SHOP_FRAMES, item.code)
+    && item.active && item.priceType === 'bonus' && Number(item.bonusPrice) > 0);
+
+  function collection() {
+    if (!owned.length) return '<p>Здесь появятся купленные и полученные рамки.</p>';
+    return owned.map(item => `<article class="frame-store-card">
+      ${avatarInlineHtml({ ...profile, profileFrame: item.code }, 'shop-frame-preview-avatar')}
+      <b>${escapeHtml(item.title)}</b>
+      <button class="secondary" type="button" data-frame-apply="${escapeHtml(item.code)}"
+        ${frame === item.code || frameStoreBusy ? 'disabled' : ''}>${frame === item.code ? 'На аватаре' : 'Применить'}</button>
+    </article>`).join('');
+  }
+
+  function shop() {
+    if (frameStoreStatus === 'loading') return '<p role="status">Загружаем рамки…</p>';
+    if (frameStoreStatus === 'error') return '<p>Не удалось загрузить магазин.</p><button class="secondary" data-frame-retry type="button">Повторить</button>';
+    if (!offers.length) return '<p>Рамок в продаже пока нет.</p>';
+    return offers.map(item => {
+      const owned = shopFrameOwned(item);
+      const code = RED_COSMOS_SHOP_FRAMES[item.code];
+      return `<article class="frame-store-card">
+        ${avatarInlineHtml({ ...profile, profileFrame: code }, 'shop-frame-preview-avatar')}
+        <b>${escapeHtml(item.title)}</b>
+        ${owned ? `<button class="secondary" type="button" data-frame-apply="${code}"
+          ${frame === code || frameStoreBusy ? 'disabled' : ''}>${frame === code ? 'На аватаре' : 'Применить'}</button>`
+          : `<button class="secondary" type="button" data-shop-buy="${escapeHtml(item.code)}"
+          ${frameStoreBusy ? 'disabled' : ''}>Купить · ${fmt(item.bonusPrice)} Б</button>`}
+      </article>`;
+    }).join('');
+  }
+
+  for (const root of $$('[data-frame-store]')) {
+    if (!root.closest('dialog[open], .modal.open')) continue;
+    const bonus = frameStoreTab === 'bonus';
+    root.innerHTML = `<div class="frame-store-nav" aria-label="Рамки профиля">
+      <button type="button" class="secondary" data-frame-tab="bonus" aria-pressed="${bonus}">За бонусы</button>
+      <button type="button" class="secondary" data-frame-tab="owned" aria-pressed="${!bonus}">Мои рамки</button>
+    </div>
+    ${bonus ? `<p class="frame-store-balance">Доступно ${fmt(profile.balance || 0)} Б</p>` : ''}
+    <div class="frame-store-grid">${bonus ? shop() : collection()}</div>
+    ${frameStoreMessage ? `<p class="frame-store-message" role="status">${escapeHtml(frameStoreMessage)}</p>` : ''}`;
+    root.querySelectorAll('[data-frame-tab]').forEach(button => button.addEventListener('click', () => {
+      frameStoreTab = button.dataset.frameTab;
+      frameStoreMessage = '';
+      renderFrameStores();
+      root.querySelector('[aria-pressed="true"]')?.focus();
+    }));
+    root.querySelector('[data-frame-retry]')?.addEventListener('click', () => openFrameStore(root.closest('dialog') !== null));
+    root.querySelectorAll('[data-shop-buy], [data-frame-apply]').forEach(button => button.addEventListener('click', async () => {
+      if (frameStoreBusy) return;
+      const { shopBuy, frameApply } = button.dataset;
+      if (shopBuy) {
+        const item = findShopItem(shopBuy);
+        if (!item || !window.confirm(`Купить «${item.title}» за ${fmt(item.bonusPrice)} Б?`)) return;
+      }
+      frameStoreBusy = true;
+      frameStoreMessage = '';
+      renderFrameStores();
+      try {
+        if (shopBuy) {
+          await buyShopItem(shopBuy);
+          frameStoreMessage = 'Рамка куплена и применена';
+        } else {
+          frameStoreMessage = await applyOwnedFrame(frameApply) ? 'Рамка применена' : 'Профиль не принял эту рамку';
+        }
+      } catch (error) {
+        frameStoreMessage = error.message;
+      } finally {
+        frameStoreBusy = false;
+        renderFrameStores();
+      }
+    }));
+  }
+}
+
+async function buyShopItem(code) {
   const item = findShopItem(code);
   if (!item) throw new Error('Товар не найден.');
-  if (shopFrameOwned(item)) return toast('✓ Эта рамка уже куплена.');
-  if (button) button.disabled = true;
-  try {
-    const data = await api('/api/shop/buy', {
-      method: 'POST',
-      body: JSON.stringify({ itemCode: code, requestKey: requestId() }),
-      retries: 1
-    });
-    if (data.profile) state.profile = data.profile;
-    renderProfile();
-    await loadCatalog();
-    toast('Рамка куплена и сохранена в профиле');
-  } finally {
-    const refreshed = findShopItem(code);
-    if (button && !shopFrameOwned(refreshed || item)) button.disabled = false;
-  }
+  if (shopFrameOwned(item)) return;
+  const data = await api('/api/shop/buy', {
+    method: 'POST',
+    body: JSON.stringify({ itemCode: code, requestKey: requestId() }),
+    retries: 1
+  });
+  if (data.profile) state.profile = data.profile;
+  renderProfile();
 }
 
 function renderShopCatalog() {
-  const clientList = $('#shopCatalog');
-  if (clientList) {
-    clientList.className = `shop-catalog${state.catalog.length ? '' : ' empty-state'}`;
-    if (!state.catalog.length) {
-      clientList.innerHTML = 'Каталог пока пуст';
-    } else {
-      clientList.innerHTML = `<div class="red-cosmos-shop-grid">${state.catalog.map((item) => {
-        const owned = shopFrameOwned(item);
-        const premium = item.code === 'frame-premium-smiling-fuck';
-        return `<article class="shop-list-card ${premium ? 'v2-premium' : ''}">
-          ${premium ? '<span class="v2-premium-badge">★ PREMIUM</span>' : ''}
-          ${shopFramePreviewMarkup(item)}
-          <div class="shop-list-copy"><b>${escapeHtml(item.title)}</b><p>${escapeHtml(item.subtitle)}</p><small>${owned ? 'Навсегда в вашей коллекции' : 'Покупка за бонусы'}</small></div>
-          <div class="shop-list-price"><strong>${escapeHtml(shopPriceLabel(item))}</strong><div class="shop-card-actions">
-            <button class="secondary ${owned ? 'v2-owned-button' : ''}" data-shop-buy="${escapeHtml(item.code)}" type="button" ${owned ? 'disabled' : ''}>${escapeHtml(shopActionLabel(item))}</button>
-          </div></div>
-        </article>`;
-      }).join('')}</div>`;
-      bindContentImageFallbacks(clientList);
-      clientList.querySelectorAll('[data-shop-buy]').forEach((button) => button.addEventListener('click', () => buyShopItem(button.dataset.shopBuy, button).catch((error) => toast(error.message))));
-    }
-  }
+  renderFrameStores();
   const staffList = $('#staffShopItems');
   if (staffList) {
     const activeItems = state.catalog.filter((item) => item.active && item.priceType === 'bonus' && Number(item.bonusPrice) > 0);
@@ -1603,7 +1699,7 @@ function renderShopCatalog() {
 async function loadCatalog() {
   const data = await api('/api/shop/catalog');
   state.catalog = data.items || [];
-  if ($('#shopNote') && data.note) $('#shopNote').textContent = data.note;
+  frameStoreStatus = 'ready';
   renderShopCatalog();
   restartHomeShopCarousel();
   return state.catalog;
@@ -2404,12 +2500,17 @@ function renderAchievementCatalog() {
   if (!catalog) return;
   const rarity = state.achievementTab || 'common';
   $$('#achievementsModal [data-achievement-tab]').forEach((button) => button.classList.toggle('active', button.dataset.achievementTab === rarity));
-  const items = rarity === 'legendary'
-    ? (state.profile?.achievements || []).filter((item) => item.rarity === 'legendary').map((item) => ({ ...item, earned: true, locked: false }))
-    : state.achievements.filter((item) => item.rarity === rarity);
+  const items = state.achievements.filter((item) => item.rarity === rarity);
+  if (rarity === 'legendary') {
+    for (const item of state.profile?.achievements || []) {
+      if (item.rarity === rarity && !items.some(entry => entry.code === item.code)) {
+        items.push({ ...item, earned: true, locked: false });
+      }
+    }
+  }
   if (!items.length) {
     const message = rarity === 'legendary'
-      ? 'Легендарные достижения выдаются только за уникальные события.'
+      ? 'Загружаем легендарные квесты…'
       : state.achievementsLoaded
         ? 'Для этой редкости пока нет доступных достижений.'
         : 'Загружаем условия и ваш прогресс…';
@@ -2679,8 +2780,9 @@ function startVisitProgress() {
   if (IS_VK || visitProgressMount || !state.profile?.termsAccepted) return;
   visitProgressMount = Promise.resolve(window.__PIVNIK_HOME_READY__)
     .catch(() => {})
-    .then(() => import('/assets/pivnik-winter/winter.js?v=3'))
+    .then(() => import('/assets/pivnik-winter/winter.js?v=6'))
     .then(({ mountVisitProgress }) => mountVisitProgress({
+      renderFrame: (code) => avatarInlineHtml({ ...state.profile, profileFrame: code }, "winter-fitting"),
       fetchProgress: () => api('/api/me/visits', { retries: 0 }),
       onUpdated: () => {
         void refreshMe().catch(() => {});
@@ -2688,11 +2790,11 @@ function startVisitProgress() {
         haptic('heavy');
       },
       onError: (error) => toast(error.message),
-      openFrames: () => {
-        void refreshMe().then(() => {
-          navigateScreen('profile');
-          openProfileSetup(1);
-        }).catch((error) => toast(error.message));
+      selectedFrame: () => state.profile?.profileFrame,
+      applyFrame: async (code) => {
+        if (!state.profile?.availableFrames?.some(frame => frame.code === code)) await refreshMe();
+        if (!await applyOwnedFrame(code)) throw new Error('Профиль не принял эту рамку.');
+        renderFrameStores();
       }
     }))
     .then((refresh) => { refreshVisitProgress = refresh; })
@@ -2991,7 +3093,7 @@ async function resolveQr(payload) {
 
 async function loadStaffVisitProgress(client) {
   if (IS_VK || !$('#staffVisitControls')) return;
-  const { VISIT_REWARDS } = await import('/assets/pivnik-winter/visit-rewards.js?v=1');
+  const { VISIT_REWARDS } = await import('/assets/pivnik-winter/visit-rewards.js?v=2');
   if (state.resolvedClient !== client) return;
   const controls = $('#staffVisitControls');
   const status = $('#staffVisitStatus');
@@ -4106,7 +4208,7 @@ $$('.modal:not(.consent-modal)').forEach((modal) => modal.addEventListener('clic
 $('#navQrButton')?.addEventListener('click', () => showQr().catch((error) => toast(error.message)));
 $('#heroQrButton')?.addEventListener('click', () => showQr().catch((error) => toast(error.message)));
 $('#openPromosButton')?.addEventListener('click', () => switchScreen('actions'));
-$('#openShopButton')?.addEventListener('click', () => { openModal('shopModal'); renderShopCatalog(); });
+$('#openShopButton')?.addEventListener('click', () => openFrameStore());
 $('#openWheelButton')?.addEventListener('click', () => {
   wheelFromPlayground = false;
   openWheel();
@@ -4121,7 +4223,7 @@ $('#labBack')?.addEventListener('click', () => {
 $('#labGuide')?.addEventListener('click', () => showLabDialog('labWelcome'));
 $('#labBusiness')?.addEventListener('click', openSpaceverseBusinessPage);
 $('#labPartner')?.addEventListener('click', () => openSpaceverseLeadPage('partner'));
-$('#labShop')?.addEventListener('click', () => showLabDialog('labShopDialog'));
+$('#labShop')?.addEventListener('click', () => openFrameStore(true));
 $('#labPlayground')?.addEventListener('click', openLabPlayground);
 $('#labPantheon')?.addEventListener('click', () => showLabDialog('labPantheonDialog'));
 $('#labWheel')?.addEventListener('click', () => {

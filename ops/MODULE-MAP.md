@@ -141,8 +141,12 @@ Processing starts with purchases dated December 14, 2026 or later. Historic
 purchase rows are not backfilled. Repeated purchases on the same local date
 do not count twice. Ordinary returns keep the original visit.
 
-Milestones grant a frame at 3 and 100 bonuses at 5. At 25 they grant «Соратник
-Пивника», the aurora frame and 100 bonuses. Wallet credits also appear in
+The Lab shop and the client shop modal share the frame catalog and owned collection. The existing bonus purchase endpoint applies a new frame immediately. Owned frames use the existing profile settings endpoint.
+
+The 20 calendar quests in achievements.js read distinct local dates from the existing visit ledger. Standard achievement settings, wallet persistence and one-time grant codes apply. The visit-frost hat and visit-aurora VIP dragon keep the original ownership IDs. Creator access remains separate.
+
+Milestones grant a Santa hat at 3 and 100 bonuses at 5. At 25 they grant «Соратник
+Пивника», the VIP frame and 100 bonuses. Wallet credits also appear in
 transaction history. At 10, 20 and 25, staff record separate one-time physical
 pickups of 1 litre, pizza and beer, and 3 litres. Staff verify age and register the gift at the till before confirming pickup. Physical rewards do not change the standard beer balance. Guest
 progress and automatic awards roll back together on transaction failure.

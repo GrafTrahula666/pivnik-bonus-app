@@ -9,8 +9,8 @@ export const REWARD_FRAMES = Object.freeze([
 ]);
 export const CREATOR_FRAME = Object.freeze({ code: 'creator-violet', title: 'CREATOR · Алмазный дракон' });
 export const VISIT_FRAMES = Object.freeze([
-  Object.freeze({ code: 'visit-frost', title: 'Новогодняя рамка' }),
-  Object.freeze({ code: 'visit-aurora', title: 'Северное сияние' })
+  Object.freeze({ code: 'visit-frost', title: 'Новогодняя шапочка' }),
+  Object.freeze({ code: 'visit-aurora', title: 'VIP' })
 ]);
 const earnedFrames = [...REWARD_FRAMES, ...VISIT_FRAMES];
 const REWARD_FRAME_CODES = new Set(earnedFrames.map((frame) => frame.code));
