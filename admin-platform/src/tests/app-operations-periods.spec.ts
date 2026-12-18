@@ -96,6 +96,7 @@ describe('app operations time controls use own data source, never POS',()=>{
     expect(extra).toBeTruthy()
     expect(extra.tagName).toBe('SECTION')
     expect(extra.querySelectorAll('.app-operations-secondary-row')).toHaveLength(7)
+    expect(extra.querySelector('.app-operations-secondary-row dt')?.getAttribute('title')).toBe('synthetic fixture')
     expect(node.querySelector('details.app-operations-extra')).toBeNull()
     expect(extra.textContent).toContain('Клиентов всего')
     expect(extra.textContent).toContain('Посещений')
