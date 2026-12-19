@@ -1,30 +1,64 @@
-import { SPACEVERSE_BRAND } from './branding'
-import { useState,type FormEvent } from 'react'
-import { LockKeyhole,ShieldCheck,Sparkles } from 'lucide-react'
-import { login,type AdminSession } from './api'
-import BlackHole from './BlackHole'
+import { useState, type FormEvent } from 'react'
+import { ArrowRight, Eye, EyeOff, KeyRound, LockKeyhole, Mail, Play } from 'lucide-react'
+import { login, type AdminSession } from './api'
+import { Entrance } from './Entrance'
 
-export function Login({onAuthenticated,onDemo,onInvite}:{onAuthenticated:(session:AdminSession)=>void;onDemo?:()=>void;onInvite?:()=>void}){
-  const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false)
-  async function submit(event:FormEvent){event.preventDefault();setBusy(true);setError('')
-    try{onAuthenticated(await login(email,password))}catch(e){setError(e instanceof Error?e.message:'Не удалось войти.')}finally{setBusy(false)}
+export function Login({onAuthenticated, onDemo, onInvite, onBack}: {
+  onAuthenticated: (session: AdminSession) => void; onDemo?: () => void; onInvite?: () => void; onBack?: () => void
+}) {
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [visible, setVisible] = useState(false)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      onAuthenticated(await login(email, password))
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Не удалось войти.')
+    } finally {
+      setBusy(false)
+    }
   }
-  return <main className="login-shell spaceverse-login">
-    <BlackHole/>
-    <div className="login-brand"><img src={SPACEVERSE_BRAND.logo} alt="SPACEVERSE" className="brand-mark" /><div><b>SPACEVERSE</b><span>ПРОСТРАНСТВО ВАШЕГО БИЗНЕСА</span></div></div>
+
+  return <Entrance introduction demo={Boolean(onDemo)} invite={Boolean(onInvite)}>
     <section className="login-card card">
-      <div className="login-icon"><LockKeyhole /></div><span className="eyebrow">ПАНЕЛЬ УПРАВЛЕНИЯ</span>
-      <h1>С возвращением.</h1>
-      <p>Ваш бизнес. Под вашим контролем.</p>
+      <h1 aria-label="Вход в панель управления">Вход в панель</h1>
+      <p>Используйте ваш аккаунт Spaceverse</p>
       <form onSubmit={submit}>
-        <label className="field"><span>Email</span><input aria-label="Email" type="email" autoComplete="username" required value={email} onChange={e=>setEmail(e.target.value)}/></label>
-        <label className="field"><span>Пароль</span><input aria-label="Пароль" type="password" autoComplete="current-password" required minLength={12} value={password} onChange={e=>setPassword(e.target.value)}/></label>
-        {error&&<div className="login-error">{error}</div>}
-        <button className="btn login-submit" disabled={busy}>{busy?'Проверяем…':'Войти'}</button>
+        <div className="access-field">
+          <label htmlFor="access-email">Электронная почта</label>
+          <div className="access-input">
+            <Mail/>
+            <input id="access-email" aria-label="Email" type="email" placeholder="name@company.ru" autoComplete="username"
+              required value={email} onChange={event => setEmail(event.target.value)}/>
+          </div>
+        </div>
+        <div className="access-field">
+          <label htmlFor="access-password">Пароль</label>
+          <div className="access-input">
+            <LockKeyhole/>
+            <input id="access-password" type={visible ? 'text' : 'password'} placeholder="Введите пароль" autoComplete="current-password"
+              required minLength={12} value={password} onChange={event => setPassword(event.target.value)}/>
+            <button type="button" aria-label={visible ? 'Скрыть пароль' : 'Показать пароль'} onClick={() => setVisible(!visible)}>
+              {visible ? <EyeOff/> : <Eye/>}
+            </button>
+          </div>
+        </div>
+        {error && <div className="login-error" role="alert">{error}</div>}
+        <button className="btn login-submit" disabled={busy}>{busy ? 'Проверяем…' : 'Войти'}<ArrowRight/></button>
       </form>
-      {onDemo&&<button type="button" className="btn secondary login-demo" onClick={onDemo}><Sparkles/>Посмотреть демо-версию</button>}
-      {onInvite&&<button type="button" className="btn secondary login-demo" onClick={onInvite}>Войти по приглашению</button>}
-      <div className="login-safety"><ShieldCheck/><span>Приложения ваших гостей работают независимо от панели управления.</span></div>
+      {onDemo && <>
+        <div className="access-divider">или</div>
+        <button type="button" className="btn secondary login-demo" disabled={busy} onClick={onDemo}><Play/>Посмотреть демо-версию</button>
+      </>}
+      {onInvite && <button type="button" className="invitation-link" disabled={busy} onClick={onInvite}><KeyRound/>Войти по приглашению</button>}
+      {onBack && <button type="button" className="invitation-link" disabled={busy} onClick={onBack}>Назад к приглашению</button>}
     </section>
-  </main>
+  </Entrance>
 }

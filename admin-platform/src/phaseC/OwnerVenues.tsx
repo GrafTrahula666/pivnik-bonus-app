@@ -55,7 +55,7 @@ export function OwnerVenues({onDraft,onVenue,refreshKey}:{onDraft:(id:string)=>v
  },[load,refreshKey])
  useEffect(()=>{const timer=setInterval(()=>{if(document.visibilityState==='visible')void load()},60_000);return()=>clearInterval(timer)},[load])
  const date=(value:string|null)=>value?new Date(value).toLocaleString('ru-RU'):'Нет подтверждённой активности'
- return <section className="card owner-venues" aria-label="Все заведения">
+ return <section className="card owner-venues" aria-label="Все заведения" id="sv-network">
   <div className="onboarding-head"><div><span className="eyebrow">МОЯ СЕТЬ</span><h2>Заведения</h2><p>Статус подключения, последняя активность и следующий шаг.</p></div><button className="btn secondary" disabled={busy} onClick={()=>void load()}>Обновить заведения</button></div>
   <form role="search" aria-label="Поиск по сети" onSubmit={event=>{event.preventDefault();applySearch(search)}}>
    <label className="field"><span>Поиск заведений</span><input type="search" maxLength={100} value={search} onChange={event=>setSearch(event.target.value)} placeholder="Название заведения или организации"/></label>

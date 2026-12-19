@@ -818,7 +818,7 @@ export function VenueOnboarding({session,initialDraftId,openRequest=0,onChanged}
     runtimeBundle.status==='not_started'?'Собрать и проверить bundle':runtimeBundle.status==='running'?(runtimeBundle.startAllowed?'Продолжить проверку':'Проверка выполняется…'):
     runtimeBundle.status==='action_required'?'Повторить после обновления':runtimeBundle.status==='retryable_error'?'Повторить проверку':'Bundle проверен'
 
-  return <section className="card onboarding" aria-label="Подключение заведений">
+  return <section className="card onboarding" aria-label="Подключение заведений" id="sv-setup">
     <div className="onboarding-head">
       <div><span className="eyebrow">ПОДКЛЮЧЕНИЕ ЗАВЕДЕНИЙ</span><h2>Новое заведение</h2><p>Сохраните данные сейчас и продолжите настройку позже.</p></div>
       {canWrite&&<button className="btn" disabled={busy||loading||editing} onClick={begin}><Plus size={16}/>Добавить заведение</button>}

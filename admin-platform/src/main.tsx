@@ -4,9 +4,12 @@ import './styles.css'
 import './responsive-fixes.css'
 import './ui-polish.css'
 import './animations.css'
-import './spaceverse.css'
 import App from './App'
 import { InviteClaim } from './InviteClaim'
+
+import './spaceverse.css'
+import './workspace.css'
+import './entrance.css'
 
 // No client router: the one public (unauthenticated) page is matched by path before App's
 // own session check, so a stale invite link never depends on an existing admin session.

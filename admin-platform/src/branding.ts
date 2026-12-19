@@ -1,1 +1,1 @@
-export const SPACEVERSE_BRAND = { name: 'SPACEVERSE', logo: '/spaceverse-logo.webp', background: '/black-hole.webp' } as const
+export const SPACEVERSE_BRAND = { name: 'SPACEVERSE', logo: '/spaceverse-violet.webp', background: '/orbit.webp' } as const
