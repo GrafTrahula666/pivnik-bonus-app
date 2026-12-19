@@ -23,7 +23,7 @@ export function OnboardingSupportQueue(){
   },[])
   const invalidate=useCallback(()=>{sequence.current++},[])
   useEffect(()=>{void load();return invalidate},[load,invalidate])
-  return <section className="card onboarding" aria-label="Очередь обращений платформы" aria-busy={busy}>
+  return <section className="card onboarding" aria-label="Очередь обращений платформы" id="sv-support" aria-busy={busy}>
     <h2>Обращения о подключении</h2><p>Внутренняя очередь оператора. Чтение списка не подтверждает начало работы над обращением.</p>
     <button className="btn secondary" disabled={busy} onClick={()=>void load()}>Обновить очередь</button>
     {error&&<p role="alert">{error}</p>}{busy&&<p role="status">Получаем обращения…</p>}

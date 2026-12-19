@@ -48,7 +48,7 @@ export function OnboardingInvitations({session}:{session:AdminSession}){
     finally{setBusy(false);inFlight.current=false}
   }
   if(!allowed)return null
-  return <section className="card onboarding" aria-label="Приглашения">
+  return <section className="card onboarding" aria-label="Приглашения" id="sv-team">
     <div className="onboarding-head"><div><span className="eyebrow">КОМАНДА И ПОДКЛЮЧЕНИЕ</span><h2>Пригласить управляющего</h2><p>По ссылке он войдёт в мастер своей организации или точки.</p></div><Link/></div>
     <form onSubmit={event=>{event.preventDefault();void create()}}>
       <fieldset className="onboarding-fields" disabled={busy||Boolean(command.current)}>

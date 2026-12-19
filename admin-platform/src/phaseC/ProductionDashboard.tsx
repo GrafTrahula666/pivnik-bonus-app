@@ -222,7 +222,7 @@ function ApplicationOperationsDashboard({venue,period,compare,onNavigate,spaceve
 export function ProductionDashboard(props:{venue:ApiVenue;period:Period;compare:boolean;onNavigate:(p:Page)=>void;spaceverse?:boolean}){
   const [source,setSource]=useState<'all'|'app'|'operations'>('all')
   return <div className="page">
-    <div className="segmented dashboard-sources" role="group" aria-label="Продажи">
+    <div className="segmented dashboard-sources" id="sv-sales" role="group" aria-label="Продажи">
       <button className={source==='all'?'active':''} aria-pressed={source==='all'} onClick={()=>setSource('all')}>Все продажи кассы</button>
       <button className={source==='app'?'active':''} aria-pressed={source==='app'} onClick={()=>setSource('app')}>Клиенты приложения</button>
       <button className={source==='operations'?'active':''} aria-pressed={source==='operations'} onClick={()=>setSource('operations')}>Операции приложения</button>

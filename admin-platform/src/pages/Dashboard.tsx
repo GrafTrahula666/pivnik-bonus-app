@@ -14,21 +14,6 @@ import {
   CardTitle, Donut, Kpi, MiniInsight, PageHead, rub,
 } from '../ui'
 
-const kpis = [
-  ['Выручка зарегистрированных', '₽ 4 826 400', '+18,4%', false],
-  ['Количество чеков', '3 284', '+12,7%', false],
-  ['Средний чек', '₽ 1 470', '+5,1%', false],
-  ['Клиентов всего', '8 492', '+9,2%', false],
-  ['Новых клиентов', '618', '+21,6%', false],
-  ['Активных клиентов', '2 941', '+13,8%', false],
-  ['Повторных клиентов', '1 974', '+8,7%', false],
-  ['Начислено бонусов', '347 501', '+16,2%', false],
-  ['Списано бонусов', '211 840', '+24,1%', false],
-  ['Баланс бонусов', '1 284 600', '+4,6%', false],
-  ['Посещений', '3 611', '+11,3%', false],
-  ['Redemption Rate', '61,0%', '-2,4%', true],
-] as const
-
 type Metric = 'revenue' | 'visits' | 'customers' | 'bonuses'
 
 function ChartTooltip({
@@ -38,7 +23,7 @@ function ChartTooltip({
   metric,
 }: {
   active?: boolean
-  payload?: Array<{ value: number }>
+  payload?: Array<{ value: number; dataKey: string }>
   label?: string
   metric: Metric
 }) {
@@ -46,7 +31,10 @@ function ChartTooltip({
   return (
     <div className="chart-tooltip">
       <span>{label}</span>
-      <b>{metric === 'revenue' ? `₽ ${rub.format(payload[0].value)}` : rub.format(payload[0].value)}</b>
+      {payload.map(item => <b key={item.dataKey}>
+        {item.dataKey === 'comparison' ? 'Прошлый период · ' : ''}
+        {rub.format(item.value)}{metric === 'revenue' ? ' ₽' : ''}
+      </b>)}
     </div>
   )
 }
@@ -75,23 +63,65 @@ export function VenueOverview({
   const [metric, setMetric] = useState<Metric>('revenue')
   const [showAllMetrics, setShowAllMetrics] = useState(false)
   const series = useMemo(() => {
-    const all = makeSeries(5)
-    const size = period === 'Сегодня' ? 1 : period === '7 дней' ? 7 : period === '30 дней' ? 30 : 90
-    return all.slice(-size)
-  }, [period])
+    const size = { 'Сегодня': 1, '7 дней': 7, '30 дней': 30, '3 месяца': 90, 'Год': 365 }[period]
+    const all = makeSeries(5, 365)
+    return all.slice(-size).map(row => ({
+      ...row, comparison: Math.round(row[metric] * row.previous / row.revenue),
+    }))
+  }, [period, metric])
+  const total = series.reduce((sum, row) => sum + row[metric], 0)
+  const previous = series.reduce((sum, row) => sum + row.comparison, 0)
+  const change = ((total / previous - 1) * 100).toLocaleString('ru-RU', {maximumFractionDigits: 1})
+
+  // The overview and exported figures use the same local sample, never the venue API.
+  const revenue = series.reduce((sum, day) => sum + day.revenue, 0)
+  const priorRevenue = series.reduce((sum, day) => sum + day.previous, 0)
+  const visits = series.reduce((sum, day) => sum + day.visits, 0)
+  const checks = Math.round(revenue / 1470)
+  const earned = series.reduce((sum, day) => sum + day.bonuses, 0)
+  const active = Math.min(8492, Math.round(visits * .82))
+  const kpis = [
+    ['Выручка участников', rub.format(revenue) + ' ₽', '+' + ((revenue / priorRevenue - 1) * 100).toLocaleString('ru-RU', {maximumFractionDigits: 1}) + '%'],
+    ['Количество чеков', rub.format(checks), '+12,7%'],
+    ['Средний чек', rub.format(Math.round(revenue / checks)) + ' ₽', '+5,1%'],
+    ['Клиентов всего', '8 492', '+9,2%'],
+    ['Новых клиентов', rub.format(Math.round(active * .21)), '+21,6%'],
+    ['Активных клиентов', rub.format(active), '+13,8%'],
+    ['Повторных клиентов', rub.format(Math.round(active * .67)), '+8,7%'],
+    ['Начислено бонусов', rub.format(earned), '+16,2%'],
+    ['Списано бонусов', rub.format(Math.round(earned * .61)), '+24,1%'],
+    ['Баланс бонусов', '1 284 600', '+4,6%'],
+    ['Посещений', rub.format(visits), '+11,3%'],
+    ['Доля списанных бонусов', '61,0%', '-2,4%'],
+  ] as const
+
+  function exportReport() {
+    const rows = [
+      ['Демо Spaceverse', venueName, period],
+      ['Дата', 'Выручка, ₽', 'Посещения', 'Клиенты', 'Бонусы'],
+      ...series.map(row => [row.day, row.revenue, row.visits, row.customers, row.bonuses]),
+    ]
+    const csv = rows.map(row => row.join(';')).join('\r\n')
+    const url = URL.createObjectURL(new Blob(['\uFEFF', csv], {type:'text/csv;charset=utf-8'}))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'spaceverse-demo.csv'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
 
   return (
     <div className="page">
       <PageHead
         eyebrow="ОБЗОР ЗАВЕДЕНИЯ"
         title={venueName}
-        sub={`Ключевые показатели · ${period.toLowerCase()} · демонстрационные данные`}
-        actions={<button className="btn secondary" onClick={() => window.alert('Demo-отчёт подготовлен локально')}><FileText size={16} />Экспорт отчёта</button>}
+        sub={`Ключевые показатели · ${period.toLowerCase()}`}
+        actions={<button className="btn secondary demo-export" aria-label="Экспорт отчёта" title="Скачать демо-отчёт в CSV" onClick={exportReport}><FileText size={16} /><span>Экспорт отчёта</span></button>}
       />
 
       <div className="kpi-grid">
-        {(showAllMetrics ? kpis : kpis.slice(0, 4)).map(([label, value, delta, down], index) => (
-          <Kpi key={label} label={label} value={value} delta={delta} down={down} spark={index} />
+        {(showAllMetrics ? kpis : kpis.slice(0, 4)).map(([label, value, delta], index) => (
+          <Kpi key={label} label={label} value={value} delta={compare ? delta : ''} down={delta.startsWith('-')} spark={index} />
         ))}
       </div>
       <button type="button" className="all-metrics-toggle" aria-expanded={showAllMetrics} onClick={() => setShowAllMetrics(value => !value)}>
@@ -103,7 +133,7 @@ export function VenueOverview({
           <div className="card-head">
             <div>
               <span className="eyebrow">ДИНАМИКА</span>
-              <h3>₽ 4,83 млн <span className="metric-delta"><TrendingUp size={15} />18,4%</span></h3>
+              <h3>{rub.format(total)}{metric === 'revenue' ? ' ₽' : ''} {compare && <span className="metric-delta"><TrendingUp size={15} />{change}%</span>}</h3>
             </div>
             <div className="segmented">
               {[
@@ -114,6 +144,7 @@ export function VenueOverview({
               ].map(([id, label]) => (
                 <button
                   key={id}
+                  aria-pressed={metric === id}
                   className={metric === id ? 'active' : ''}
                   onClick={() => setMetric(id as Metric)}
                 >
@@ -139,7 +170,7 @@ export function VenueOverview({
                   axisLine={false}
                   interval="preserveStartEnd"
                 />
-                <YAxis
+                <YAxis domain={[0, "auto"]}
                   tick={{ fill: '#6e8d91', fontSize: 11 }}
                   tickLine={false}
                   axisLine={false}
@@ -149,9 +180,9 @@ export function VenueOverview({
                 <Tooltip content={<ChartTooltip metric={metric} />} />
                 {compare && (
                   <Area
-                    type="monotone"
-                    dataKey={metric === 'revenue' ? 'previous' : metric}
-                    stroke="#46686d"
+                    type="monotone" dot={series.length === 1}
+                    dataKey="comparison"
+                    stroke="#75beff"
                     strokeWidth={1.5}
                     fill="none"
                     strokeDasharray="5 5"
@@ -160,7 +191,7 @@ export function VenueOverview({
                     animationEasing="ease-out"
                   />
                 )}
-                <Area type="monotone" dataKey={metric} stroke="var(--accent)" strokeWidth={2} fill="url(#chartFill)" isAnimationActive animationDuration={800} animationEasing="ease-out" />
+                <Area type="monotone" dataKey={metric} stroke="var(--accent)" strokeWidth={2.5} dot={series.length === 1} fill="url(#chartFill)" isAnimationActive animationDuration={800} animationEasing="ease-out" />
               </AreaChart>
             </ResponsiveContainer>
           </div>
