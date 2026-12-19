@@ -5,11 +5,27 @@ const PLATFORM_NAME = IS_VK ? 'VK' : 'Telegram';
 const TELEGRAM_HEADER_COLOR = '#0b0e13';
 const isAndroid = /Android/i.test(navigator.userAgent || '');
 const isLiteRequested = new URLSearchParams(location.search).get('lite') === '1';
+
+// Android is not one performance tier. Prefer Telegram's explicit device
+// class, then use conservative browser hints. Unknown phones stay balanced.
+function getPivnikPerformanceTier() {
+  if (!isAndroid) return 'high';
+  const uaClass = /Telegram-Android\/[^()]+\([^)]*;\s*(LOW|AVERAGE|HIGH)\s*\)/i.exec(navigator.userAgent || '')?.[1]?.toLowerCase();
+  if (uaClass) return uaClass === 'average' ? 'balanced' : uaClass;
+  const memory = Number(navigator.deviceMemory);
+  const cores = Number(navigator.hardwareConcurrency);
+  if ((memory > 0 && memory <= 3) || (cores > 0 && cores <= 4)) return 'low';
+  if (memory >= 6 && cores >= 6) return 'high';
+  return 'balanced';
+}
+
+const pivnikPerformanceTier = getPivnikPerformanceTier();
 const telegramInitDataFromUrl = readTelegramLaunchData();
 let telegramBridgeInitialized = false;
+document.documentElement.dataset.pivnikPerformance = pivnikPerformanceTier;
 document.documentElement.classList.toggle('android-webview', isAndroid);
 document.documentElement.classList.toggle('lite-mode', isLiteRequested);
-document.documentElement.classList.toggle('reduce-effects', isAndroid || isLiteRequested);
+document.documentElement.classList.toggle('reduce-effects', isLiteRequested || (isAndroid && pivnikPerformanceTier === 'low'));
 document.documentElement.classList.toggle('platform-vk', IS_VK);
 document.documentElement.classList.toggle('platform-telegram', !IS_VK);
 
@@ -85,6 +101,9 @@ const state = {
   editingContent: null,
   selectedShopItem: 'frame-beer-mugs',
   leaderboard: null,
+  leagueSeasons: null,
+  leagueSeasonsLoading: false,
+  leagueSeasonsError: '',
   staffRecent: [],
   profileDraft: null,
   profileSetupStep: 1,
@@ -165,6 +184,10 @@ function avatarFallback(entity = {}) {
 
 // PIVNIK_ICECREAM69A_FRAME_20260909
 function avatarFrameClass(entity = {}) {
+  if (Object.hasOwn(STORE_FRAME_SYMBOLS, entity.profileFrame)) {
+    return `avatar-frame avatar-frame-reward avatar-frame-store avatar-frame-${entity.profileFrame}`;
+  }
+  if (rewardFrameDefinition(entity.profileFrame)) return `avatar-frame avatar-frame-reward avatar-frame-${entity.profileFrame}`;
   if (entity.profileFrame === 'gold-bars') return 'avatar-frame avatar-frame-gold-bars';
   if (entity.profileFrame === 'money') return 'avatar-frame avatar-frame-money';
   if (entity.profileFrame === 'fire') return 'avatar-frame avatar-frame-fire';
@@ -176,7 +199,184 @@ function avatarFrameClass(entity = {}) {
   return '';
 }
 
+const STORE_FRAME_SYMBOLS = Object.freeze({
+  'beer-mugs': ['🍺'],
+  'beer-bottles': ['🍾'],
+  lights: ['✦', '·', '✧', '·'],
+  'premium-smiling-fuck': ['🙂', '✧', '🖕', '✧'],
+  'middle-finger': ['🙂', '✧', '🖕', '✧']
+});
+
+function rewardFrameDefinition(code) {
+  const frames = {
+    'halloween-pumpkin': 'pumpkin',
+    'infernal-warden': 'ember',
+    'frost-tyrant': 'frost',
+    'eclipse-sovereign': 'sovereign',
+    'creator-violet': 'creator',
+    'visit-aurora': 'creator',
+    'visit-frost': 'hat'
+  };
+  return Object.prototype.hasOwnProperty.call(frames, code) ? frames[code] : null;
+}
+
+// Polar texture mesh: neighbouring vertices share the same deformation, so the
+// diamond texture bends continuously instead of moving rigid PNG slices.
+function creatorDragonPoint(angle, radius, seconds) {
+  const along = Math.max(0, Math.min(1, (angle + Math.PI / 2) / Math.PI));
+  const amplitude = .008 + .024 * along;
+  // sin(k*s - w*t): constant-phase crests travel from head (s=0) to tail (s=1).
+  const wave = amplitude * Math.sin(2 * Math.PI * (2 * along - seconds / 2.8));
+  const bentRadius = radius + wave;
+  // Negative orbit: the upper head leads, with the neck/body/tail trailing clockwise.
+  const orbit = -2 * Math.PI * seconds / 18;
+  return { x: .5 + bentRadius * Math.cos(angle + orbit),
+    y: .5 + bentRadius * Math.sin(angle + orbit) };
+}
+
+// Correct the backwards-facing source head around its neck joint. The smooth
+// join preserves the original diamond texture and connects to the unflipped body.
+function creatorDragonTexturePoint(x, y, seconds) {
+  const blend=Math.max(0,Math.min(1,(.255-y)/.055));
+  const weight=blend*blend*(3-2*blend);
+  const mx=x+(1.30-2*x)*weight, my=y+.03*weight;
+  return creatorDragonPoint(Math.atan2(my-.5,mx-.5),Math.hypot(mx-.5,my-.5),seconds);
+}
+
+function creatorDragonHtml() {
+  // Runs after synchronous innerHTML insertion, also covering inline leaderboard/preview avatars.
+  if (typeof queueMicrotask === 'function') queueMicrotask(startCreatorDragonAnimation);
+  return '<span class="creator-dragon-orbit"><canvas class="creator-dragon-mesh" width="576" height="576"></canvas></span>';
+}
+
+function startCreatorDragonAnimation() {
+  if (typeof document === 'undefined' || typeof Image === 'undefined') return;
+  let runtime = startCreatorDragonAnimation.runtime;
+  if (!runtime) {
+    const image = new Image();
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const buffer = document.createElement('canvas');
+    // A rotating square texture extends beyond its original bounds. Keep a
+    // 96px transparent guard on each side, without changing the flight scale.
+    buffer.width = buffer.height = 576;
+    runtime = { image, media, buffer, targets: new Set(), visible: new Set(), raf: 0, last: -Infinity };
+    startCreatorDragonAnimation.runtime = runtime;
+    const wake = () => {
+      if (!runtime.raf && !document.hidden && !media.matches && image.complete && image.naturalWidth && runtime.visible.size) {
+        runtime.raf = requestAnimationFrame(tick);
+      }
+    };
+    const stop = () => { cancelAnimationFrame(runtime.raf); runtime.raf = 0; };
+    const triangle = (ctx, src, dst) => {
+      const [a,b,c] = src, [p,q,r] = dst;
+      const det = (b.x-a.x)*(c.y-a.y)-(c.x-a.x)*(b.y-a.y);
+      if (Math.abs(det) < 1e-8) return;
+      const ax=((q.x-p.x)*(c.y-a.y)-(r.x-p.x)*(b.y-a.y))/det;
+      const bx=((r.x-p.x)*(b.x-a.x)-(q.x-p.x)*(c.x-a.x))/det;
+      const ay=((q.y-p.y)*(c.y-a.y)-(r.y-p.y)*(b.y-a.y))/det;
+      const by=((r.y-p.y)*(b.x-a.x)-(q.y-p.y)*(c.x-a.x))/det;
+      ctx.save(); ctx.beginPath(); ctx.moveTo(p.x,p.y); ctx.lineTo(q.x,q.y); ctx.lineTo(r.x,r.y); ctx.closePath(); ctx.clip();
+      ctx.setTransform(ax,ay,bx,by,p.x-ax*a.x-bx*a.y,p.y-ay*a.x-by*a.y);
+      ctx.drawImage(image,0,0,384,384); ctx.restore();
+    };
+    // Source and destination coordinates are in the same square texture space.
+    const vertices = [];
+    const sectors = 72, rings = 5;
+    for (let i=0;i<=sectors;i++) {
+      const angle = (-115 + 230*i/sectors)*Math.PI/180;
+      vertices.push(Array.from({length:rings+1},(_,j)=>{
+        const radius = .18 + .59*j/rings;
+        return {angle,radius,x:(.5+radius*Math.cos(angle))*384,y:(.5+radius*Math.sin(angle))*384};
+      }));
+    }
+    function paint(seconds) {
+      const ctx = buffer.getContext('2d');
+      if (!ctx) return;
+      ctx.setTransform(1,0,0,1,0,0); ctx.clearRect(0,0,576,576);
+      const bent=vertices.map(row=>row.map(v=>{
+        const p=creatorDragonTexturePoint(v.x/384,v.y/384,seconds);
+        return {x:p.x*384+96,y:p.y*384+96};
+      }));
+      for(let i=0;i<sectors;i++) for(let j=0;j<rings;j++) {
+        triangle(ctx,[vertices[i][j],vertices[i+1][j],vertices[i+1][j+1]],[bent[i][j],bent[i+1][j],bent[i+1][j+1]]);
+        triangle(ctx,[vertices[i][j],vertices[i+1][j+1],vertices[i][j+1]],[bent[i][j],bent[i+1][j+1],bent[i][j+1]]);
+      }
+      for(const target of runtime.visible) {
+        const out=target.getContext('2d');
+        if (!out) continue;
+        out.clearRect(0,0,576,576); out.drawImage(buffer,0,0);
+        target.parentElement.classList.add('creator-dragon-ready');
+      }
+    }
+    function tick(ms) {
+      runtime.raf=0;
+      for(const target of runtime.targets) if(!target.isConnected) {
+        runtime.targets.delete(target); runtime.visible.delete(target); runtime.observer?.unobserve(target);
+      }
+      if(document.hidden || media.matches || !runtime.visible.size) return;
+      if(ms-runtime.last>=1000/30) { paint(ms/1000); runtime.last=ms; }
+      wake();
+    }
+    if (typeof IntersectionObserver === 'function') {
+      runtime.observer = new IntersectionObserver(entries=>{
+        for(const entry of entries) entry.isIntersecting ? runtime.visible.add(entry.target) : runtime.visible.delete(entry.target);
+        wake();
+      });
+    }
+    runtime.wake=wake;
+    const motionChange=()=>{
+      stop();
+      for(const target of runtime.targets) target.parentElement?.classList.remove('creator-dragon-ready');
+      wake();
+    };
+    if (media.addEventListener) media.addEventListener('change', motionChange);
+    else media.addListener?.(motionChange);
+    document.addEventListener('visibilitychange',()=>{ document.hidden ? stop() : wake(); });
+    image.onload=wake;
+    image.src='/assets/frames/creator-diamond-dragon.png';
+  }
+  // Prune on insertion too: reduced-motion mode has no RAF to do the cleanup.
+  for(const target of runtime.targets) if(!target.isConnected) {
+    runtime.targets.delete(target); runtime.visible.delete(target); runtime.observer?.unobserve(target);
+  }
+  for(const target of document.querySelectorAll('.creator-dragon-mesh')) if(!runtime.targets.has(target)) {
+    runtime.targets.add(target);
+    if(runtime.observer) runtime.observer.observe(target);
+    else if(target.getClientRects().length) runtime.visible.add(target);
+  }
+  runtime.wake();
+}
+
 function avatarOrbitHtml(entity = {}) {
+  if (Object.hasOwn(STORE_FRAME_SYMBOLS, entity.profileFrame)) {
+    const symbols = STORE_FRAME_SYMBOLS[entity.profileFrame];
+    return `<span class="store-frame-ring" aria-hidden="true">${Array.from({ length: 8 }, (_, index) => {
+      const angle = index * Math.PI / 4;
+      const x = 50 + 45 * Math.cos(angle);
+      const y = 50 + 45 * Math.sin(angle);
+      return `<i style="left:${x.toFixed(1)}%;top:${y.toFixed(1)}%">${symbols[index % symbols.length]}</i>`;
+    }).join('')}</span>`;
+  }
+  const reward = rewardFrameDefinition(entity.profileFrame);
+  if (reward === 'hat') {
+    return `<span class="reward-frame-shell reward-frame-hat" aria-hidden="true">
+      <svg viewBox="0 0 110 86" fill="none">
+        <path d="M6 57Q31 -3 66 6Q88 9 99 53L88 58L72 39L75 64Z" fill="#aa0620"/>
+        <path d="M10 54Q40 -5 69 8Q79 11 84 21Q57 5 64 58Z" fill="#ed1633"/>
+        <path d="M19 48Q40 9 64 10Q41 16 32 45Z" fill="#ff5861"/>
+        <path d="M70 47Q64 18 78 23L73 33L89 53Z" fill="#800922"/>
+        <circle cx="95" cy="58" r="13" fill="#d4e4fa"/><circle cx="94" cy="55" r="11" fill="white"/>
+        <path d="M9 49Q41 38 73 54Q84 60 76 74Q73 80 66 76Q39 63 10 71Q-3 72 3 55Z" fill="#d6e5fa"/>
+        <path d="M7 49Q40 37 74 53Q83 58 76 69Q46 54 4 65Q0 57 7 49Z" fill="#fff"/>
+      </svg></span>`;
+  }
+  if (reward) {
+    const particles = reward === 'pumpkin' ? '' : Array.from({ length: 12 }, (_, index) => {
+      const angle = index * Math.PI / 6;
+      return `<i class="reward-frame-particle" style="--spark-x:${(50 + 43 * Math.cos(angle)).toFixed(2)}%;--spark-y:${(50 + 43 * Math.sin(angle)).toFixed(2)}%;--spark-delay:${(-index * .43).toFixed(2)}s"></i>`;
+    }).join('');
+    return `<span class="reward-frame-shell reward-frame-${reward}" aria-hidden="true"><span class="reward-frame-base"></span><span class="reward-frame-light"></span>${particles}${reward === 'creator' ? creatorDragonHtml() : ''}</span>`;
+  }
   if (entity.profileFrame === 'gold-bars') {
     return '<span class="gold-orbital-base" aria-hidden="true"></span>'
       + '<span class="avatar-orbit gold-bars-orbit" aria-hidden="true">'
@@ -219,6 +419,7 @@ function avatarInlineHtml(entity = {}, className = 'avatar', respectPrivacy = fa
 
 function renderAvatarInto(element, entity = {}, respectPrivacy = false) {
   if (!element) return;
+  element.classList.toggle('has-reward-frame', Boolean(rewardFrameDefinition(entity.profileFrame) || Object.hasOwn(STORE_FRAME_SYMBOLS, entity.profileFrame)));
   element.classList.toggle('has-gold-bars-frame', entity.profileFrame === 'gold-bars');
   element.classList.toggle('has-money-frame', entity.profileFrame === 'money');
   element.classList.toggle('has-anna-frame', entity.profileFrame === 'anna');
@@ -643,9 +844,14 @@ function renderWheelStatus() {
   const nextFreeHint = $('#wheelNextFreeHint');
   const balanceHint = $('#wheelBalanceHint');
   const homeStatus = $('#homeWheelStatus');
+  const homeEntry = $('#openWheelButton');
+  const pending = pendingWheelRequest();
+  if (homeEntry?.dataset) {
+    homeEntry.dataset.freeSpin = String(state.wheel.status?.freeAvailable === true && !pending);
+  }
   if (!button || !availability || !nextFreeHint || !balanceHint) return;
 
-  if (pendingWheelRequest()) {
+  if (pending) {
     button.textContent = state.wheel.busy ? 'Проверяем результат…' : 'Проверить результат';
     button.disabled = state.wheel.busy;
     availability.textContent = 'Результат предыдущего вращения ещё не подтверждён.';
@@ -1002,7 +1208,13 @@ function toast(text) {
   element._timer = setTimeout(() => element.classList.remove('show'), 2800);
 }
 
+let lastWinterHaptic = -Infinity;
 function haptic(type = 'light') {
+  if (document.querySelector('#appShell.pivnik-winter:not(.service-mode) .client-screen.active')) {
+    const now = performance.now();
+    if (type !== 'heavy' || now - lastWinterHaptic < 12000) return;
+    lastWinterHaptic = now;
+  }
   try { refreshTelegramBridge()?.HapticFeedback?.impactOccurred(type); } catch (_) {}
 }
 
@@ -1108,20 +1320,42 @@ function switchScreen(target, navigation = {}) {
   $('#appShell')?.classList.toggle('service-mode', target === 'staff' || target === 'admin');
   $('#appShell')?.classList.toggle('wheel-mode', target === 'wheel');
   $('#appShell')?.classList.toggle('spaceverse-business-mode', target === 'spaceverse-business');
+  $('#appShell')?.classList.toggle('lab-mode', target === 'spaceverse-lab');
   window.scrollTo({ top: 0, behavior: 'smooth' });
   if (target === 'admin') loadAdmin().catch((error) => toast(error.message));
   if (target === 'staff') openStaffWorkspace().catch((error) => toast(error.message));
   if (target === 'actions') renderPromotions();
-  if (target === 'league') renderLeaderboard();
+  if (target === 'league' && !navigation.fromHistory) void refreshLeagueScreen();
+  if (target === 'league-seasons' && !navigation.fromHistory) void loadLeagueSeasons();
+  if (labSession && !LAB_SCREENS.has(target)) finishLabSession();
   if (target === 'profile') showHistory().catch((error) => toast(error.message));
 }
 
+// Back must retain fromHistory even when the legacy overlay wraps switchScreen.
+const navigateScreen = switchScreen;
 window.__PIVNIK_GO_BACK__ = () => {
+  const visitDialog = $('.winter-visit-dialog[open]');
+  if (visitDialog) {
+    visitDialog.close();
+    return;
+  }
+  if (labSession) {
+    if (closeLabDialog()) return;
+    const modal = $$('.modal.open').at(-1);
+    if (modal) {
+      closeModal(modal.id);
+      return;
+    }
+  }
   state.screenHistory ||= [];
   const active = $('.screen.active')?.dataset.screen || 'client';
   let previous = state.screenHistory.pop();
   while (previous === active && state.screenHistory.length) previous = state.screenHistory.pop();
-  switchScreen(previous || (active === 'client' ? 'profile' : 'client'), { fromHistory: true });
+  navigateScreen(previous || (active === 'client' ? 'profile' : 'client'), { fromHistory: true });
+  if (active === 'wheel' && previous === 'spaceverse-lab' &&
+      (!$('#spaceverseLabScreen')?.classList.contains('winter-lab') || wheelFromPlayground)) {
+    openLabPlayground();
+  }
 };
 
 function currentLevelIndex() {
@@ -1143,8 +1377,9 @@ function applyDesign(design) {
   root.style.setProperty('--gold', '#b77917');
   root.style.setProperty('--gold2', '#e4b357');
   root.style.setProperty('--radius', String(Number(design.radius || 20)) + 'px');
-  // Seasonal skin flag: design.theme === 'halloween' (set via the admin design draft/publish).
-  root.classList.toggle('theme-halloween', design.theme === 'halloween');
+  // Temporary post-season appearance: ignore the previously published Halloween skin.
+  // Keep the stored design/copy/visibility settings intact for the separate redesign.
+  root.classList.remove('theme-halloween');
 
   $('#brandTitle').textContent = design.texts?.brand || 'Пивник';
   $('#balanceLabel').textContent = design.texts?.balanceLabel || 'Ваш баланс';
@@ -1327,68 +1562,130 @@ function shopFrameOwned(item = {}) {
   return (state.profile?.availableFrames || []).some((frame) => frame.code === frameId);
 }
 
-function shopFramePreviewMarkup(item = {}) {
-  const frameId = RED_COSMOS_SHOP_FRAMES[item.code];
-  if (!frameId) return shopImageMarkup(item, 'shop-list-media');
-  const entity = {
-    ...(state.profile || {}),
-    firstName: state.profile?.firstName || 'П',
-    profileFrame: frameId
-  };
-  return `<div class="shop-list-media shop-frame-live-preview" data-frame-preview="${escapeHtml(frameId)}">
-    ${avatarInlineHtml(entity, 'shop-frame-preview-avatar')}
-    <span class="shop-frame-preview-caption">Так выглядит рамка</span>
-  </div>`;
+let frameStoreTab = 'bonus';
+let frameStoreStatus = 'idle';
+let frameStoreBusy = false;
+let frameStoreMessage = '';
+
+function openFrameStore(fromLab = false) {
+  frameStoreTab = 'bonus';
+  frameStoreMessage = '';
+  if (fromLab) showLabDialog('labShopDialog');
+  else openModal('shopModal');
+  if (frameStoreStatus !== 'loading') {
+    frameStoreStatus = 'loading';
+    void loadCatalog().catch(() => {
+      frameStoreStatus = 'error';
+      renderFrameStores();
+    });
+  }
+  renderFrameStores();
 }
 
-function shopActionLabel(item = {}) {
-  return shopFrameOwned(item) ? '✓ Куплено' : 'Купить';
+async function applyOwnedFrame(frameCode) {
+  const available = state.profile?.availableFrames || [];
+  if (!available.some(frame => frame.code === frameCode)) throw new Error('Рамка недоступна.');
+  const draft = { ...profileDraftFromCurrent(), profileFrame: frameCode };
+  const data = await api('/api/me/profile', { method: 'PUT', body: JSON.stringify(draft) });
+  state.profile = data.profile;
+  renderProfile();
+  return data.profile?.profileFrame === frameCode;
 }
 
-async function buyShopItem(code, button = null) {
+function renderFrameStores() {
+  const profile = state.profile || {};
+  const frame = profile.profileFrame || 'none';
+  const owned = (profile.availableFrames || []).filter(item => item.code !== 'none');
+  const offers = state.catalog.filter(item => Object.hasOwn(RED_COSMOS_SHOP_FRAMES, item.code)
+    && item.active && item.priceType === 'bonus' && Number(item.bonusPrice) > 0);
+
+  function collection() {
+    if (!owned.length) return '<p>Здесь появятся купленные и полученные рамки.</p>';
+    return owned.map(item => `<article class="frame-store-card">
+      ${avatarInlineHtml({ ...profile, profileFrame: item.code }, 'shop-frame-preview-avatar')}
+      <b>${escapeHtml(item.title)}</b>
+      <button class="secondary" type="button" data-frame-apply="${escapeHtml(item.code)}"
+        ${frame === item.code || frameStoreBusy ? 'disabled' : ''}>${frame === item.code ? 'На аватаре' : 'Применить'}</button>
+    </article>`).join('');
+  }
+
+  function shop() {
+    if (frameStoreStatus === 'loading') return '<p role="status">Загружаем рамки…</p>';
+    if (frameStoreStatus === 'error') return '<p>Не удалось загрузить магазин.</p><button class="secondary" data-frame-retry type="button">Повторить</button>';
+    if (!offers.length) return '<p>Рамок в продаже пока нет.</p>';
+    return offers.map(item => {
+      const owned = shopFrameOwned(item);
+      const code = RED_COSMOS_SHOP_FRAMES[item.code];
+      return `<article class="frame-store-card">
+        ${avatarInlineHtml({ ...profile, profileFrame: code }, 'shop-frame-preview-avatar')}
+        <b>${escapeHtml(item.title)}</b>
+        ${owned ? `<button class="secondary" type="button" data-frame-apply="${code}"
+          ${frame === code || frameStoreBusy ? 'disabled' : ''}>${frame === code ? 'На аватаре' : 'Применить'}</button>`
+          : `<button class="secondary" type="button" data-shop-buy="${escapeHtml(item.code)}"
+          ${frameStoreBusy ? 'disabled' : ''}>Купить · ${fmt(item.bonusPrice)} Б</button>`}
+      </article>`;
+    }).join('');
+  }
+
+  for (const root of $$('[data-frame-store]')) {
+    if (!root.closest('dialog[open], .modal.open')) continue;
+    const bonus = frameStoreTab === 'bonus';
+    root.innerHTML = `<div class="frame-store-nav" aria-label="Рамки профиля">
+      <button type="button" class="secondary" data-frame-tab="bonus" aria-pressed="${bonus}">За бонусы</button>
+      <button type="button" class="secondary" data-frame-tab="owned" aria-pressed="${!bonus}">Мои рамки</button>
+    </div>
+    ${bonus ? `<p class="frame-store-balance">Доступно ${fmt(profile.balance || 0)} Б</p>` : ''}
+    <div class="frame-store-grid">${bonus ? shop() : collection()}</div>
+    ${frameStoreMessage ? `<p class="frame-store-message" role="status">${escapeHtml(frameStoreMessage)}</p>` : ''}`;
+    root.querySelectorAll('[data-frame-tab]').forEach(button => button.addEventListener('click', () => {
+      frameStoreTab = button.dataset.frameTab;
+      frameStoreMessage = '';
+      renderFrameStores();
+      root.querySelector('[aria-pressed="true"]')?.focus();
+    }));
+    root.querySelector('[data-frame-retry]')?.addEventListener('click', () => openFrameStore(root.closest('dialog') !== null));
+    root.querySelectorAll('[data-shop-buy], [data-frame-apply]').forEach(button => button.addEventListener('click', async () => {
+      if (frameStoreBusy) return;
+      const { shopBuy, frameApply } = button.dataset;
+      if (shopBuy) {
+        const item = findShopItem(shopBuy);
+        if (!item || !window.confirm(`Купить «${item.title}» за ${fmt(item.bonusPrice)} Б?`)) return;
+      }
+      frameStoreBusy = true;
+      frameStoreMessage = '';
+      renderFrameStores();
+      try {
+        if (shopBuy) {
+          await buyShopItem(shopBuy);
+          frameStoreMessage = 'Рамка куплена и применена';
+        } else {
+          frameStoreMessage = await applyOwnedFrame(frameApply) ? 'Рамка применена' : 'Профиль не принял эту рамку';
+        }
+      } catch (error) {
+        frameStoreMessage = error.message;
+      } finally {
+        frameStoreBusy = false;
+        renderFrameStores();
+      }
+    }));
+  }
+}
+
+async function buyShopItem(code) {
   const item = findShopItem(code);
   if (!item) throw new Error('Товар не найден.');
-  if (shopFrameOwned(item)) return toast('✓ Эта рамка уже куплена.');
-  if (button) button.disabled = true;
-  try {
-    const data = await api('/api/shop/buy', {
-      method: 'POST',
-      body: JSON.stringify({ itemCode: code, requestKey: requestId() }),
-      retries: 1
-    });
-    if (data.profile) state.profile = data.profile;
-    renderProfile();
-    await loadCatalog();
-    toast('Рамка куплена и сохранена в профиле');
-  } finally {
-    const refreshed = findShopItem(code);
-    if (button && !shopFrameOwned(refreshed || item)) button.disabled = false;
-  }
+  if (shopFrameOwned(item)) return;
+  const data = await api('/api/shop/buy', {
+    method: 'POST',
+    body: JSON.stringify({ itemCode: code, requestKey: requestId() }),
+    retries: 1
+  });
+  if (data.profile) state.profile = data.profile;
+  renderProfile();
 }
 
 function renderShopCatalog() {
-  const clientList = $('#shopCatalog');
-  if (clientList) {
-    clientList.className = `shop-catalog${state.catalog.length ? '' : ' empty-state'}`;
-    if (!state.catalog.length) {
-      clientList.innerHTML = 'Каталог пока пуст';
-    } else {
-      clientList.innerHTML = `<div class="red-cosmos-shop-grid">${state.catalog.map((item) => {
-        const owned = shopFrameOwned(item);
-        const premium = item.code === 'frame-premium-smiling-fuck';
-        return `<article class="shop-list-card ${premium ? 'v2-premium' : ''}">
-          ${premium ? '<span class="v2-premium-badge">★ PREMIUM</span>' : ''}
-          ${shopFramePreviewMarkup(item)}
-          <div class="shop-list-copy"><b>${escapeHtml(item.title)}</b><p>${escapeHtml(item.subtitle)}</p><small>${owned ? 'Навсегда в вашей коллекции' : 'Покупка за бонусы'}</small></div>
-          <div class="shop-list-price"><strong>${escapeHtml(shopPriceLabel(item))}</strong><div class="shop-card-actions">
-            <button class="secondary ${owned ? 'v2-owned-button' : ''}" data-shop-buy="${escapeHtml(item.code)}" type="button" ${owned ? 'disabled' : ''}>${escapeHtml(shopActionLabel(item))}</button>
-          </div></div>
-        </article>`;
-      }).join('')}</div>`;
-      bindContentImageFallbacks(clientList);
-      clientList.querySelectorAll('[data-shop-buy]').forEach((button) => button.addEventListener('click', () => buyShopItem(button.dataset.shopBuy, button).catch((error) => toast(error.message))));
-    }
-  }
+  renderFrameStores();
   const staffList = $('#staffShopItems');
   if (staffList) {
     const activeItems = state.catalog.filter((item) => item.active && item.priceType === 'bonus' && Number(item.bonusPrice) > 0);
@@ -1402,7 +1699,7 @@ function renderShopCatalog() {
 async function loadCatalog() {
   const data = await api('/api/shop/catalog');
   state.catalog = data.items || [];
-  if ($('#shopNote') && data.note) $('#shopNote').textContent = data.note;
+  frameStoreStatus = 'ready';
   renderShopCatalog();
   restartHomeShopCarousel();
   return state.catalog;
@@ -1460,14 +1757,174 @@ async function contactOwnerAboutItem(code) {
   }
 }
 
+const LAB_SCREENS = new Set(['spaceverse-lab', 'spaceverse-business', 'wheel', 'league', 'league-seasons']);
+let labSession = false;
+let labLeaving = false;
+let wheelFromPlayground = false;
+let spaceverseLeadMode = 'business';
+let spaceverseLeadPending = false;
+
+function pushLabHistory() {
+  history.pushState({ ...history.state, pivnikLab: true }, '');
+}
+
+function finishLabSession() {
+  labSession = false;
+  if (!IS_VK) tg?.BackButton?.hide();
+  if (history.state?.pivnikLab) {
+    labLeaving = true;
+    history.back();
+  }
+}
+
+window.addEventListener('popstate', () => {
+  labLeaving = false;
+  if (!labSession || history.state?.pivnikLab) return;
+  window.__PIVNIK_GO_BACK__();
+  if (labSession) pushLabHistory();
+});
+if (!IS_VK) tg?.BackButton?.onClick(() => {
+  if (labSession || $('.winter-visit-dialog[open]')) window.__PIVNIK_GO_BACK__();
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || !labSession || $('dialog.lab-dialog[open]') || !$('.modal.open')) return;
+  event.preventDefault();
+  window.__PIVNIK_GO_BACK__();
+});
+
+function openSpaceverseLab() {
+  if (labSession || labLeaving) return;
+  const screen = $('[data-screen="spaceverse-lab"]');
+  if (!screen.classList.contains('winter-lab')) {
+    [...screen.querySelectorAll('[data-lab-art]:not([href])')].forEach((image) => {
+      image.setAttribute('href', image.getAttribute('data-lab-art'));
+    });
+  }
+  screen.classList.remove('lab-projectors-reveal');
+  pushLabHistory();
+  labSession = true;
+  if (!IS_VK) tg?.BackButton?.show();
+  switchScreen('spaceverse-lab');
+  requestAnimationFrame(() => screen.classList.add('lab-projectors-reveal'));
+}
+
+function showLabDialog(id) {
+  const dialog = $(`#${id}`);
+  if (!dialog.open) dialog.showModal();
+}
+
+function openLabPlayground() {
+  showLabDialog('labPlaygroundDialog');
+}
+
+function closeLabDialog() {
+  const dialog = $$('dialog.lab-dialog[open]').at(-1);
+  if (!dialog) return false;
+  dialog.close();
+  return true;
+}
+
+function backFromLabSection() {
+  if (state.screenHistory?.at(-1) === 'spaceverse-lab') window.__PIVNIK_GO_BACK__();
+  else switchScreen('client');
+}
+
+function mountLabGame(dialog, url, title, onLoad) {
+  const frame = document.createElement('iframe');
+  frame.title = title;
+  frame.src = url;
+  if (url.startsWith('https:')) {
+    frame.referrerPolicy = 'no-referrer';
+    frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+  }
+  if (onLoad) frame.addEventListener('load', onLoad, { once: true });
+  $('.lab-game-content', dialog).replaceChildren(frame);
+}
+
+async function openLabGame(game) {
+  const dialog = $('#labGameDialog');
+  if (dialog.open) return;
+  const chess = game === 'chess';
+  const title = chess ? 'Ruslanych AI' : 'PIVNIK RUN';
+  $('#labGameTitle').textContent = title;
+  const status = $('#labGameStatus');
+  status.hidden = !chess;
+  status.textContent = 'Подключаем Ruslanych AI…';
+  showLabDialog(dialog.id);
+  if (!chess) {
+    mountLabGame(dialog, '/run/?lab=1', title);
+    return;
+  }
+
+  const load = new AbortController();
+  const cancel = () => load.abort();
+  dialog.addEventListener('close', cancel, { once: true });
+  try {
+    const result = await api('/api/lab/chess', { retries: 0, timeoutMs: 6000 });
+    if (load.signal.aborted || !dialog.open) return;
+    const url = new URL(result.url);
+    if (url.protocol !== 'https:') throw new Error('Invalid chess URL.');
+    const timer = setTimeout(() => {
+      $('.lab-game-content', dialog).replaceChildren();
+      status.textContent = 'Не удалось загрузить шахматы. Вернитесь в PLAYGROUND и попробуйте ещё раз.';
+    }, 10000);
+    load.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
+    mountLabGame(dialog, url.href, title, () => {
+      clearTimeout(timer);
+      status.hidden = true;
+    });
+  } catch (_) {
+    if (!load.signal.aborted && dialog.open) {
+      status.textContent = 'Шахматы временно недоступны. Вернитесь в PLAYGROUND и попробуйте ещё раз.';
+    }
+  }
+}
+
+window.addEventListener('message', (event) => {
+  const dialog = $('#labGameDialog');
+  const frame = $('iframe', dialog);
+  if (dialog.open && frame?.title === 'PIVNIK RUN' && event.origin === location.origin
+      && event.source === frame.contentWindow && event.data === 'pivnik-run-exit') dialog.close();
+});
+
+const spaceverseLeadChannels = {
+  phone: { label: 'Телефон', type: 'tel', placeholder: '+7 999 000-00-00', max: 24 },
+  telegram: { label: 'Логин Telegram', type: 'text', placeholder: '@username', max: 33 },
+  vk: { label: 'Логин ВКонтакте', type: 'text', placeholder: 'username или id123456', max: 65 }
+};
+
+function updateSpaceverseLeadContact(clear = false) {
+  const input = $('#spaceverseLeadPhone');
+  const channel = spaceverseLeadChannels[$('#spaceverseLeadChannel').value];
+  input.type = channel.type;
+  input.inputMode = channel.type;
+  input.placeholder = channel.placeholder;
+  input.maxLength = channel.max;
+  input.autocomplete = channel.type === 'tel' ? 'tel' : 'off';
+  if (clear) input.value = '';
+  $('#spaceverseLeadContactLabel').textContent = channel.label;
+  $('#spaceverseLeadError').hidden = true;
+}
+
 function openSpaceverseBusinessPage() {
+  openSpaceverseLeadPage('business');
+}
+
+function openSpaceverseLeadPage(mode) {
+  spaceverseLeadMode = mode;
+  const partner = spaceverseLeadMode === 'partner';
   const nameInput = $('#spaceverseLeadName');
   if (nameInput && !nameInput.value.trim()) {
     nameInput.value = [state.profile?.firstName, state.profile?.lastName].filter(Boolean).join(' ');
   }
-  $('#spaceverseLeadSuccess')?.classList.add('hidden');
-  const button = $('#spaceverseLeadSubmit');
-  if (button) {
+  $('#spaceverseBusinessDetails').hidden = partner;
+  $('#spaceversePartnerDetails').hidden = !partner;
+  $('#spaceverseLeadPageTitle').textContent = partner ? 'PARTNER' : 'Для бизнеса';
+  $('#spaceverseLeadKicker').textContent = partner ? 'Сотрудничество' : 'Подключение';
+  if (!spaceverseLeadPending) {
+    $('#spaceverseLeadSuccess')?.classList.add('hidden');
+    $('#spaceverseLeadError').hidden = true;
+    const button = $('#spaceverseLeadSubmit');
     button.disabled = false;
     button.textContent = 'Оставить заявку';
   }
@@ -1476,42 +1933,48 @@ function openSpaceverseBusinessPage() {
 
 async function submitSpaceverseBusinessLead() {
   const name = $('#spaceverseLeadName')?.value?.trim() || '';
-  const phone = $('#spaceverseLeadPhone')?.value?.trim() || '';
-  const digits = phone.replace(/\D/g, '');
-  if (name.length < 2 || name.length > 80) throw new Error('Укажите имя.');
-  if (digits.length < 7 || digits.length > 15) throw new Error('Проверьте номер телефона.');
-
+  const contact = $('#spaceverseLeadPhone')?.value?.trim() || '';
+  const channel = $('#spaceverseLeadChannel').value;
   const button = $('#spaceverseLeadSubmit');
-  if (button) {
-    button.disabled = true;
-    button.textContent = 'Отправляем…';
+  if (spaceverseLeadPending || button.disabled) return;
+  if (!Object.hasOwn(spaceverseLeadChannels, channel)) throw new Error('Выберите способ связи.');
+  if (name.length < 2 || name.length > 80 || /[\r\n]/.test(name)) throw new Error('Укажите имя.');
+  const digits = contact.replace(/\D/g, '');
+  if (channel === 'phone' && (!/^\+?[\d ().-]+$/.test(contact) || digits.length < 7 || digits.length > 15)) {
+    throw new Error('Проверьте номер телефона.');
   }
+  if (channel === 'telegram' && !/^@?[a-z0-9_]{4,32}$/i.test(contact)) throw new Error('Укажите логин Telegram, например @username.');
+  if (channel === 'vk' && !/^@?[a-z0-9_.-]{3,64}$/i.test(contact)) throw new Error('Укажите короткий адрес или ID страницы ВКонтакте.');
 
+  const partner = spaceverseLeadMode === 'partner';
+  const heading = partner ? 'Заявка на сотрудничество SPACEVERSE' : 'Заявка на подключение SPACEVERSE';
+  const contactChannel = spaceverseLeadChannels[channel];
+  spaceverseLeadPending = true;
+  button.disabled = true;
+  button.textContent = 'Отправляем…';
+  $('#spaceverseLeadError').hidden = true;
   try {
     const platform = IS_VK ? 'VK' : 'Telegram';
-    await api('/api/shop/inquiries', {
+    const result = await api('/api/shop/inquiries', {
       method: 'POST',
+      retries: 0,
       body: JSON.stringify({
         itemCode: 'spaceverse-business-lead',
-        itemTitle: 'SPACEVERSE · подключение приложения',
-        message: [
-          'Заявка на подключение SPACEVERSE',
-          `Имя: ${name}`,
-          `Телефон: ${phone}`,
-          `Платформа: ${platform}`
-        ].join('\n')
+        itemTitle: partner ? 'SPACEVERSE LAB · PARTNER' : 'SPACEVERSE · подключение приложения',
+        message: [heading, `Имя: ${name}`, `${contactChannel.label}: ${contact}`, `Платформа: ${platform}`].join('\n')
       })
     });
+    if (result?.ok !== true || !/^[1-9]\d*$/.test(String(result.inquiry?.id))) throw new Error('Сервер не подтвердил получение заявки.');
+    $('#spaceverseLeadPhone').value = '';
     $('#spaceverseLeadSuccess')?.classList.remove('hidden');
-    if (button) button.textContent = 'Заявка отправлена';
+    button.textContent = 'Заявка отправлена';
     haptic('medium');
-    toast('Заявка отправлена');
   } catch (error) {
-    if (button) {
-      button.disabled = false;
-      button.textContent = 'Оставить заявку';
-    }
+    button.disabled = false;
+    button.textContent = 'Оставить заявку';
     throw error;
+  } finally {
+    spaceverseLeadPending = false;
   }
 }
 
@@ -1631,10 +2094,79 @@ function renderLeaderboard() {
   }
 }
 
-async function loadLeaderboard() {
-  state.leaderboard = await api('/api/leaderboard/monthly');
-  renderLeaderboard();
-  return state.leaderboard;
+function renderLeagueSeasons() {
+  const list = $('#leagueSeasonsList');
+  if (!list) return;
+  list.setAttribute('aria-busy', String(state.leagueSeasonsLoading));
+  $('#retryLeagueSeasons')?.classList.toggle('hidden', !state.leagueSeasonsError);
+  if (state.leagueSeasonsLoading) {
+    list.innerHTML = '<p class="empty-state">Загружаем чемпионов прошлых сезонов…</p>';
+    return;
+  }
+  if (state.leagueSeasonsError) {
+    list.innerHTML = '<p class="empty-state">Не удалось загрузить прошлые сезоны. Попробуйте ещё раз.</p>';
+    return;
+  }
+  const seasons = state.leagueSeasons?.seasons || [];
+  list.innerHTML = seasons.length ? seasons.map((season) => `<section class="league-season vip-glass-card">
+    <span class="home-card-kicker">Завершённый сезон</span><h2>${escapeHtml(season.month)}</h2>
+    <div class="leaderboard-list">${season.leaders.map((leader) => `<div class="leaderboard-row podium ${leader.isMe ? 'is-me' : ''}">
+      <span class="leader-rank" aria-label="${leader.rank} место">${leader.rank}</span>
+      ${avatarInlineHtml(leader, 'leader-avatar', true)}
+      <div><b>${escapeHtml(leader.name)}${leader.isMe ? ' · вы' : ''}</b><small>${leader.rank} место</small></div>
+      <strong>${leader.spend === null ? 'Скрыто' : `${fmt(leader.spend)} ₽`}</strong>
+    </div>`).join('')}</div>
+  </section>`).join('') : '<p class="empty-state">Здесь появятся чемпионы после первого завершённого месяца с покупками.</p>';
+}
+
+async function loadLeagueSeasons() {
+  if (state.leagueSeasonsLoading) return;
+  state.leagueSeasonsLoading = true;
+  state.leagueSeasonsError = '';
+  renderLeagueSeasons();
+  try {
+    state.leagueSeasons = await api('/api/leaderboard/seasons');
+  } catch (error) {
+    state.leagueSeasonsError = error.message;
+  } finally {
+    state.leagueSeasonsLoading = false;
+    renderLeagueSeasons();
+  }
+}
+
+let leaderboardRequest;
+function loadLeaderboard() {
+  if (!leaderboardRequest) {
+    leaderboardRequest = api('/api/leaderboard/monthly').then((data) => {
+      if (!Array.isArray(data?.leaders)) throw new Error('Некорректный ответ рейтинга.');
+      state.leaderboard = data;
+      renderLeaderboard();
+      return data;
+    }).finally(() => { leaderboardRequest = undefined; });
+  }
+  return leaderboardRequest;
+}
+
+async function refreshLeagueScreen() {
+  const list = $('#leaderboardList');
+  const retry = $('#retryLeaderboard');
+  const preview = $('#leaderboardPreview');
+  const previous = $('#leaguePrevMonth');
+  list.className = 'leaderboard-list empty-state';
+  list.textContent = 'Загружаем рейтинг…';
+  list.setAttribute('aria-busy', 'true');
+  retry.classList.add('hidden');
+  preview.classList.add('hidden');
+  previous.classList.add('hidden');
+  try {
+    await loadLeaderboard();
+    preview.classList.remove('hidden');
+  } catch (_) {
+    list.textContent = 'Не удалось загрузить рейтинг. Попробуйте ещё раз.';
+    retry.classList.remove('hidden');
+  } finally {
+    list.setAttribute('aria-busy', 'false');
+  }
 }
 
 function updateResolvedBeer(profile = state.resolvedClient?.profile) {
@@ -1968,12 +2500,17 @@ function renderAchievementCatalog() {
   if (!catalog) return;
   const rarity = state.achievementTab || 'common';
   $$('#achievementsModal [data-achievement-tab]').forEach((button) => button.classList.toggle('active', button.dataset.achievementTab === rarity));
-  const items = rarity === 'legendary'
-    ? (state.profile?.achievements || []).filter((item) => item.rarity === 'legendary').map((item) => ({ ...item, earned: true, locked: false }))
-    : state.achievements.filter((item) => item.rarity === rarity);
+  const items = state.achievements.filter((item) => item.rarity === rarity);
+  if (rarity === 'legendary') {
+    for (const item of state.profile?.achievements || []) {
+      if (item.rarity === rarity && !items.some(entry => entry.code === item.code)) {
+        items.push({ ...item, earned: true, locked: false });
+      }
+    }
+  }
   if (!items.length) {
     const message = rarity === 'legendary'
-      ? 'Легендарные достижения выдаются только за уникальные события.'
+      ? 'Загружаем легендарные квесты…'
       : state.achievementsLoaded
         ? 'Для этой редкости пока нет доступных достижений.'
         : 'Загружаем условия и ваш прогресс…';
@@ -1992,7 +2529,7 @@ function renderAchievementCatalog() {
         <span class="achievement-tile-icon">${achievementIconHtml(item)}</span>
         <span class="achievement-state">${item.earned ? 'Получено' : `${fmt(progress.percent)}%`}</span>
         <b>${escapeHtml(item.title)}</b>
-        <p>${escapeHtml(item.description || '')}</p>
+        <details><summary>Подробнее</summary><p>${escapeHtml(item.description || '')}</p></details>
         <div class="achievement-progress"><i style="width:${Math.max(0, Math.min(100, Number(progress.percent || 0)))}%"></i></div>
         <small>${escapeHtml(progress.label || '')}${remaining ? ` · ${escapeHtml(remaining)}` : ''}</small>
         <strong>${escapeHtml(achievementRewardLabel(item))}</strong>
@@ -2192,6 +2729,7 @@ async function refreshMe() {
   const data = await api('/api/me');
   applyProfilePayload(data);
   void loadSecondaryData();
+  void refreshVisitProgress?.().catch(() => {});
   void loadWheelStatus().catch((error) => console.warn('Wheel status refresh skipped:', error));
 }
 
@@ -2236,6 +2774,33 @@ function renderCoreProfile() {
   }
 }
 
+let visitProgressMount;
+let refreshVisitProgress;
+function startVisitProgress() {
+  if (IS_VK || visitProgressMount || !state.profile?.termsAccepted) return;
+  visitProgressMount = Promise.resolve(window.__PIVNIK_HOME_READY__)
+    .catch(() => {})
+    .then(() => import('/assets/pivnik-winter/winter.js?v=6'))
+    .then(({ mountVisitProgress }) => mountVisitProgress({
+      renderFrame: (code) => avatarInlineHtml({ ...state.profile, profileFrame: code }, "winter-fitting"),
+      fetchProgress: () => api('/api/me/visits', { retries: 0 }),
+      onUpdated: () => {
+        void refreshMe().catch(() => {});
+        void showHistory().catch(() => {});
+        haptic('heavy');
+      },
+      onError: (error) => toast(error.message),
+      selectedFrame: () => state.profile?.profileFrame,
+      applyFrame: async (code) => {
+        if (!state.profile?.availableFrames?.some(frame => frame.code === code)) await refreshMe();
+        if (!await applyOwnedFrame(code)) throw new Error('Профиль не принял эту рамку.');
+        renderFrameStores();
+      }
+    }))
+    .then((refresh) => { refreshVisitProgress = refresh; })
+    .catch(() => { visitProgressMount = null; });
+}
+
 function applyProfilePayload(data) {
   if (!data?.profile) throw new Error('Сервер не передал профиль.');
   state.profile = data.profile;
@@ -2245,6 +2810,7 @@ function applyProfilePayload(data) {
     catch (error) { console.warn('Design update skipped:', error); }
   }
   renderCoreProfile();
+  if (!IS_VK) startVisitProgress();
 }
 
 async function loadSecondaryData() {
@@ -2363,6 +2929,7 @@ async function acceptTerms() {
     if (data?.profile) state.profile = data.profile;
     closeModal('consentModal');
     renderProfile();
+    startVisitProgress();
     toast('Правила приняты');
     void loadSecondaryData();
   } finally {
@@ -2510,6 +3077,8 @@ async function deleteOwnAccount() {
 async function resolveQr(payload) {
   const data = await api('/api/staff/qr/resolve', { method: 'POST', body: JSON.stringify({ payload }) });
   state.resolvedClient = { qrToken: data.qrToken, shortCode: data.shortCode, profile: data.client };
+  $('#staffVisitControls')?.classList.add('hidden');
+  void loadStaffVisitProgress(state.resolvedClient).catch(() => {});
   $('#scanClient').classList.add('hidden');
   $('#manualCodeButton').classList.add('hidden');
   $('#clientFound').classList.remove('hidden');
@@ -2520,6 +3089,76 @@ async function resolveQr(payload) {
   updateResolvedBeer(data.client);
   updateCalculation();
   haptic('medium');
+}
+
+async function loadStaffVisitProgress(client) {
+  if (IS_VK || !$('#staffVisitControls')) return;
+  const { VISIT_REWARDS } = await import('/assets/pivnik-winter/visit-rewards.js?v=2');
+  if (state.resolvedClient !== client) return;
+  const controls = $('#staffVisitControls');
+  const status = $('#staffVisitStatus');
+  const retry = $('#staffVisitRetry');
+  const pickups = $('#staffVisitPickups');
+  const verified = $('#staffVisitAge');
+  let progress;
+  let busy = false;
+  verified.checked = false;
+  controls.classList.remove('hidden');
+
+  async function submit(action, milestone) {
+    if (busy || state.resolvedClient !== client) return;
+    busy = true;
+    retry.disabled = true;
+    for (const button of pickups.querySelectorAll('button')) button.disabled = true;
+    try {
+      const result = await api('/api/staff/visits', {
+        method: 'POST',
+        retries: 0,
+        body: JSON.stringify({
+          action, milestone, qrToken: client.qrToken,
+          ageVerified: verified.checked, receiptConfirmed: verified.checked
+        })
+      });
+      if (state.resolvedClient !== client) return;
+      progress = result;
+      if (action === 'deliver') {
+        verified.checked = false;
+        toast(result.changed ? 'Выдача подарка сохранена' : 'Подарок уже выдан');
+      }
+    } catch (error) {
+      if (state.resolvedClient === client) toast(error.message);
+    } finally {
+      busy = false;
+      if (state.resolvedClient === client) render();
+    }
+  }
+
+  function render() {
+    status.textContent = progress
+      ? `Визитов: ${progress.visits}${progress.markedToday ? ' · сегодня засчитано' : ''}`
+      : 'Прогресс пока недоступен';
+    retry.hidden = Boolean(progress);
+    retry.disabled = false;
+    const available = VISIT_REWARDS.filter(({ pickup, visits }) =>
+      pickup && progress?.visits >= visits && !progress.delivered.includes(visits));
+    $('#staffVisitAgeLabel').classList.toggle('hidden', available.length === 0);
+    pickups.replaceChildren(...available.map((reward) => {
+      const action = document.createElement('button');
+      action.type = 'button';
+      action.className = 'secondary';
+      action.textContent = 'Отметить выдачу · ' + reward.pickup;
+      action.disabled = !verified.checked;
+      action.addEventListener('click', () => void submit('deliver', reward.visits));
+      return action;
+    }));
+  }
+
+  verified.onchange = () => { if (!busy) render(); };
+  retry.onclick = () => void submit('status');
+  pickups.replaceChildren();
+  $('#staffVisitAgeLabel').classList.add('hidden');
+  status.textContent = 'Загружаем визиты…';
+  await submit('status');
 }
 
 function scanQr() {
@@ -2576,6 +3215,7 @@ function manualCode() {
 
 function clearResolvedClient() {
   state.resolvedClient = null;
+  $('#staffVisitControls')?.classList.add('hidden');
   $('#scanClient').classList.remove('hidden');
   $('#manualCodeButton').classList.remove('hidden');
   $('#clientFound').classList.add('hidden');
@@ -2774,6 +3414,7 @@ async function createSale() {
     state.resolvedClient = { ...state.resolvedClient, profile: data.client };
     $('#foundMeta').textContent = `${fmt(data.client.balance)} бонусов · ${data.client.status.bonusPercent}% начисление`;
     updateResolvedBeer(data.client);
+    void loadStaffVisitProgress(state.resolvedClient).catch(() => {});
     if (state.profile?.id === data.client.id) {
       state.profile = data.client;
       renderProfile();
@@ -3567,13 +4208,58 @@ $$('.modal:not(.consent-modal)').forEach((modal) => modal.addEventListener('clic
 $('#navQrButton')?.addEventListener('click', () => showQr().catch((error) => toast(error.message)));
 $('#heroQrButton')?.addEventListener('click', () => showQr().catch((error) => toast(error.message)));
 $('#openPromosButton')?.addEventListener('click', () => switchScreen('actions'));
-$('#openShopButton')?.addEventListener('click', () => { openModal('shopModal'); renderShopCatalog(); });
-$('#openWheelButton')?.addEventListener('click', openWheel);
+$('#openShopButton')?.addEventListener('click', () => openFrameStore());
+$('#openWheelButton')?.addEventListener('click', () => {
+  wheelFromPlayground = false;
+  openWheel();
+});
 $('#openSpaceverseBusiness')?.addEventListener('click', openSpaceverseBusinessPage);
 $('#spaceverseBusinessBack')?.addEventListener('click', () => window.__PIVNIK_GO_BACK__?.());
-$('#spaceverseLeadSubmit')?.addEventListener('click', () => submitSpaceverseBusinessLead().catch((error) => toast(error.message)));
-$('#wheelBackButton')?.addEventListener('click', () => switchScreen('client'));
-$('#leagueBackButton')?.addEventListener('click', () => switchScreen('client'));
+$('#openSpaceverseLab')?.addEventListener('click', openSpaceverseLab);
+$('#labBack')?.addEventListener('click', () => {
+  state.screenHistory = [];
+  navigateScreen('client', { fromHistory: true });
+});
+$('#labGuide')?.addEventListener('click', () => showLabDialog('labWelcome'));
+$('#labBusiness')?.addEventListener('click', openSpaceverseBusinessPage);
+$('#labPartner')?.addEventListener('click', () => openSpaceverseLeadPage('partner'));
+$('#labShop')?.addEventListener('click', () => openFrameStore(true));
+$('#labPlayground')?.addEventListener('click', openLabPlayground);
+$('#labPantheon')?.addEventListener('click', () => showLabDialog('labPantheonDialog'));
+$('#labWheel')?.addEventListener('click', () => {
+  wheelFromPlayground = true;
+  closeLabDialog();
+  openWheel();
+});
+$('#labLeague')?.addEventListener('click', () => { closeLabDialog(); switchScreen('league'); });
+$('#labAchievements')?.addEventListener('click', () => { closeLabDialog(); openAchievementHub(); });
+$('#labWelcomeContinue')?.addEventListener('click', closeLabDialog);
+$('#labRun')?.addEventListener('click', () => void openLabGame('run'));
+$('#labChessLink')?.addEventListener('click', () => void openLabGame('chess'));
+$('#labGameDialog')?.addEventListener('close', (event) => {
+  if (!event.currentTarget.open) $('.lab-game-content', event.currentTarget).replaceChildren();
+});
+$('#openLeagueSeasons')?.addEventListener('click', () => switchScreen('league-seasons'));
+$('#leagueSeasonsBackButton')?.addEventListener('click', () => window.__PIVNIK_GO_BACK__());
+$('#retryLeagueSeasons')?.addEventListener('click', () => void loadLeagueSeasons());
+$('#retryLeaderboard')?.addEventListener('click', () => void refreshLeagueScreen());
+$('#spaceverseLeadChannel')?.addEventListener('change', () => updateSpaceverseLeadContact(true));
+$('#spaceverseLeadForm')?.addEventListener('submit', (event) => {
+  event.preventDefault();
+  submitSpaceverseBusinessLead().catch((error) => {
+    const message = $('#spaceverseLeadError');
+    message.textContent = error.message;
+    message.hidden = false;
+  });
+});
+$('#wheelBackButton')?.addEventListener('click', (event) => {
+  if (state.screenHistory?.at(-1) !== 'spaceverse-lab') return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  window.__PIVNIK_GO_BACK__();
+}, true);
+$('#wheelBackButton')?.addEventListener('click', backFromLabSection);
+$('#leagueBackButton')?.addEventListener('click', backFromLabSection);
 $('#actionsBackButton')?.addEventListener('click', () => switchScreen('client'));
 $('#wheelSpinButton')?.addEventListener('click', () => spinWheel().catch((error) => toast(error.message)));
 $('#openWheelRulesButton')?.addEventListener('click', () => {

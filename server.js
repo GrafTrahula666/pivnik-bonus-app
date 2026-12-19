@@ -1,3 +1,5 @@
+import { getVisitProgress, recordVisitForPurchase, updateVisitProgress, removeVisitProgress } from './pivnik-visits.js';
+import { getLeagueSeasons } from './league-seasons.js';
 import { registerWalletRoutes } from './routes/wallet.js';
 import { createSpaceverseCustomerHttp } from './routes/spaceverse-customer.js';
 import { createSpaceversePosHttp } from './routes/spaceverse-pos.js';
@@ -13,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import helmet from 'helmet';
 import pg from 'pg';
-import { GOLD_BARS_FRAME, GRANTABLE_FRAMES, GRANTABLE_FRAME_CODES, giftedFrameChoices, PERSONAL_FRAME_OWNERSHIP_SQL } from './personal-profile-frames.js';
+import { GOLD_BARS_FRAME, REWARD_FRAMES, CREATOR_FRAME, isCreatorFrameOwner, selectedRewardFrame, OWNER_FRAME_REPAIR_SQL, FRAME_OWNER_IDENTITY_SQL, GRANTABLE_FRAMES, GRANTABLE_FRAME_CODES, giftedFrameChoices, PERSONAL_FRAME_OWNERSHIP_SQL } from './personal-profile-frames.js';
 import {
   BUSINESS_RUNTIME_CONFIG_SQL,
   onRuntimeConfig,
@@ -37,6 +39,7 @@ import {
   syncUserAchievements
 } from './achievements.js';
 import {
+  PIVNIK_PLATFORM_FRAME_ANCESTORS,
   effectiveRoleForAuthenticatedIdentity,
   normalizeRequestKey,
   signSession as signCoreSession,
@@ -75,6 +78,7 @@ const appleWalletIssuerUrl = String(process.env.APPLE_WALLET_ISSUER_URL || '').t
 const googleWalletIssuerUrl = String(process.env.GOOGLE_WALLET_ISSUER_URL || '').trim();
 const allowDemo = String(process.env.ALLOW_DEMO || '').toLowerCase() === 'true';
 const isChildServer = process.env.PIVNIK_CHILD_SERVER === '1';
+const visitPurchasesEnabled = isChildServer && process.env.SPACEVERSE_RUNTIME_MODE !== 'tenant';
 const sessionSecret = crypto
   .createHash('sha256')
   .update(process.env.SESSION_SECRET || `pivnik:${botToken || 'local-development'}`)
@@ -112,10 +116,15 @@ app.use((req, res, next) => {
 });
 app.use('/assets', express.static(path.join(__dirname, 'assets'), { maxAge: '1h' }));
 
-// Standalone minigame, served as a static page. Not linked from the app shell,
-// the wheel or bonuses — no API/auth wiring, just the page and its images.
-app.use('/run', express.static(path.join(__dirname, 'minigames', 'pivnik-run'), { maxAge: '1h' }));
-
+// Allow the Run frame in Lab and in the same Mini App hosts as its parent.
+app.use('/run', express.static(path.join(__dirname, 'minigames', 'pivnik-run'), {
+  maxAge: '1h',
+  setHeaders(res, file) {
+    if (path.basename(file) !== 'index.html' || res.req.query?.lab !== '1') return;
+    res.removeHeader('x-frame-options');
+    res.setHeader('content-security-policy', `frame-ancestors 'self' ${PIVNIK_PLATFORM_FRAME_ANCESTORS}`);
+  }
+}));
 
 const PERSONAL_QR_PREFIX = 'PIVNIK:';
 const SUSPICIOUS_THRESHOLD_CENTS = 300_000;
@@ -246,6 +255,8 @@ const OWNER_FRAME_CATALOG = Object.freeze([
   { code: 'none', title: 'Без рамки' },
   { code: 'money', title: 'Долларовая рамка' },
   GOLD_BARS_FRAME,
+  ...REWARD_FRAMES,
+  CREATOR_FRAME,
   { code: 'fire', title: 'Огненная рамка' },
   { code: 'diamond', title: 'Алмазная рамка' },
   { code: 'beer-mugs', title: 'Пивные кружки' },
@@ -261,14 +272,19 @@ const OWNER_FRAME_CATALOG = Object.freeze([
 const OWNER_FRAME_CODES = new Set(OWNER_FRAME_CATALOG.map((frame) => frame.code));
 
 function profileFrameFromRow(row) {
+  if (String(row?.profile_frame || row?.profileFrame || '') === CREATOR_FRAME.code) {
+    return isCreatorFrameOwner(row, ownerTelegramId, ownerVkId) ? CREATOR_FRAME.code : 'none';
+  }
   if (isIceCream69ARow(row)) return 'icecream69a';
   if (isOwnerRow(row)) {
     const selectedFrame = String(row?.profile_frame || row?.profileFrame || '');
+    if (selectedRewardFrame(row) && row.owned_frame_ids?.includes(selectedFrame)) return selectedFrame;
     return OWNER_FRAME_CODES.has(selectedFrame) ? selectedFrame : 'money';
   }
   if (isAnnaRow(row) || String(row?.profile_frame || row?.profileFrame || '') === 'anna') return 'anna';
   if (row?.role === 'viewer') return 'fire';
   const storedFrame = String(row?.profile_frame || '');
+  if (selectedRewardFrame(row)) return selectedRewardFrame(row);
   if (storedFrame === 'gold-bars') return 'gold-bars';
   if (storedFrame === 'olesya') return 'olesya';
   if (storedFrame === 'vladislav') return 'vladislav';
@@ -307,12 +323,15 @@ function achievementsFromRow(row) {
 
 function availableFramesFromRow(row) {
   if (isIceCream69ARow(row)) return [{ code: 'icecream69a', title: 'Персональная рамка 🔞 😈' }];
-  if (isOwnerRow(row)) return OWNER_FRAME_CATALOG.map((frame) => ({ ...frame }));
+  if (isOwnerRow(row)) return OWNER_FRAME_CATALOG.map((frame) => ({ ...frame }))
+    .filter((frame) => frame.code !== CREATOR_FRAME.code || isCreatorFrameOwner(row, ownerTelegramId, ownerVkId))
+    .concat(giftedFrameChoices(row).filter((frame) => frame.code.startsWith('visit-')));
   if (isAnnaRow(row)) return [{ code: 'anna', title: 'Персональная рамка Анны' }];
   if (String(row?.profile_frame || '') === 'olesya') return [{ code: 'olesya', title: 'Рамка из множества сердечек' }];
   if (String(row?.profile_frame || '') === 'vladislav') return [{ code: 'vladislav', title: 'Рамка из 12 пульсирующих какашек' }];
   if (row?.role === 'viewer') return [{ code: 'fire', title: 'Огненная рамка' }];
   const frames = [{ code: 'none', title: 'Без рамки' }, ...giftedFrameChoices(row)];
+  if (isCreatorFrameOwner(row, ownerTelegramId, ownerVkId)) frames.push({ ...CREATOR_FRAME });
   if (row?.owns_diamond_frame || String(row?.profile_frame || '') === 'diamond') frames.push({ code: 'diamond', title: 'Алмазная рамка' });
   return frames;
 }
@@ -1023,7 +1042,7 @@ async function initDatabase() {
     }
     if (ownerTelegramId) {
       await client.query(
-        "UPDATE users SET unlimited_bonus = TRUE, profile_frame = CASE WHEN profile_frame = 'gold-bars' THEN profile_frame ELSE 'money' END, updated_at = NOW() WHERE telegram_id::text = $1",
+        `UPDATE users SET unlimited_bonus = TRUE, profile_frame = ${OWNER_FRAME_REPAIR_SQL}, updated_at = NOW() WHERE telegram_id::text = $1`,
         [ownerTelegramId]
       );
     }
@@ -1206,6 +1225,7 @@ async function deleteAccountData(userId, confirmation) {
     await client.query('DELETE FROM account_link_attempts WHERE user_id = $1::bigint', [userId]);
     await client.query('DELETE FROM user_identities WHERE user_id = $1::bigint', [userId]);
     await client.query('DELETE FROM bar_customers WHERE user_id = $1::bigint', [userId]);
+    await removeVisitProgress(client, userId);
     await client.query('DELETE FROM reward_grants WHERE user_id = $1::bigint', [userId]);
     await client.query('DELETE FROM beta_grants WHERE user_id = $1::bigint', [userId]);
     await client.query('DELETE FROM qr_aliases WHERE user_id = $1::bigint OR source_user_id = $1::bigint', [userId]);
@@ -1710,7 +1730,7 @@ app.post('/api/auth', async (req, res, next) => {
       );
       if (role === 'admin') {
         await client.query(
-          "UPDATE users SET unlimited_bonus = TRUE, profile_frame = CASE WHEN profile_frame = 'gold-bars' THEN profile_frame ELSE 'money' END, updated_at = NOW() WHERE id = $1",
+          `UPDATE users SET unlimited_bonus = TRUE, profile_frame = ${OWNER_FRAME_REPAIR_SQL}, updated_at = NOW() WHERE id = $1`,
           [userId]
         );
       }
@@ -1767,7 +1787,8 @@ app.delete('/api/me/account', authRequired, async (req, res, next) => {
 app.get('/api/achievements', authRequired, async (req, res, next) => {
   try {
     const state = await getUserAchievementState(pool, req.user.id);
-    const legendary = (req.user.achievements || []).filter((item) => item.rarity === 'legendary');
+    const legendary = (req.user.achievements || []).filter((item) =>
+      item.rarity === 'legendary' && !state.earned.some(({ code }) => code === item.code));
     res.json({
       achievements: state.achievements,
       profileAchievements: [...legendary, ...state.earned],
@@ -1961,11 +1982,20 @@ app.get('/api/me/transactions', authRequired, async (req, res, next) => {
   }
 });
 
+app.get('/api/leaderboard/seasons', authRequired, async (req, res, next) => {
+  if (!req.user.termsAccepted) return res.status(428).json({ error: 'Сначала примите правила программы.' });
+  try {
+    res.json(await getLeagueSeasons(pool, req.user.id, profileFrameFromRow));
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.get('/api/leaderboard/monthly', authRequired, async (req, res, next) => {
   try {
     const ranked = await pool.query(
       `WITH totals AS (
-         SELECT u.id, u.first_name, u.last_name, u.photo_url, u.avatar_source, u.avatar_key, u.profile_frame, u.role, u.telegram_id,
+         SELECT u.id, u.first_name, u.last_name, u.photo_url, u.avatar_source, u.avatar_key, u.profile_frame, u.role, u.telegram_id, ${FRAME_OWNER_IDENTITY_SQL},
                 u.show_name, u.show_avatar, u.show_leaderboard_amount,
                 COALESCE(SUM(t.cash_paid_cents), 0)::bigint AS spend_cents
          FROM users u
@@ -2052,6 +2082,15 @@ app.get('/api/shop/contact', authRequired, async (_req, res, next) => {
     }
     res.json({ ownerName: 'Кирилл', ownerUsername: username || null });
   } catch (error) { next(error); }
+});
+
+app.get('/api/lab/chess', authRequired, async (_req, res) => {
+  const url = 'https://ruslanych-ai-production.up.railway.app/';
+  try {
+    const response = await fetch(url, { method: 'HEAD', redirect: 'error', signal: AbortSignal.timeout(4000) });
+    if (response.ok && response.headers.get('content-type')?.startsWith('text/html')) return res.json({ url });
+  } catch (_) {}
+  res.status(503).json({ error: 'Шахматы временно недоступны.' });
 });
 
 app.post('/api/shop/inquiries', authRequired, async (req, res, next) => {
@@ -2164,6 +2203,32 @@ app.post('/api/staff/qr/resolve', authRequired, requireRole('staff', 'admin'), a
     if (!user) return res.status(404).json({ error: 'Персональный код не найден.' });
     res.json({ qrToken: user.qr_token, shortCode: user.qr_short_code, client: await getProfile(user.id) });
   } catch (error) {
+    next(error);
+  }
+});
+
+// The gateway checks its current consent version before proxying to the loopback child.
+app.get('/api/me/visits', authRequired, async (req, res, next) => {
+  if (!isChildServer && !req.user.termsAccepted) return res.status(428).json({ error: 'Сначала примите правила программы.' });
+  try {
+    res.json(await getVisitProgress(pool, req.user.id));
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post('/api/staff/visits', authRequired, requireRole('staff', 'admin'), async (req, res, next) => {
+  if (!isChildServer && !req.user.termsAccepted) return res.status(428).json({ error: 'Сначала примите правила программы.' });
+  try {
+    const staff = await resolveActingStaff(req);
+    if (!staff) return res.status(401).json({ error: 'Сессия сотрудника истекла. Введите PIN снова.' });
+    const { qrToken, action, milestone, ageVerified, receiptConfirmed } = req.body || {};
+    const progress = await updateVisitProgress(pool, {
+      qrToken, action, milestone, ageVerified, receiptConfirmed, staffId: staff.id
+    });
+    res.json(progress);
+  } catch (error) {
+    if (error.statusCode) return res.status(error.statusCode).json({ error: error.message });
     next(error);
   }
 });
@@ -2289,6 +2354,11 @@ app.post('/api/staff/transactions', authRequired, requireRole('staff', 'admin'),
       'UPDATE beer_loyalty SET paid_ml_total = $1, gift_ml_balance = $2, updated_at = NOW() WHERE user_id = $3',
       [newPaidMl, newGiftBalanceMl, targetUser.id]
     );
+    if (visitPurchasesEnabled) {
+      await recordVisitForPurchase(client, {
+        userId: targetUser.id, staffId: actingStaff.id, purchasedAt: persistedTransaction.completed_at
+      });
+    }
     await client.query('COMMIT');
     await syncUserAchievements(pool, targetUser.id).catch((error) => console.warn('Purchase achievements sync failed:', error.code || 'unknown'));
 
@@ -2751,6 +2821,7 @@ const posBonusLedger = {
     if (tx) await db.query('INSERT INTO beer_loyalty (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING', [tx.client_id]);
     return cancelCompletedTransaction(db, transactionId, null, reason, requestKey);
   },
+  recordVisit: visitPurchasesEnabled ? recordVisitForPurchase : undefined,
   async afterCommit(result) {
     // Failed achievement sync must not hide the guest's POS message.
     await syncUserAchievements(pool, result.user.id).catch((error) => console.warn('POS achievements sync failed:', error.message));
