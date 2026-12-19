@@ -38,7 +38,8 @@ test('RED COSMOS client shop is exactly four permanent frame products with artwo
   assert.match(server, /shop_purchases/);
   assert.match(server, /profile-frame-premium-smiling-fuck/);
   assert.match(client, /RED_COSMOS_SHOP_FRAMES/);
-  assert.match(client, /✓ Куплено/);
+  assert.match(client, /data-frame-apply/);
+  assert.match(client, /'На аватаре' : 'Применить'/);
   assert.match(client, /data-shop-buy/);
   for (const asset of [
     'assets/shop/frame-beer-mugs.svg',
@@ -109,4 +110,13 @@ test('RED COSMOS database migration is additive and protects permanent ownership
   assert.match(prepare, /pivnik_red_cosmos_v2_preupgrade_20260827/);
   assert.match(prepare, /CREATE TABLE .* AS TABLE public/);
   assert.match(prepare, /RED COSMOS DB backup verification failed/);
+});
+
+test('every gateway function that reads platformMap declares it itself', async () => {
+  const gateway = await text('universal-server.js');
+  const chunks = gateway.split(/\n(?=(?:async )?function )/);
+  const broken = chunks
+    .filter((chunk) => chunk.includes('platformMap.get(') && !/\b(?:const|let) platformMap\b/.test(chunk))
+    .map((chunk) => chunk.split('\n', 1)[0]);
+  assert.deepEqual(broken, [], 'platformMap is used where it is not defined (it threw on every Лига request)');
 });

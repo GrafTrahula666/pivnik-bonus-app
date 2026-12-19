@@ -1,0 +1,908 @@
+.pivnik-winter {
+  --winter-night: #050710;
+  --winter-surface: #101726;
+  --winter-ink: #f6f7fc;
+  --winter-soft: #c7d1df;
+  --winter-ice: #c1d9ff;
+  --winter-gold: #ffd18d;
+  --winter-line: #ffffff22;
+  --winter-font: system-ui, -apple-system, BlinkMacSystemFont, Arial, sans-serif;
+  --winter-width: 470px;
+}
+
+#appShell.pivnik-winter:has(.winter-home-screen.active),
+#appShell.pivnik-winter:has(.winter-home-screen.active) > main,
+#appShell.pivnik-winter:has(.winter-home-screen.active) .winter-home-screen {
+  background: var(--winter-night) !important;
+  color: var(--winter-ink);
+}
+
+#appShell.pivnik-winter:has(.winter-home-screen.active)::before,
+#appShell.pivnik-winter:has(.winter-home-screen.active)::after,
+#appShell.pivnik-winter:has(.winter-home-screen.active) > .topbar,
+#appShell.pivnik-winter:has(.winter-home-screen.active) > .bottom-nav,
+.winter-home-screen > :not(.winter-home),
+.winter-lab > .lab-observatory {
+  display: none !important;
+}
+
+#appShell.pivnik-winter:has(.winter-home-screen.active),
+#appShell.pivnik-winter:has(.winter-home-screen.active) > main,
+#appShell.pivnik-winter .winter-home-screen {
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  padding: 0 !important;
+  margin: 0 auto !important;
+}
+
+/* The original home uses five fixed grid tracks. The winter view has one child. */
+#appShell.pivnik-winter .winter-home-screen.active {
+  display: block !important;
+}
+
+.winter-home {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  width: min(100%, var(--winter-width));
+  min-height: 100svh;
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  padding: max(18px, env(safe-area-inset-top)) 20px max(16px, env(safe-area-inset-bottom));
+  background: linear-gradient(var(--winter-night) 70%, #eceef3 88%);
+  color: var(--winter-ink);
+  font-family: var(--winter-font);
+}
+
+.winter-home button,
+.winter-tree button,
+.winter-visit-dialog button {
+  min-height: 44px;
+  color: inherit;
+  font-family: inherit;
+}
+
+.winter-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.winter-network { font-size: 13px; color: var(--winter-soft); }
+.winter-refresh {
+  width: 44px;
+  border: 1px solid #ffffff3d;
+  border-radius: 50%;
+  font-size: 21px;
+  background: #ffffff0b;
+}
+
+.winter-wordmark {
+  font-size: 24px;
+  font-weight: 900;
+  letter-spacing: -.08em;
+  line-height: 1;
+  margin-right: auto;
+}
+
+.winter-id {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 16px;
+}
+
+.winter-home #profileAvatar {
+  position: relative;
+  inset: auto;
+  transform: none;
+  width: clamp(54px, 17vw, 78px);
+  height: clamp(54px, 17vw, 78px);
+  margin: 0;
+  cursor: pointer;
+}
+
+.winter-profile-copy { min-width: 0; }
+.winter-profile-name {
+  display: flex;
+  align-items: end;
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  text-align: left;
+}
+
+.winter-home #clientName {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 700 16px/1.3 var(--winter-font);
+  color: var(--winter-ink) !important;
+}
+
+.winter-home #openStatuses {
+  justify-content: flex-start;
+  padding: 0;
+  gap: 5px;
+  border: 0;
+  background: none;
+  color: var(--winter-soft);
+}
+
+#appShell .winter-home #openStatuses > div {
+  display: block;
+  line-height: 1.3;
+  text-align: left;
+}
+#appShell .winter-home #openStatuses {
+  align-items: start;
+  padding-top: 4px;
+  min-height: 44px;
+}
+#appShell .winter-home #openStatuses .status-caption { display: none; }
+#appShell .winter-home #openStatuses :is(.status-name, .winter-percent) {
+  display: inline;
+  font: 500 13px/1.3 var(--winter-font);
+  color: var(--winter-soft) !important;
+}
+.winter-home #openStatuses .status-row-chevron { display: none; }
+.winter-wheel-mini {
+  width: 44px;
+  height: 44px;
+  border: 1px solid #ffffff3d;
+  border-radius: 14px;
+  background: #ffffff0f;
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
+.winter-wheel-symbol {
+  width: 23px;
+  height: 23px;
+  border: 1px solid #fff9;
+  border-radius: 50%;
+  font-size: 0;
+  background: radial-gradient(circle, #fff 0 2px, transparent 2.5px),
+    repeating-conic-gradient(from 22deg, #fff 0deg 6deg, transparent 6deg 45deg);
+}
+.winter-wheel-symbol::before {
+  content: '';
+  display: block;
+  margin: -3px auto;
+  width: 0;
+  border: 4px solid transparent;
+  border-top: 7px solid white;
+}
+
+.winter-wheel-count {
+  position: absolute;
+  top: -4px;
+  right: -3px;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: var(--winter-ink);
+  color: var(--winter-night);
+  font: 800 11px/17px var(--winter-font);
+}
+
+.winter-wallet {
+  width: 100%;
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  padding: 0;
+  margin: 10px 0 12px;
+  text-align: left;
+}
+
+.winter-wallet #clientBalance {
+  color: var(--winter-ink);
+  font: 500 clamp(40px, 13vw, 64px)/1.08 var(--winter-font);
+  letter-spacing: -.07em;
+  overflow-wrap: anywhere;
+}
+
+.winter-wallet small { font-size: 15px; font-weight: 700; }
+.winter-wallet span:last-child { margin-left: auto; font-size: 13px; color: var(--winter-soft); }
+
+.winter-liters > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 14px;
+  padding-bottom: 5px;
+}
+
+.winter-liters #beerProgressText { color: var(--winter-ink); font-weight: 700; }
+.winter-liters #beerProgressBar { margin: 0; gap: 4px; }
+.winter-liters #beerGiftReady { display: block; font-size: 12px; color: var(--winter-soft); }
+
+.winter-ornament .winter-wheel-count {
+  display: inline-block;
+  position: static;
+  margin-left: 5px;
+  background: var(--winter-gold);
+}
+.winter-wheel-count[hidden] { display: none !important; }
+
+@media (max-height: 715px) {
+  .winter-home { padding-block: max(4px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-bottom)); }
+  .winter-header { margin-bottom: -9px; }
+  .winter-wallet { margin: -6px 0 4px; }
+  .winter-wallet #clientBalance { font-size: 40px; }
+  .winter-wordmark { font-size: 21px; }
+  .winter-id #profileAvatar { width: 52px; height: 52px; }
+  .winter-liters > div { font-size: 13px; }
+}
+
+.winter-scene {
+  position: relative;
+  flex: 1 0 210px;
+  container-type: size;
+  margin: 5px -20px -1px;
+  transform-origin: 50% 46%;
+  background: linear-gradient(#050710 68%, #eceef3 94%);
+  overflow: hidden;
+}
+
+.winter-landscape {
+  position: absolute;
+  inset: auto 0 0;
+  height: 100%;
+  width: min(100%, 112cqh);
+  max-height: 125cqw;
+  margin: auto;
+  background: url("moon.webp") center top / 100% auto no-repeat;
+  mask-image: linear-gradient(90deg, transparent, black 10% 90%, transparent);
+  overflow: hidden;
+}
+
+@container (aspect-ratio <= 1.12) {
+  .winter-landscape { mask-image: none; }
+}
+
+.winter-scene::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  height: 24px;
+  background: linear-gradient(var(--winter-night), transparent);
+  pointer-events: none;
+}
+
+.winter-scene::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 32px;
+  background: linear-gradient(transparent, #eceef3);
+  pointer-events: none;
+}
+
+.winter-earth {
+  position: absolute;
+  width: 15.6%;
+  aspect-ratio: 1;
+  top: 0;
+  left: 73.5%;
+  margin-top: 20.1%;
+  border-radius: 50%;
+  height: auto;
+  background: #070e20;
+  box-shadow: .1rem 0 .45rem #7abfff66;
+}
+
+
+
+.winter-tree-hit {
+  position: absolute;
+  width: 45%;
+  top: 12%;
+  bottom: 17%;
+  left: 27.5%;
+  z-index: 1;
+  background: radial-gradient(circle at 52% 47%, #ffad2e22, transparent 47%);
+
+}
+
+/* Points in the square portion of the source image, aligned to the lights. */
+.winter-lights, .winter-lights::before, .winter-lights::after {
+  position: absolute;
+  inset: 0;
+  aspect-ratio: 1;
+  width: 100%;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 17%, #fffbea, #ffc94f77 1.4%, transparent 4%),
+    radial-gradient(circle at 43% 42%, #fff, #ffa300aa .7%, transparent 3%),
+    radial-gradient(circle at 55% 56%, #fff, #ffae00aa .7%, transparent 3%);
+  animation: winter-tree-lights 3.2s ease-in-out infinite alternate;
+}
+.winter-lights::before, .winter-lights::after {
+  content: '';
+  background: radial-gradient(circle at 46% 34%, #fff, #ffae00aa .7%, transparent 3%),
+    radial-gradient(circle at 56% 47%, #fff, #ffad00aa .7%, transparent 3%),
+    radial-gradient(circle at 37% 67%, #fff, #ffb000aa .7%, transparent 3%);
+  animation-delay: -2.4s;
+}
+.winter-lights::after { transform: translate(3%, 5%); animation-delay: -4s; }
+@keyframes winter-tree-lights { from { opacity: .24; } to { opacity: .95; } }
+
+.winter-meteor {
+  position: absolute;
+  top: 20%;
+  left: 72%;
+  width: 81px;
+  height: 1px;
+  opacity: 0;
+  transform-origin: right;
+  background: linear-gradient(90deg, transparent, #e1edff);
+  animation: winter-meteor 12s ease-in-out infinite;
+}
+
+@keyframes winter-meteor {
+  0%, 74% { opacity: 0; transform: translate(15px, -20px) rotate(151deg); }
+  78% { opacity: .9; }
+  85%, 100% { opacity: 0; transform: translate(-120px, 52px) rotate(151deg); }
+}
+
+.winter-dock,
+.winter-visit-entry {
+  color: #080a10 !important;
+  position: relative;
+  z-index: 1;
+  background: #eceef3;
+  box-shadow: 22px 0 #eceef3, -22px 0 #eceef3, 0 20px #eceef3;
+}
+
+.winter-dock {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+  padding: 10px 0 2px;
+}
+.winter-home #heroQrButton,
+.winter-lab-entry {
+  position: static;
+  min-height: 52px;
+  width: 100%;
+  height: auto;
+  padding: 10px;
+  justify-content: center;
+  border-radius: 17px;
+  font-weight: 750;
+}
+
+.winter-home #heroQrButton {
+  background: #11131a;
+  border: 1px solid #0b0d12;
+  color: white;
+}
+
+.winter-lab-entry { background: #fff9; border: 1px solid #080a1038; }
+.winter-visit-entry {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  text-align: left;
+  min-height: 54px !important;
+  padding: 7px 2px;
+  border-bottom: 1px solid #080a1027;
+}
+.winter-visit-entry b, .winter-visit-entry small { display: block; }
+.winter-visit-entry small { margin-top: 3px; }
+
+.winter-lab .winter-tree {
+  position: relative;
+  width: min(100%, 50svh, var(--winter-width));
+  height: 100%;
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.winter-lab .lab-tools {
+  position: relative;
+  inset: auto;
+  flex: 0 0 auto;
+  z-index: 2;
+  align-items: center;
+  padding: max(6px, env(safe-area-inset-top)) 5% 0;
+}
+
+.winter-lab-title {
+  color: var(--winter-ink);
+  font: italic clamp(15px, 4vw, 22px) Georgia, serif;
+  white-space: nowrap;
+}
+
+.winter-tree-art {
+  position: relative;
+  width: min(100%, calc((100svh - 90px) / 2));
+  aspect-ratio: 1 / 2;
+  margin: auto;
+  background: url("tree.webp") center / contain no-repeat;
+}
+
+.winter-tree-art::after {
+  content: '';
+  position: absolute;
+  left: 4%;
+  top: 21%;
+  width: 55%;
+  height: 5.2%;
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 40%, #fff8cc, #ffa73580 12%, transparent 36%);
+  pointer-events: none;
+  opacity: 0;
+  animation: winter-ring-light 4s ease-in-out infinite;
+}
+
+@keyframes winter-ring-light {
+  0%, 100% { transform: translate(-9%, 30%) rotate(-12deg); opacity: .13; }
+  48% { transform: translate(43%, -50%) rotate(-12deg); opacity: .8; }
+}
+
+.winter-tree .winter-ornament {
+  position: absolute;
+  top: var(--y);
+  left: var(--x);
+  transform: translate(-50%, -39%);
+  display: grid;
+  place-items: end center;
+  z-index: 1;
+  width: 43%;
+  height: 22%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ornament);
+}
+
+.winter-ornament span {
+  border-radius: 999px;
+  background: #04080bea;
+  border: 1px solid color-mix(in srgb, var(--ornament) 57%, transparent);
+  padding: 5px 10px;
+  font: 700 clamp(13px, 3.8vw, 16px)/1.2 var(--winter-font);
+}
+
+.winter-lab-links {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 7% env(safe-area-inset-bottom);
+}
+
+.winter-lab-links button { color: var(--winter-soft); font-size: 13px; }
+.winter-paused .winter-tree-art::after,
+:is(.winter-home-screen:not(.active), .winter-paused, .winter-static) :is(.winter-lights, .winter-earth, .winter-meteor),
+:is(.winter-home-screen:not(.active), .winter-paused, .winter-static) .winter-lights::before,
+:is(.winter-home-screen:not(.active), .winter-paused, .winter-static) .winter-lights::after,
+.winter-lab:not(.active) .winter-tree *,
+.winter-lab:not(.active) .winter-tree-art::after,
+.winter-static .winter-tree-art::after {
+  animation-play-state: paused !important;
+}
+
+
+
+.winter-visit-dialog {
+  box-sizing: border-box;
+  width: min(100%, var(--winter-width));
+  max-width: 100vw;
+  max-height: 100dvh;
+  height: 100dvh;
+  margin: auto;
+  padding: max(12px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom));
+  border: 0;
+  background: radial-gradient(ellipse at top right, #192947, var(--winter-night) 62%);
+  color: var(--winter-ink);
+  font: 15px/1.42 var(--winter-font);
+}
+
+.winter-visit-dialog::backdrop { background: var(--winter-night); }
+.winter-visit-top { display: flex; justify-content: space-between; align-items: center; }
+.winter-visit-top span { font-size: 12px; color: var(--winter-soft); }
+.winter-visit-dialog h1 { margin: 10px 0 15px; font-size: clamp(27px, 8vw, 34px); letter-spacing: -.04em; }
+.winter-visit-summary {
+  display: grid;
+  gap: 7px;
+  border: 1px solid var(--winter-line);
+  background: #19273e;
+  padding: 15px;
+  border-radius: 20px;
+}
+.winter-visit-summary small, .winter-visit-summary span { color: var(--winter-soft); }
+.winter-visit-summary strong { font-size: 29px; letter-spacing: -.04em; }
+.winter-visit-summary progress { width: 100%; height: 9px; accent-color: var(--winter-gold); transform-origin: left center; }
+.winter-visit-rewards { margin: 17px 0; padding: 0; list-style: none; position: relative; }
+.winter-visit-rewards::before { content: ''; position: absolute; inset: 20px auto 20px 19px; width: 1px; background: var(--winter-line); }
+.winter-visit-rewards li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 39px minmax(0, 1fr) auto;
+  gap: 13px;
+  align-items: center;
+  min-height: 54px;
+}
+.winter-visit-number {
+  display: grid;
+  place-items: center;
+  height: 39px;
+  border: 1px solid var(--winter-line);
+  border-radius: 50%;
+  background: var(--winter-surface);
+  font-weight: 750;
+}
+.winter-visit-rewards .next { color: var(--winter-gold); }
+.winter-visit-rewards .next .winter-visit-number { color: #271b0e; background: var(--winter-gold); }
+.winter-visit-rewards .earned .winter-visit-number { background: #a7e8d0; color: #09241b; }
+.winter-visit-rewards small { display: block; color: var(--winter-soft); }
+.winter-visit-dialog p { color: var(--winter-soft); }
+.winter-visit-dialog .winter-visit-qr {
+  width: 100%;
+  background: var(--winter-ice);
+  color: var(--winter-night);
+  border-radius: 17px;
+  font-weight: 750;
+  min-height: 52px;
+}
+
+.pivnik-winter :is(.client-screen, .lab-dialog, .modal) button:focus-visible {
+  outline: 2px solid #8cc4ff;
+  outline-offset: 3px;
+}
+
+.pivnik-winter [data-screen="wheel"].active { --winter-accent: #ffd18d; }
+.pivnik-winter [data-screen^="league"].active { --winter-accent: #ffa9cb; }
+.pivnik-winter [data-screen="spaceverse-business"].active { --winter-accent: #83ebc0; }
+.pivnik-winter :is([data-screen="wheel"], [data-screen^="league"], [data-screen="spaceverse-business"]) .screen-title {
+  border-bottom: 1px solid var(--winter-accent, var(--winter-line));
+}
+body:has(#appShell.pivnik-winter) #labPlaygroundDialog { --winter-dialog-glow: #94ccff38; }
+body:has(#appShell.pivnik-winter) #labShopDialog { --winter-dialog-glow: #83ebc038; }
+body:has(#appShell.pivnik-winter) dialog.lab-dialog[open] {
+  background-image: radial-gradient(ellipse at top right, var(--winter-dialog-glow, #c1d9ff2a), transparent 58%);
+}
+
+@media (max-width: 355px) {
+  .winter-home, .winter-visit-dialog { padding-inline: 14px; }
+  .winter-scene { margin-inline: -14px; }
+  .winter-id { gap: 16px; }
+  .winter-home #clientName { font-size: 14px; }
+  .winter-liters #beerProgressBar { gap: 3px; }
+}
+
+#appShell.pivnik-winter .winter-home :is(.winter-profile-name, .winter-wallet, #openStatuses),
+#appShell.pivnik-winter .winter-visit-dialog .winter-back {
+  background: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: var(--winter-ink) !important;
+}
+
+#appShell.pivnik-winter .winter-tree-hit {
+  border: 0 !important;
+  box-shadow: none !important;
+  background: radial-gradient(circle at 52% 47%, #ffad2e22, transparent 47%) !important;
+}
+
+#appShell.pivnik-winter .winter-visit-entry {
+  border: 0 !important;
+  border-bottom: 1px solid #080a1027 !important;
+  background: #eceef3 !important;
+}
+
+#appShell.pivnik-winter .winter-tree :is(.lab-tools button, .winter-lab-links button) {
+  border: 0 !important;
+  box-shadow: none !important;
+  color: var(--winter-ink) !important;
+  background: #080b10ba !important;
+}
+
+#appShell.pivnik-winter .winter-visit-dialog .winter-visit-qr {
+  background: var(--winter-ice) !important;
+  color: var(--winter-night) !important;
+  border: 0 !important;
+}
+
+
+.winter-frame-details { font-size: 13px; color: var(--winter-ice); }
+.winter-frame-details summary { cursor: pointer; min-height: 44px; padding: 10px 0; }
+.winter-frame-preview { margin: 38px 28px; }
+.winter-fitting.avatar-render {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 76px;
+  height: 76px;
+  background: #182b47;
+  border-radius: 50%;
+  font-size: 28px;
+}
+.winter-frame-preview img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+
+/* Repaint existing components under the client theme. Keep real prize artwork,
+   QR pixels, history rows, form controls and action handlers in place. */
+#appShell.pivnik-winter:has(.client-screen.active:not(.winter-home-screen)):not(.service-mode),
+#appShell.pivnik-winter:has(.client-screen.active:not(.winter-home-screen)) > main,
+#appShell.pivnik-winter:has(.client-screen.active:not(.winter-home-screen)) > :is(.topbar, .bottom-nav) {
+  background: var(--winter-night) !important;
+  color: var(--winter-ink) !important;
+}
+
+#appShell.pivnik-winter:has(.client-screen.active)::before,
+#appShell.pivnik-winter:has(.client-screen.active)::after { display: none !important; }
+
+#appShell.pivnik-winter .client-screen.active:not(:is(.winter-home-screen, .winter-lab)) {
+  --text: var(--winter-ink);
+  --muted: var(--winter-soft);
+  --card: var(--winter-surface);
+  --gold: var(--winter-ice);
+  --gold2: var(--winter-ice);
+  color: var(--winter-ink);
+  background: radial-gradient(ellipse at 86% 0%, #19243b, transparent 56%) !important;
+}
+
+#appShell.pivnik-winter .client-screen.active:is([data-screen="wheel"]) {
+  --gold: var(--winter-gold);
+  background: radial-gradient(ellipse at 87% 1%, #34281d, transparent 60%) !important;
+}
+
+#appShell.pivnik-winter .client-screen.active:is([data-screen^="league"]) {
+  background: radial-gradient(ellipse at 87% 1%, #2d2037, transparent 60%) !important;
+}
+
+#appShell.pivnik-winter .client-screen.active:is([data-screen="spaceverse-business"]) {
+  background: radial-gradient(ellipse at 87% 1%, #152c29, transparent 60%) !important;
+}
+
+#appShell.pivnik-winter .client-screen.active:not(:is(.winter-home-screen, .winter-lab))
+  :is(.vip-glass-card, .op-row, .wheel-history, .wheel-control-card, .wheel-rules-link, .league-prev-month, .leaderboard-row, .profile-menu button) {
+  border-color: var(--winter-line) !important;
+  background: var(--winter-surface) !important;
+  color: var(--winter-ink) !important;
+}
+
+#appShell.pivnik-winter .client-screen.active:not(:is(.winter-home-screen, .winter-lab))
+  :is(h1, h2, h3, b, strong, .wheel-availability-line) {
+  color: var(--winter-ink) !important;
+}
+
+#appShell.pivnik-winter .client-screen.active:not(:is(.winter-home-screen, .winter-lab))
+  :is(.muted, small, .profile-menu i, .history-tabs button, .wheel-history-list, #wheelNextFreeHint) {
+  color: var(--winter-soft) !important;
+}
+
+#appShell.pivnik-winter #wheelSpinButton {
+  background: var(--winter-gold) !important;
+  color: var(--winter-night) !important;
+}
+#appShell.pivnik-winter > .bottom-nav button { color: var(--winter-soft) !important; }
+
+body:has(#appShell.pivnik-winter .client-screen.active)
+  :is(#qrModal, #statusesModal, #helpModal, #profileStatsModal, #profileSetupModal, #notificationsModal, #deleteAccountModal, #wheelRulesModal, #achievementsModal)
+  > .modal-sheet {
+  --text: #f6f7fc;
+  --muted: #c7d1df;
+  --card: #101726;
+  background: linear-gradient(155deg, #1a2841, #0b101e 62%) !important;
+  color: #f6f7fc !important;
+}
+
+body:has(#appShell.pivnik-winter .client-screen.active)
+  :is(#qrModal, #statusesModal, #helpModal, #profileStatsModal, #profileSetupModal, #notificationsModal, #deleteAccountModal, #wheelRulesModal, #achievementsModal)
+  .modal-sheet :is(h2, h3, p, .muted, small, .token) { color: #f6f7fc !important; }
+
+.winter-liters #beerProgressBar {
+  display: grid;
+  grid-template-columns: repeat(14, minmax(0, 1fr));
+  grid-template-rows: 6px;
+  height: 6px;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  border-radius: 0;
+}
+
+.winter-liters #beerProgressBar .beer-progress-segment {
+  display: block;
+  overflow: hidden;
+  border-radius: 5px;
+  min-width: 0;
+}
+
+.winter-liters #beerProgressBar .beer-progress-segment > span {
+  display: block;
+  height: 100%;
+  width: var(--segment-fill, 0%);
+}
+
+/* These sheets live outside the app shell. Restrict overrides to customer views. */
+body:has(#appShell.pivnik-winter .client-screen.active)
+  :is(#qrModal, #statusesModal, #helpModal, #profileStatsModal, #profileSetupModal,
+      #notificationsModal, #deleteAccountModal, #wheelRulesModal, #achievementsModal) .modal-sheet
+  :is(.status-level, .help-section, .profile-stats-grid article, .privacy-switches label,
+      .primary-avatar-choice, .secondary-avatar-choice, .selected-avatar-line, .profile-frame-choice,
+      #profileAgeOptions button,
+      .close, .profile-back, .secondary, .copy-code, .help-footer) {
+  border-color: #ffffff30 !important;
+  background: #19273e !important;
+  color: #f6f7fc !important;
+  box-shadow: none !important;
+  opacity: 1;
+}
+
+body:has(#appShell.pivnik-winter .client-screen.active)
+  :is(#statusesModal, #helpModal, #profileStatsModal, #profileSetupModal, #notificationsModal,
+      #wheelRulesModal, #achievementsModal) .modal-sheet
+  :is(.help-section, .status-level, .privacy-switches, .profile-stats-grid, .achievement-tile,
+      .achievement-next, .primary-avatar-choice, .secondary-avatar-choice, .selected-avatar-line,
+      .profile-frame-choice) :is(summary, b, strong, p, h4, li, small, .status-level-mark) {
+  color: #e4edff !important;
+}
+
+body:has(#appShell.pivnik-winter .client-screen.active)
+  :is(#profileSetupModal, #achievementsModal, #statusesModal) .modal-sheet
+  :is(button.active, .status-level.current) {
+  border-color: #c1d9ff !important;
+  background: #2b456b !important;
+  color: white !important;
+}
+
+body:has(#appShell.pivnik-winter .client-screen.active)
+  :is(#notificationsModal, #profileSetupModal) .modal-sheet .primary {
+  background: #c1d9ff !important;
+  color: #050710 !important;
+}
+
+body:has(#appShell.pivnik-winter) #profileSetupBack { min-height: 44px; }
+body:has(#appShell.pivnik-winter) .lab-sheet { max-height: 92dvh; overflow-y: auto; }
+
+#appShell.pivnik-winter:has(.client-screen.active) :is(.topbar #brandTitle, .topbar .eyebrow) {
+  color: var(--winter-ink) !important;
+}
+
+#appShell.pivnik-winter:has(.client-screen.active)
+  :is(.topbar .network-badge, #refreshButton, .bottom-nav button > span),
+#appShell.pivnik-winter .client-screen.active
+  :is(.profile-shortcuts button, #currentShiftTeam, .history-tabs, .history-tabs button,
+      .service-back, .wheel-back, #openProfileSettings, .client-page-title, #leaderboardPreview > span,
+      #leaderboardPrizeNote, .spaceverse-business-page-card, .spaceverse-business-benefits > span,
+      .spaceverse-business-trial, .spaceverse-lead-card) {
+  color: var(--winter-ink) !important;
+  border-color: #ffffff25 !important;
+  background: #19273e !important;
+  box-shadow: none !important;
+}
+
+#appShell.pivnik-winter .client-screen.active
+  :is(.client-page-title, .spaceverse-business-page-card, .spaceverse-lead-card,
+      .league-summary, .league-seasons-link, .profile-history-card, #leaderboardPreview)
+  :is(p, .empty-state, label > span, .muted, small, .home-card-kicker, .spaceverse-lead-kicker,
+      .spaceverse-business-page-kicker, .spaceverse-business-section-kicker, .spaceverse-business-trial > span) {
+  color: var(--winter-soft) !important;
+}
+
+#appShell.pivnik-winter:has(.client-screen.active) .bottom-nav :is(button.active, #navQrButton) > span,
+#appShell.pivnik-winter .client-screen.active .history-tabs button.active {
+  background: #34547d !important;
+  color: white !important;
+}
+#appShell.pivnik-winter .client-screen.active .spaceverse-lead-card :is(input, select) {
+  background: #101726 !important;
+  color: #f6f7fc !important;
+  border-color: #ffffff42 !important;
+}
+#appShell.pivnik-winter .client-screen.active .spaceverse-lead-card input::placeholder { color: #b7c5dd; }
+
+#appShell.pivnik-winter .winter-home .avatar-fallback { color: white !important; }
+#appShell.pivnik-winter .winter-liters #beerProgressBar .beer-progress-segment {
+  height: 100% !important;
+  background: #566683 !important;
+}
+#appShell.pivnik-winter .winter-liters #beerProgressBar .beer-progress-segment > span {
+  background: var(--winter-ice) !important;
+}
+@media (max-height: 715px) {
+  .winter-home-screen:has(#beerLoyaltyCard:not(.gift-ready)) #beerGiftReady { display: none; }
+  .winter-scene { background: linear-gradient(#050710 83%, #eceef3 96%); }
+}
+
+#appShell.pivnik-winter .client-screen.active :is(.league-summary, .compact-card-head) > span,
+body:has(#appShell.pivnik-winter) #profileStatsModal .profile-stats-grid article > span,
+body:has(#appShell.pivnik-winter) #profileSetupModal .frame-choice-none,
+body:has(#appShell.pivnik-winter) #achievementsModal .achievement-summary > * {
+  color: #c7d7f0 !important;
+}
+body:has(#appShell.pivnik-winter) #statusesModal .status-level-head > span {
+  color: #ffd18d !important;
+}
+#appShell.pivnik-winter .client-screen.active .profile-shortcuts button small,
+body:has(#appShell.pivnik-winter) #achievementsModal .achievement-state {
+  color: #17111e !important;
+  background: #ffd18d !important;
+}
+body:has(#appShell.pivnik-winter) #statusesModal .status-rank,
+body:has(#appShell.pivnik-winter) #profileSetupModal :is(.telegram-avatar-preview, .avatar-fallback),
+#appShell.pivnik-winter .client-screen.active .profile-menu button > span {
+  color: #603f14 !important;
+}
+
+.winter-visit-dialog {
+  --winter-surface: #101726;
+  --winter-night: #050710;
+  --winter-ink: #f6f7fc;
+  --winter-soft: #c7d1df;
+  --winter-ice: #c1d9ff;
+  --winter-gold: #ffd18d;
+  --winter-line: #ffffff22;
+  --winter-font: system-ui, -apple-system, BlinkMacSystemFont, Arial, sans-serif;
+  --winter-width: 470px;
+}
+
+.winter-visit-dialog .winter-back,
+.winter-visit-dialog .winter-choose-frame {
+  background: #19273e;
+  color: var(--winter-ink);
+  border: 1px solid var(--winter-line);
+  border-radius: 12px;
+}
+.winter-visit-check[hidden], .winter-choose-frame[hidden] { display: none !important; }
+.winter-visit-dialog .winter-pickup-state:empty { display: none; }
+.winter-visit-dialog .winter-pickup-state { color: var(--winter-ice); }
+
+/* Planet light on the destination glass. */
+body:has(#appShell.pivnik-winter) #labPlaygroundDialog { --planet: #94ccff; }
+body:has(#appShell.pivnik-winter) #labShopDialog { --planet: #83ebc0; }
+body:has(#appShell.pivnik-winter) #achievementsModal { --planet: #e1bdff; }
+body:has(#appShell.pivnik-winter) #wheelRulesModal,
+#appShell.pivnik-winter .client-screen.active[data-screen="wheel"] { --planet: #ffd18d; }
+#appShell.pivnik-winter .client-screen.active[data-screen^="league"] { --planet: #ffa9cb; }
+
+body:has(#appShell.pivnik-winter .client-screen.active)
+  :is(#labPlaygroundDialog, #labShopDialog, #achievementsModal, #wheelRulesModal) > :is(.lab-sheet, .modal-sheet),
+#appShell.pivnik-winter .client-screen.active:is([data-screen="wheel"],[data-screen^="league"]) {
+  background: radial-gradient(ellipse at 75% -10%, color-mix(in srgb, var(--planet) 32%, transparent), transparent 68%), #070b17ed !important;
+  border-color: color-mix(in srgb, var(--planet) 45%, transparent) !important;
+  box-shadow: inset 0 1px 0 #ffffff35 !important;
+  color: #fff !important;
+}
+body:has(#appShell.pivnik-winter .client-screen.active)
+  :is(#labPlaygroundDialog, #labShopDialog, #achievementsModal, #wheelRulesModal) :is(.lab-sheet, .modal-sheet)
+  :is(#achievementCatalog .achievement-tile, #achievementCatalog .achievement-next, #achievementsModal .achievement-tabs button, .lab-menu button, .lab-secondary, .lab-primary),
+#appShell.pivnik-winter .client-screen.active:is([data-screen="wheel"],[data-screen^="league"])
+  :is(#leaderboardPreview > span, .client-page-title, .vip-glass-card, .wheel-history, .wheel-control-card, .wheel-rules-link, .league-prev-month, .leaderboard-row) {
+  background: linear-gradient(125deg, color-mix(in srgb,var(--planet) 14%, transparent),#ffffff04) !important;
+  border-color: color-mix(in srgb,var(--planet) 32%, transparent) !important;
+  color: #fff !important;
+}
+body:has(#appShell.pivnik-winter .client-screen.active) #achievementsModal .modal-sheet #achievementCatalog .achievement-state,
+body:has(#appShell.pivnik-winter .client-screen.active) #achievementsModal .modal-sheet .achievement-tabs button.active[data-achievement-tab] {
+  background: var(--planet) !important;
+  color: #251633 !important;
+}
+body:has(#appShell.pivnik-winter .client-screen.active) :is(#labPlaygroundDialog, #labShopDialog, #achievementsModal) :is(h2,.lab-sheet-kicker),
+#appShell.pivnik-winter .client-screen.active:is([data-screen="wheel"],[data-screen^="league"]) :is(h1,h2) {
+  color: var(--planet) !important;
+}
+
+body:has(#appShell.pivnik-winter .client-screen.active) #achievementsModal #achievementCatalog .achievement-progress i {
+  background: var(--planet) !important;
+}
+body:has(#appShell.pivnik-winter .client-screen.active) #achievementsModal #achievementCatalog .achievement-tile-icon {
+  color: var(--planet) !important;
+  background: #c493ff1c !important;
+}
+
+.winter-frame-status { display: block; margin-top: 6px; }
+.winter-frame-status:empty { display: none; }
+.winter-choose-frame:disabled { opacity: .8; }

@@ -10,11 +10,11 @@ import {
   syncUserAchievements
 } from '../achievements.js';
 
-test('Каталог содержит по 6 считаемых достижений каждой новой редкости', () => {
-  for (const rarity of ['common', 'rare', 'epic']) {
-    assert.equal(ACHIEVEMENT_CATALOG.filter((item) => item.rarity === rarity).length, 6);
+test('Каталог содержит считаемые достижения каждой новой редкости', () => {
+  for (const [rarity, count] of [['common', 11], ['rare', 12], ['epic', 11]]) {
+    assert.equal(ACHIEVEMENT_CATALOG.filter((item) => item.rarity === rarity).length, count);
   }
-  assert.equal(ACHIEVEMENT_CATALOG.filter((item) => item.rarity === 'legendary').length, 0);
+  assert.equal(ACHIEVEMENT_CATALOG.filter((item) => item.rarity === 'legendary').length, 3);
   assert.equal(
     ACHIEVEMENT_CATALOG.find((item) => item.code === 'single-check-1000')?.target,
     100_000
@@ -23,8 +23,8 @@ test('Каталог содержит по 6 считаемых достижен
     ACHIEVEMENT_CATALOG.find((item) => item.code === 'monthly-top-spender')?.rewardBeerMl,
     500
   );
-  assert.ok(ACHIEVEMENT_CATALOG.filter((item) => item.rarity === 'common').every((item) => item.rewardBonus === 10));
-  assert.ok(ACHIEVEMENT_CATALOG.filter((item) => item.rarity === 'rare').every((item) => item.rewardBonus === 20));
+  assert.ok(ACHIEVEMENT_CATALOG.filter((item) => item.rarity === 'common').every((item) => item.rewardBonus === (item.code.startsWith('quest-') ? 5 : 10)));
+  assert.ok(ACHIEVEMENT_CATALOG.filter((item) => item.rarity === 'rare').every((item) => item.rewardBonus === (item.code.startsWith('quest-') ? 10 : 20)));
   assert.ok(
     ACHIEVEMENT_CATALOG
       .filter((item) => item.rarity === 'epic' && item.code !== 'monthly-top-spender')
@@ -35,8 +35,7 @@ test('Каталог содержит по 6 считаемых достижен
     purchaseCount: 3,
     maxCheckCents: 100_000,
     paidBeerMl: 3_000,
-    redemptionCount: 1,
-    shopPurchaseCount: 1
+    redemptionCount: 1
   });
   assert.ok(evaluated.find((item) => item.code === 'single-check-1000')?.eligible);
   assert.equal(evaluated.find((item) => item.code === 'single-check-3000')?.eligible, false);
@@ -141,7 +140,7 @@ test('PostgreSQL: достижения и пинта выдаются один �
 
     const first = await syncUserAchievements(db, userId);
     const second = await syncUserAchievements(db, userId);
-    assert.equal(first.granted.length, 18);
+    assert.equal(first.granted.length, 17);
     assert.equal(second.granted.length, 0);
 
     const another = await db.query(
@@ -170,13 +169,13 @@ test('PostgreSQL: достижения и пинта выдаются один �
        WHERE user_id = $1 AND source = 'achievement'`,
       [userId]
     );
-    assert.equal(Number(grants.rows[0].count), 18);
-    assert.equal(Number(grants.rows[0].bonus), 330);
+    assert.equal(Number(grants.rows[0].count), 17);
+    assert.equal(Number(grants.rows[0].bonus), 320);
     assert.equal(Number(grants.rows[0].beer), 500);
 
     const wallet = await db.query('SELECT balance FROM wallets WHERE user_id = $1', [userId]);
     const beer = await db.query('SELECT gift_ml_balance FROM beer_loyalty WHERE user_id = $1', [userId]);
-    assert.equal(Number(wallet.rows[0].balance), 1330);
+    assert.equal(Number(wallet.rows[0].balance), 1320);
     assert.equal(Number(beer.rows[0].gift_ml_balance), 500);
 
     const ledger = await db.query(
@@ -185,19 +184,48 @@ test('PostgreSQL: достижения и пинта выдаются один �
        WHERE client_id = $1 AND mode = 'achievement'`,
       [userId]
     );
-    assert.equal(Number(ledger.rows[0].count), 18);
+    assert.equal(Number(ledger.rows[0].count), 17);
 
     const state = await getUserAchievementState(db, userId, { sync: false });
-    assert.equal(state.achievements.length, 18);
-    assert.equal(state.earned.length, 18);
-    assert.equal(state.unannounced.length, 18);
+    assert.equal(state.achievements.length, 37);
+    assert.ok(state.achievements.filter(item => item.code.startsWith('quest-')).every(item => item.progress.percent === 0));
+    assert.equal(state.earned.length, 17);
+    assert.equal(state.unannounced.length, 17);
     const monthly = state.earned.find((item) => item.code === 'monthly-top-spender');
     assert.equal(monthly.rewardBeerMl, 500);
 
     assert.equal(await acknowledgeAchievement(db, userId, monthly.grantCode), true);
     const acknowledged = await getUserAchievementState(db, userId, { sync: false });
-    assert.equal(acknowledged.unannounced.length, 17);
+    assert.equal(acknowledged.unannounced.length, 16);
+
+    await db.exec(`CREATE TABLE pivnik_visits (user_id bigint, visit_day date, PRIMARY KEY(user_id,visit_day))`);
+    await db.query("INSERT INTO pivnik_visits VALUES ($1, DATE '2026-12-14')", [userId]);
+    const partial = await getUserAchievementState(db, userId, { sync: false });
+    assert.equal(partial.achievements.find(item => item.code === 'quest-monday').progress.percent, 50);
+    await db.query("INSERT INTO pivnik_visits SELECT $1, DATE '2026-12-14' + n FROM generate_series(1,364) n WHERE n NOT BETWEEN 70 AND 78", [userId]);
+    const quests = await syncUserAchievements(db, userId);
+    assert.equal(quests.granted.length, 20);
+    assert.ok(quests.granted.every(code => code.startsWith('achievement:quest-')));
+    assert.equal((await syncUserAchievements(db, userId)).granted.length, 0);
+    const after = await db.query('SELECT balance FROM wallets WHERE user_id = $1', [userId]);
+    assert.equal(Number(after.rows[0].balance), 1320 + 540);
+    const progress = await getUserAchievementState(db, userId, { sync: false });
+    assert.equal(progress.earned.length, 37);
   } finally {
     await db.close();
   }
+});
+
+test('Quest progress uses distinct local dates, calendar boundaries and broken streaks', async () => {
+  const { visitQuestMetrics } = await import('../achievements.js');
+  const metrics = (...dates) => visitQuestMetrics(dates.map(date => Date.parse(date)/86400000));
+  const two = metrics('2027-01-02','2027-01-03','2027-01-02');
+  assert.equal(two['quest-pairs'],1);
+  assert.equal(two['quest-weekend'],1);
+  assert.equal(two['quest-week'],2);
+  assert.equal(metrics('2028-02-29','2028-03-01')['quest-border'],1);
+  assert.equal(metrics('2026-12-28','2027-01-04','2027-01-18')['quest-cycle'],2);
+  assert.equal(metrics('2026-12-28','2027-01-04','2027-01-18')['quest-orbit'],2);
+  assert.equal(metrics('2027-01-01','2027-01-08')['quest-gap'],undefined);
+  assert.equal(metrics('2027-01-01','2027-01-09')['quest-gap'],1);
 });
