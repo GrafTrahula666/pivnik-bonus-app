@@ -1,7 +1,7 @@
 import { useEffect,useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  Coins,Gift,Megaphone,MoreHorizontal,Search,ShieldCheck,
+  Coins,Gift,Megaphone,MoreHorizontal,MoveHorizontal,Search,ShieldCheck,
   SlidersHorizontal,Trophy,X,
 } from 'lucide-react'
 import type { AdminSession,ApiVenue } from '../api'
@@ -83,7 +83,9 @@ export function ProductionCRM({venue,session,onBroadcast}:{venue:ApiVenue;sessio
     {segment&&<div className="segment-note"><SourceNote>{SEGMENTS.find(([k])=>k===segment)?.[2]}.</SourceNote>{onBroadcast&&segment!=='active'&&<button className="btn secondary" onClick={()=>onBroadcast(segment)}><Megaphone/>Написать этим гостям</button>}</div>}
     {error&&<ErrorCard error={error} onRetry={reload}/>}
     {loading&&!data&&<LoadingCard/>}
-    {data&&<div className={loading?'table-card card loading-dim':'table-card card'}><div className="table-scroll"><table>
+    {data&&<div className={loading?'table-card card loading-dim':'table-card card'}>
+      <div className="table-swipe"><MoveHorizontal size={16}/>Листайте таблицу вбок</div>
+      <div className="table-scroll"><table>
       <thead><tr><SortTh label="Клиент" column="name" sort={sort} direction={direction} onSort={changeSort} initialDirection="asc"/><SortTh label="Баланс" column="balance" sort={sort} direction={direction} onSort={changeSort}/><th>Кэшбэк</th><th>Уровень</th><SortTh label="Операции" column="operations" sort={sort} direction={direction} onSort={changeSort}/><SortTh label="Сумма покупок" column="spend" sort={sort} direction={direction} onSort={changeSort}/><SortTh label="Средний чек" column="averageCheck" sort={sort} direction={direction} onSort={changeSort}/><SortTh label="Последняя активность" column="lastActivity" sort={sort} direction={direction} onSort={changeSort}/><SortTh label="Сегмент" column="segment" sort={sort} direction={direction} onSort={changeSort} initialDirection="asc"/><SortTh label="Канал" column="channel" sort={sort} direction={direction} onSort={changeSort} initialDirection="asc"/><SortTh label="Статус" column="status" sort={sort} direction={direction} onSort={changeSort} initialDirection="asc"/><th/></tr></thead>
       <tbody>{data.rows.map(c=><tr key={c.id} tabIndex={0} onKeyDown={event=>{if(event.key==='Enter')setSelected(c.id)}} onClick={()=>setSelected(c.id)}>
         <td><div className="person"><div className="avatar">{c.name.split(' ').map(x=>x[0]).slice(0,2).join('')}</div><div><b>{c.name||'Без имени'}</b><span>{c.username?`@${c.username}`:`ID ${c.id}`}</span></div></div></td>

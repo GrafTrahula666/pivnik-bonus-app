@@ -374,8 +374,14 @@ tr[tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: -
 .empty h3, .error-state h3 { font-size: 17px }
 .empty p, .error-state p, .phase-loading b, .chart-empty span, .chart-empty b, .data-quality-list small, .data-quality-list span, .data-quality-list b { color: #bcbdd6; font-size: 13px; line-height: 1.55 }
 .data-quality-list>div { background: var(--surface-2) }
+.customer-filters button[aria-pressed=true] { border-color: #9c8bff; background: #43366b; color: white }
+.table-swipe { display: none }
 @media (max-width: 620px) {
   .overview-links a { flex: 1; text-align: center; padding-inline: 8px }
   .live-source-pill, .write-live-pill, .read-only-button { font-size: 10px; letter-spacing: .02em }
   .toolbar-filters>select { flex: 1 }
+  .customer-filters { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 5fr); overflow: visible }
+  .customer-filters select { width: 100%; padding-inline: 8px; min-height: 42px }
+  .customer-filters button { grid-column: 1/-1 }
+  .table-swipe { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; padding: 10px 15px }
 }
