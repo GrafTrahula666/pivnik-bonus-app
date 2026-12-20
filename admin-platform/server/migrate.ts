@@ -11,13 +11,15 @@ const migrationDir=path.resolve(path.dirname(__filename),'..','admin-migrations'
 async function main(){
   validateRuntimeConfig()
   if(!config.allowMigrations)throw new Error('Admin migrations disabled. Set ADMIN_ALLOW_MIGRATIONS=true only after review.')
+  const venueOnly=process.argv.includes('--venue-access-only')
+  if(venueOnly&&(!config.enableVenueAccess||!config.enableWrites))throw new Error('Venue access is not enabled.')
   const preflight=await pool.query<{bars:boolean}>(`SELECT to_regclass('public.bars') IS NOT NULL AS bars`)
   if(!preflight.rows[0]?.bars)throw new Error('Preflight failed: public.bars missing. Refusing to guess production schema.')
   await pool.query(`CREATE TABLE IF NOT EXISTS admin_schema_migrations(code TEXT PRIMARY KEY,checksum TEXT NOT NULL,applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`)
   const client=await pool.connect()
   try{
     await client.query(`SELECT pg_advisory_lock(hashtext('codex-admin-migrations-v1'))`)
-    const files=(await fs.readdir(migrationDir)).filter(x=>/^\d+_.+\.sql$/i.test(x)).sort()
+    const files=venueOnly ? ['027_venue_contracts.sql'] : (await fs.readdir(migrationDir)).filter(x=>/^\d+_.+\.sql$/i.test(x)).sort()
     for(const file of files){
       const sql=await fs.readFile(path.join(migrationDir,file),'utf8')
       const checksum=crypto.createHash('sha256').update(sql).digest('hex')

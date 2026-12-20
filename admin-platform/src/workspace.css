@@ -184,6 +184,18 @@ select option { color: var(--text); background: #17172d }
 .quick-row, .setting-row, .rank-row, .activity-row, .level-row { border-color: var(--border-soft) }
 .quick-row b, .setting-row b, .rank-row b, .activity-row b { color: #f0efff; font-size: 13px }
 .quick-row:hover, .platform-venue-row:hover { background: #b1a6ff0b }
+.platform-summary.platform-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)) }
+.platform-owner, .platform-location { display: flex; gap: 12px; align-items: center; justify-content: space-between; border-top: 1px solid var(--border-soft); padding: 14px 0; overflow-wrap: anywhere }
+.platform-owner b { font-size: 15px }
+.platform-contacts, .platform-owner-venues { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 6px }
+.platform-contacts a, .identity-list a { color: var(--accent); font-size: 13px; overflow-wrap: anywhere; text-underline-offset: 3px }
+.platform-owner-venues .btn { white-space: normal; height: auto; min-height: 36px }
+.platform-location .platform-venue-row { border: 0; min-width: 0 }
+.platform-location .btn { flex: none }
+@media (max-width: 680px) {
+  .platform-summary.platform-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .platform-owner { flex-direction: column; align-items: flex-start }
+}
 .setting-row span, .source-note, .safety-note, .safety-note svg, .info-banner, .mini-insight small,
 .rank-row span, .activity-row span, .platform-venue-row span small, .timeline-row span, .timeline-row p,
 .detail span, .person span, .drawer-sub, .metric-definition-list p, .metric-definition-list span,

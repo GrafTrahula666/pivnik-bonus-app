@@ -22,6 +22,7 @@ process.env.ADMIN_ENABLE_ONBOARDING_PROVISIONING='true'
 process.env.ADMIN_ONBOARDING_SECRET_ACTIVE_KEY_ID='e2e-v1'
 process.env.ADMIN_ONBOARDING_SECRET_KEYRING=JSON.stringify({'e2e-v1':Buffer.alloc(32,9).toString('base64')})
 process.env.ADMIN_ENABLE_ONBOARDING_INVITATIONS=process.env.SPACEVERSE_E2E_INVITATIONS==='true'?'true':'false'
+process.env.ADMIN_ENABLE_VENUE_ACCESS=process.env.ADMIN_ENABLE_ONBOARDING_INVITATIONS
 process.env.ADMIN_ENABLE_ONBOARDING_WORKFLOW=process.env.SPACEVERSE_E2E_WORKFLOW==='true'?'true':'false'
 process.env.ADMIN_ENABLE_ONBOARDING_POS_PROXY=process.env.SPACEVERSE_E2E_POS_PROXY==='true'?'true':'false'
 // Test-process-only capability. Never enabled without explicit Playwright opt-in.
@@ -48,9 +49,16 @@ globalThis.fetch=(async(input:RequestInfo|URL,init?:RequestInit)=>{
   return nativeFetch(input,init)
 }) as typeof fetch
 
-const {onboardingFixture}=await import('../../server/tests/onboarding-fixture.js')
+const {onboardingFixture,platformContactsFixture}=await import('../../server/tests/onboarding-fixture.js')
 const db=await onboardingFixture()
-await db.exec(`CREATE TABLE users(id BIGINT PRIMARY KEY,role TEXT,merged_into_user_id BIGINT,deleted_at TIMESTAMPTZ);
+if(process.env.ADMIN_ENABLE_VENUE_ACCESS==='true')await db.exec(`
+  INSERT INTO venues(company_id,code,name) VALUES(1,'neighbor','Соседняя точка');
+  CREATE TABLE promotions(id BIGSERIAL PRIMARY KEY,code TEXT,title TEXT,description TEXT,badge TEXT,
+    image_src TEXT,active BOOLEAN,sort_order INT,updated_at TIMESTAMPTZ DEFAULT NOW());
+  INSERT INTO promotions(title,active) VALUES('Тестовая акция бара',true);
+`)
+if(process.env.ADMIN_ENABLE_VENUE_ACCESS==='true')await platformContactsFixture(db)
+else await db.exec(`CREATE TABLE users(id BIGINT PRIMARY KEY,role TEXT,merged_into_user_id BIGINT,deleted_at TIMESTAMPTZ);
   CREATE TABLE bar_customers(bar_id BIGINT,user_id BIGINT,status TEXT);`)
 const query=async(text:string,params?:unknown[])=>{
   const result=await db.query(text,params)

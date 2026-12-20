@@ -32,6 +32,7 @@ const sections: [string, Link[]][] = [
     ['intake','Приход пива',PackagePlus,'Оформить поступление на склад'],
   ]],
   ['Управление', [
+    ['brand','Оформление',Store,'Настроить оформление, контакты, реквизиты и правила заведения'],
     ['settings','Настройки',Settings,'Открыть параметры заведения и аккаунта'],
     ['audit','Журнал',ClipboardList,'Проверить, кто и что изменил'],
   ]],
@@ -116,13 +117,15 @@ function Guide({links, onPage}: {links: Link[]; onPage: (page: Page) => void}) {
 }
 
 interface NavigationProps {
+  venueOwner?: boolean
   page: Page; role: AdminRole; mode: AppMode; open: boolean; onClose: () => void; onPage: (p: Page) => void
   restricted?: boolean; setupOnly?: boolean; spaceverse?: boolean; intakeEnabled?: boolean; inventoryEnabled?: boolean; directorMarketing?: boolean
 }
 
-export function PhaseCSidebar({page, role, mode, open, onClose, onPage, restricted, setupOnly, spaceverse, intakeEnabled, inventoryEnabled, directorMarketing}: NavigationProps) {
+export function PhaseCSidebar({page, role, mode, open, onClose, onPage, restricted, setupOnly, spaceverse, intakeEnabled, inventoryEnabled, directorMarketing, venueOwner}: NavigationProps) {
   function visible([id]: Link) {
     if (networkPages.has(id)) return role === 'SUPER_ADMIN'
+    if (id === 'brand') return Boolean(venueOwner)
     if (spaceverse && ['wheel','achievements','broadcast','brand'].includes(id) && !(id === 'broadcast' && directorMarketing)) return false
     if (id === 'inventory' && !(mode === 'production' && inventoryEnabled)) return false
     if (id === 'intake' && !(spaceverse && mode === 'production' && intakeEnabled)) return false
@@ -212,7 +215,7 @@ export function PhaseCTopbar({
         <select className="tenant-select" aria-label="Заведение" value={venueId} onChange={e=>onVenue(e.target.value)} disabled={mode==='demo'||!venues.length}>
           {mode==='demo'?<option value="demo-pivnik">Демо · Заведение</option>:<>
             {!venues.length && <option value="">Нет заведений</option>}
-            {role==='VENUE_ADMIN'&&venues.length>1&&<option value="__all__">ВСЕ ЗАВЕДЕНИЯ · {venues[0]?.companyName}</option>}
+            {role==='VENUE_ADMIN'&&venues.length>1&&<option value="__all__">ВСЕ ЗАВЕДЕНИЯ{venues.every(v=>v.companyId===venues[0]?.companyId)&&' · '+venues[0]?.companyName}</option>}
             {venues.map(v=><option key={v.id} value={v.id}>{v.companyName} · {v.name}</option>)}
           </>}
         </select>{mode!=='demo' && <ChevronDown size={15}/>}

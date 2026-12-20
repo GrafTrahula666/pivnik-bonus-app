@@ -24,6 +24,7 @@ export const config = {
   trustProxy: bool('ADMIN_TRUST_PROXY', true),
   allowMigrations: bool('ADMIN_ALLOW_MIGRATIONS', false),
   enableWrites: bool('ADMIN_ENABLE_WRITES', false),
+  enableVenueAccess: bool('ADMIN_ENABLE_VENUE_ACCESS', false),
   readonlyDirectorId: String(process.env.ADMIN_READONLY_DIRECTOR_ID || '').trim(),
   readonlyDirectorVenueId: String(process.env.ADMIN_READONLY_DIRECTOR_VENUE_ID || '').trim(),
   enableOnboardingDrafts: bool('ADMIN_ENABLE_ONBOARDING_DRAFTS', false),

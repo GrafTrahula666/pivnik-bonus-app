@@ -33,10 +33,22 @@ const SEGMENTS:Array<[Segment,string,string]>=[
 const segmentLabel=(s?:Segment)=>SEGMENTS.find(([k])=>k===s)?.[1]||'—'
 interface ListResponse {total:number;rows:Client[]}
 interface DetailResponse extends Client {
+  phone?:string
   maxCheck:number|null;firstActivityAt:string|null;paidMlTotal:number;giftMlBalance:number;
-  identities:Array<{provider:string;provider_user_id:string;provider_username:string|null}>
+  identities:Array<{provider:string;provider_user_id:string;provider_username:string|null;profile_url?:string|null}>
   timeline:Array<{id:string;mode:string;status:string;occurred_at:string;checkAmount:number;cashPaid:number;bonusEarned:number;bonusSpent:number;reason?:string|null}>
   achievements:Array<Record<string,unknown>>;wheelHistory:Array<Record<string,unknown>>;shopPurchases:Array<Record<string,unknown>>
+}
+function ContactProfile({identity}:{identity:DetailResponse['identities'][number]}){
+  const {provider,provider_user_id:id,provider_username,profile_url}=identity
+  const name=provider_username?.replace(/^@/,'')
+  const vk=provider==='vk'
+  const profile=vk?/^https:\/\/vk\.com\/([a-z0-9_][a-z0-9_.-]{2,63})\/?$/i:/^https:\/\/t\.me\/([a-z0-9_]{4,32})\/?$/i
+  const handle=vk&&/^\d+$/.test(id)?'id'+id:name||profile_url?.match(profile)?.[1]
+  const url=(vk?'https://vk.com/':'https://t.me/')+handle
+  return <div><PlatformTag value={vk?'VK':'TG'}/>
+    {handle&&profile.test(url)?<a href={url} target="_blank" rel="noreferrer">{name?'@'+name:handle}</a>:<b>{name||'ID '+id}</b>}
+    <span>{id}</span></div>
 }
 interface AchievementConfigResponse {items:Array<{code:string;title:string}>}
 const CLIENT_PAGE_SIZE=100
@@ -142,7 +154,10 @@ function CustomerDrawer({venue,session,userId,onClose,onChanged}:{venue:ApiVenue
         </div>
         <SourceNote>Баланс показывает фактическое количество бонусов клиента. Персональные подарки сохраняются на счёте, но не искажают бизнес-KPI обзора.</SourceNote>
         <h3 className="section-title">Каналы и профили</h3>
-        <div className="identity-list">{client.identities.map(i=><div key={`${i.provider}:${i.provider_user_id}`}><PlatformTag value={i.provider==='vk'?'VK':'TG'}/><b>{i.provider_username?`@${i.provider_username}`:i.provider_user_id}</b><span>{i.provider_user_id}</span></div>)}</div>
+        <div className="identity-list">
+          {client.identities.map(i=><ContactProfile key={`${i.provider}:${i.provider_user_id}`} identity={i}/>)}
+          {client.phone&&/^\+?[\d ().-]{7,24}$/.test(client.phone)&&<div><b>Телефон</b><a href={'tel:'+client.phone.replace(/[ ().-]/g,'')}>{client.phone}</a></div>}
+        </div>
         {linked&&venue.accessKind!=='trusted'&&<GuestRewardsPanel venue={venue} session={session} userId={userId} onChanged={refresh}/>}
         <h3 className="section-title">Лояльность</h3>
         <div className="progress-card"><div><LevelBadge level={client.level}/><b>{client.cashbackPercent}% кэшбэк</b></div><span>{linked?'Уровень и процент начисления считаются приложением по сумме покупок.':'Индивидуальные условия клиента сохраняются отдельно от общих настроек заведения.'}</span></div>

@@ -14,6 +14,16 @@ Primary modules:
 
 ## Tenant model
 
+### Operational CRM access (migration 027)
+
+One personal `VENUE_ADMIN` account can own multiple venues, including venues in different companies. Each accepted invitation grants access to one venue through its own service contract. New venues require explicit approval. The API checks the contract and grant on every venue request.
+
+To add another active venue, the platform administrator selects the existing owner under **Платформа → Доступ к CRM → Получатель доступа**. The owner signs in with the same account and confirms the one-time invitation with a separate code. Matching an email alone never grants access. No company-wide membership is created.
+
+Expiry, renewal and revocation apply to the selected venue. Revoking the last available grant closes the owner's sessions. Other active venues remain available through the venue selector.
+
+### Phase A demo
+
 MVP roles:
 - `SUPER_ADMIN`
 - `VENUE_ADMIN`

@@ -63,6 +63,224 @@ describe('invitations: signed Admin sessions, actual HTTP router and canonical S
   })
   afterAll(async()=>{if(server)await new Promise<void>(resolve=>server.close(()=>resolve()));await state.db?.close()})
 
+  describe('operational venue access',()=>{
+    const access='/api/admin/venue-access'
+    const target='/api/admin/venues/1'
+    const today=new Date(Date.now()+3*3600_000).toISOString().slice(0,10)+'T00:00'
+    const input={companyId:'1',venueId:'1',email:'buyer@fixture.invalid',startsAt:today,dataConfirmed:true}
+    beforeAll(async()=>{
+      config.enableVenueAccess=true
+      await state.db!.exec(`INSERT INTO venues(company_id,code,name) VALUES(1,'neighbor','Соседняя');
+        CREATE TABLE promotions(id BIGSERIAL PRIMARY KEY,code TEXT,title TEXT,description TEXT,badge TEXT,
+          image_src TEXT,active BOOLEAN,sort_order INT,updated_at TIMESTAMPTZ DEFAULT NOW());
+        INSERT INTO promotions(title) VALUES('Акция бара')`)
+      const {platformContactsFixture}=await import('./onboarding-fixture.js')
+      await platformContactsFixture(state.db!)
+    })
+    afterAll(()=>{config.enableVenueAccess=false})
+    async function issue(body:unknown){
+      const response=await request('root','POST',access,body)
+      expect(response.status).toBe(200)
+      const data=await response.json()
+      return {...data,token:data.linkPath.split('=')[1]}
+    }
+    async function accept(link:{token:string;verificationCode:string},email:string,contacts:Record<string,string>={}){
+      const accepted=await request(null,'POST',base+'/accept',{email,displayName:'Владелец',password,token:link.token,verificationCode:link.verificationCode,...contacts})
+      expect(accepted.status).toBe(200)
+      const result=await accepted.json()
+      expect(result.admin).toMatchObject({role:'VENUE_ADMIN',venueOwner:true})
+      sessions.set(email,{cookie:accepted.headers.get('set-cookie')!.split(';')[0]!,csrf:result.csrfToken})
+      return result.admin.id
+    }
+
+    it('only reports a healthy deployment when the enabled venue schema is available',async()=>{
+      await state.db!.exec('BEGIN; ALTER TABLE admin_venue_invitations RENAME TO missing_invitations')
+      try{
+        expect((await request(null,'GET','/api/admin/health')).status).toBe(503)
+      }finally{await state.db!.exec('ROLLBACK')}
+      expect((await request(null,'GET','/api/admin/health')).status).toBe(200)
+    })
+
+    it('requires platform authority, CSRF, a verified transfer and a new recipient, including collisions after issue',async()=>{
+      const snapshot=async()=> (await state.db!.query('SELECT id,email,role,password_hash FROM admin_accounts ORDER BY id')).rows
+      const before=await snapshot()
+      expect((await request('owner','POST',access,input)).status).toBe(403)
+      expect((await request('root','POST',access,input,false)).status).toBe(403)
+      expect((await request('root','POST',access,{...input,companyId:'10'})).status).toBe(404)
+      expect((await request('root','POST',access,{...input,role:'SUPER_ADMIN'})).status).toBe(400)
+      expect((await request('root','POST',access,{...input,dataConfirmed:false})).status).toBe(400)
+      expect((await request('root','POST',access,{...input,email:' ROOT@fixture.invalid '})).status).toBe(409)
+      expect(await snapshot()).toEqual(before)
+      const email='conflict@fixture.invalid'
+      const link=await issue({...input,companyId:'20',venueId:'4',email})
+      await state.db!.query("INSERT INTO admin_accounts(email,display_name,role,password_hash) VALUES($1,'Другой','VENUE_ADMIN','same')",[email])
+      const existing=await snapshot()
+      expect((await request(null,'POST',base+'/accept',{token:link.token,verificationCode:link.verificationCode,email,password,displayName:'Новое'})).status).toBe(409)
+      expect(await snapshot()).toEqual(existing)
+      await state.db!.query("UPDATE admin_venue_invitations SET expires_at=NOW()-INTERVAL '1 second' WHERE id=$1",[link.id])
+      expect((await request(null,'POST',base+'/accept',{token:link.token,verificationCode:link.verificationCode,email,password,displayName:'Имя'})).status).toBe(410)
+    })
+
+    it('separates acceptance from activation, limits existing company accounts and isolates the guest application',async()=>{
+      const email='north@fixture.invalid'
+      const startsAt=new Date(Date.now()+86400000*2).toISOString().slice(0,10)+'T12:30'
+      const link=await issue({...input,companyId:'10',venueId:'2',startsAt,email})
+      expect(link.contract.startsAt).toBe(new Date(startsAt+'+03:00').toISOString())
+      expect((await state.db!.query("SELECT 1 FROM admin_venue_contracts WHERE id=$1 AND ends_at=starts_at+INTERVAL '1 year'",[link.contract.id])).rows).toHaveLength(1)
+      await accept(link,email)
+      const settings='/api/admin/venues/2/branding/manage'
+      for(const actor of [email,'owner','trusted'])expect((await request(actor,'GET',settings)).status).toBe(404)
+      expect((await request('owner','GET','/api/admin/venues/3/branding/manage')).status).toBe(200)
+      expect((await request('root','GET',settings)).status).toBe(200)
+      await state.db!.query("UPDATE admin_venue_contracts SET starts_at=NOW() WHERE id=$1",[link.contract.id])
+      for(const actor of [email,'owner'])expect((await request(actor,'GET',settings)).status).toBe(200)
+      expect((await request('trusted','GET',settings)).status).toBe(403)
+      for(const path of ['app/design','app/promotions','broadcast']){
+        expect((await request(email,'GET','/api/admin/venues/2/'+path)).status).toBe(403)
+      }
+      const pending=await issue({companyId:'10',venueId:'2',contractId:link.contract.id,email:'pending@fixture.invalid',dataConfirmed:true})
+      expect((await request('root','POST',access+'/'+pending.id+'/revoke-invitation',{})).status).toBe(200)
+      expect((await request(null,'POST',base+'/preview',{token:pending.token})).status).toBe(410)
+      expect((await request('root','POST',access+'/'+link.contract.id+'/revoke',{})).status).toBe(200)
+      expect((await request('owner','GET',settings)).status).toBe(404)
+      expect((await request('owner','GET','/api/admin/venues/3/branding/manage')).status).toBe(200)
+    })
+
+    it('adds a second venue to the signed-in owner without replacing credentials or coupling the two contracts',async()=>{
+      const email='two-bars@fixture.invalid', stranger='other-buyer@fixture.invalid'
+      const bars=await state.db!.query<{id:string}>(`INSERT INTO venues(company_id,code,name) VALUES
+        (10,'first-bar','Первый бар'),(20,'second-bar','Второй бар') RETURNING id::text`)
+      const first=bars.rows[0]!.id,second=bars.rows[1]!.id
+      const firstLink=await issue({...input,companyId:'10',venueId:first,email})
+      const recipientAdminId=await accept(firstLink,email,{phone:'+7 (000) 000-00-02',telegram:'@fixture_owner',vk:'fixture_vk'})
+      await accept(await issue({companyId:'10',venueId:first,contractId:firstLink.contract.id,email:stranger,dataConfirmed:true}),stranger)
+      const profile=async()=> (await state.db!.query('SELECT id,email,display_name,role,password_hash FROM admin_accounts WHERE email=$1',[email])).rows
+      const original=await profile()
+      const grant={...input,companyId:'20',venueId:second,email,recipientAdminId}
+      const list=async()=> (await (await request(email,'GET','/api/admin/venues')).json()).venues.map((v:{id:string})=>v.id)
+      const path=(venueId:string)=>'/api/admin/venues/'+venueId+'/branding/manage'
+      const owners=(await (await request('root','GET',access)).json()).owners
+      expect(owners).toContainEqual(expect.objectContaining({id:recipientAdminId,email}))
+      expect(owners.map((o:{email:string})=>o.email)).not.toContain('root@fixture.invalid')
+      expect((await request('root','POST',access,{...grant,recipientAdminId:undefined})).status).toBe(409)
+      expect((await request('root','POST',access,{...grant,email:stranger})).status).toBe(403)
+      expect((await request('root','POST',access,{...grant,recipientAdminId:'1',email:'root@fixture.invalid'})).status).toBe(403)
+      const link=await issue(grant)
+      const claim={token:link.token,verificationCode:link.verificationCode}
+      const preview=await (await request(null,'POST',base+'/preview',{token:link.token})).json()
+      expect(preview.invitation.requiresLogin).toBe(true)
+      expect(JSON.stringify(preview)).not.toContain(email)
+      expect((await request(null,'POST',base+'/accept',{...claim,email,displayName:'Другой',password})).status).toBe(401)
+      expect((await request(stranger,'POST',base+'/accept',claim)).status).toBe(403)
+      expect((await request(email,'POST',base+'/accept',claim,false)).status).toBe(403)
+      expect((await request(email,'POST',base+'/accept',{...claim,verificationCode:'invalid'})).status).toBe(403)
+      expect((await request(email,'POST',base+'/accept',{...claim,password:'replacement-password'})).status).toBe(400)
+      expect(await list()).toEqual([first])
+      expect((await request(email,'GET',path(second))).status).toBe(404)
+      expect((await request(email,'POST',base+'/accept',claim)).status).toBe(200)
+      expect((await request(email,'POST',base+'/accept',claim)).status).toBe(410)
+      expect(await profile()).toEqual(original)
+      expect((await request('root','POST',access,{...grant,startsAt:undefined,contractId:link.contract.id})).status).toBe(409)
+      expect((await list()).sort()).toEqual([first,second].sort())
+      const summary=await (await request('root','GET','/api/admin/platform')).json()
+      expect(summary.owners.filter((owner:{id:string})=>owner.id===recipientAdminId)).toEqual([
+        expect.objectContaining({email,phone:'+70000000002',telegram:'fixture_owner',vk:'fixture_vk',venueIds:expect.arrayContaining([first,second])})])
+      expect(JSON.stringify(summary)).not.toContain('fixture_guest')
+      expect(summary.totalGuests).toBe(2)
+      const guest=await (await request('root','GET',target+'/clients/101')).json()
+      expect(guest).toMatchObject({phone:'+70000000001',identities:[{provider:'telegram',provider_username:'fixture_guest'},{provider:'vk',provider_user_id:'201'}]})
+      expect((await request('root','GET',target+'/clients/102')).status).toBe(404)
+      expect((await request(email,'GET',target+'/clients/101')).status).toBe(404)
+      for(const id of [first,second])expect((await request(email,'PUT',path(id),{phone:id})).status).toBe(200)
+      for(const id of [first,second])expect(await (await request(email,'GET',path(id))).json()).toMatchObject({phone:id})
+      expect((await request(stranger,'GET',path(second))).status).toBe(404)
+      expect((await request(email,'GET',path('3'))).status).toBe(404)
+      expect((await request(email,'GET','/api/admin/platform')).status).toBe(403)
+      await state.db!.query("UPDATE admin_venue_contracts SET starts_at=NOW()-INTERVAL '1 year', ends_at=NOW() WHERE id=$1",[link.contract.id])
+      expect(await list()).toEqual([first])
+      expect((await request(email,'PUT',path(second),{phone:first})).status).toBe(404)
+      const endsAt=new Date(Date.now()+86400000*366).toISOString().slice(0,16)
+      expect((await request('root','POST',access+'/'+link.contract.id+'/renew',{endsAt})).status).toBe(200)
+      expect(await (await request(email,'GET',path(second))).json()).toMatchObject({phone:second})
+      expect((await request('root','POST',access+'/'+link.id+'/revoke-invitation',{})).status).toBe(200)
+      expect(await list()).toEqual([first])
+      const reissue=await issue({...grant,startsAt:undefined,contractId:link.contract.id})
+      expect((await request(email,'POST',base+'/accept',{token:reissue.token,verificationCode:reissue.verificationCode})).status).toBe(200)
+      expect((await request('root','POST',access+'/'+link.contract.id+'/revoke',{})).status).toBe(200)
+      expect(await list()).toEqual([first])
+      expect((await request(email,'GET',path(second))).status).toBe(404)
+      expect((await request('root','POST',access+'/'+firstLink.contract.id+'/revoke',{})).status).toBe(200)
+      expect((await request(email,'GET',path(first))).status).toBe(401)
+    })
+
+    it('redeems once, restricts the live CRM to the sold venue and enforces term, renewal and both revocations',async()=>{
+      const link=await issue(input)
+      const buyer=input.email
+      const claim={token:link.token,verificationCode:link.verificationCode,email:buyer,password,displayName:'Владелец'}
+      const preview=await request(null,'POST',base+'/preview',{token:link.token})
+      expect(preview.status).toBe(200)
+      const info=await preview.json()
+      expect(info.invitation).toMatchObject({companyName:'ПИВНИК',venueName:'ПИВНИК',role:'owner'})
+      expect(JSON.stringify(info)).not.toContain(buyer)
+      expect((await request('root','POST',base+'/accept',claim)).status).toBe(403)
+      expect((await request(null,'POST',base+'/accept',{...claim,role:'SUPER_ADMIN'})).status).toBe(400)
+      expect((await request(null,'POST',base+'/accept',{...claim,email:'other@fixture.invalid'})).status).toBe(403)
+      expect((await request(null,'POST',base+'/accept',{...claim,verificationCode:'wrong'})).status).toBe(403)
+      const account=await accept(link,buyer.toUpperCase())
+      sessions.set(buyer,sessions.get(buyer.toUpperCase())!)
+      expect((await request(null,'POST',base+'/accept',claim)).status).toBe(410)
+      expect((await request(null,'POST',base+'/preview',{token:link.token})).status).toBe(410)
+      expect((await state.db!.query('SELECT 1 FROM admin_company_access WHERE admin_id=$1 UNION ALL SELECT 1 FROM admin_onboarding_access WHERE admin_id=$1',[account])).rows).toEqual([])
+      const other='second@fixture.invalid'
+      const otherLink=await issue({companyId:'1',venueId:'1',contractId:link.contract.id,email:other,dataConfirmed:true})
+      await accept(otherLink,other)
+      await state.db!.exec(`INSERT INTO venues(company_id,code,name) VALUES(1,'later','Будущая');
+        UPDATE admin_venue_invitations SET expires_at=NOW()-INTERVAL '1 second' WHERE accepted_at IS NOT NULL`)
+      const list=async(who:string)=>(await (await request(who,'GET','/api/admin/venues')).json()).venues
+      expect(await list(buyer)).toEqual([expect.objectContaining({id:'1',accessKind:'owner'})])
+      const all=await list('root')
+      for(const venue of all.filter((v:{id:string})=>v.id!=='1')){
+        for(const method of ['GET','PUT'])expect((await request(buyer,method,'/api/admin/venues/'+venue.id+'/branding/manage')).status).toBe(404)
+      }
+      for(const path of ['audit','platform','developer','onboarding/venues','onboarding/invitations','venue-access']){
+        expect((await request(buyer,'GET','/api/admin/'+path)).status).toBe(403)
+      }
+      expect((await request(buyer,'POST',access+'/'+link.contract.id+'/renew',{})).status).toBe(403)
+      expect((await request(buyer,'GET',target+'/app/promotions')).status).toBe(200)
+      const guest=await request(buyer,'GET',target+'/clients/101')
+      expect(guest.status).toBe(200)
+      expect(await guest.json()).not.toHaveProperty('phone')
+      const branding={legalName:'ООО Север',taxId:'0123456789',rules:'Только в этом баре'}
+      const saved=await request(buyer,'PUT',target+'/branding/manage',{branding,phone:'000'})
+      expect(await saved.json()).toMatchObject({branding,phone:'000'})
+      expect(await (await request('root','GET','/api/admin/venues/2/branding/manage')).json()).toMatchObject({branding:{},phone:null})
+      const contracts=await (await request('root','GET',access)).json()
+      expect(JSON.stringify(contracts)).not.toContain(link.token)
+      expect(contracts.invitations.filter((i:{contractId:string})=>i.contractId===link.contract.id)).toHaveLength(2)
+      await state.db!.query(`UPDATE admin_venue_contracts SET starts_at=NOW()-INTERVAL '1 year',ends_at=NOW() WHERE id=$1`,[link.contract.id])
+      for(const who of [buyer,other]){
+        expect(await list(who)).toEqual([])
+        expect((await request(who,'GET',target+'/app/promotions')).status).toBe(404)
+        expect((await request(who,'PUT',target+'/branding/manage',{branding:{}})).status).toBe(404)
+      }
+      expect((await request('root','GET',target+'/app/promotions')).status).toBe(200)
+      const path=access+'/'+link.contract.id
+      expect((await request('root','POST',path+'/renew',{endsAt:today})).status).toBe(400)
+      expect((await request('root','POST',path+'/renew',{endsAt:new Date(Date.now()+86400000*366).toISOString().slice(0,16)})).status).toBe(200)
+      for(const who of [buyer,other])expect((await request(who,'GET',target+'/app/promotions')).status).toBe(200)
+      expect((await request('root','POST',access+'/'+link.id+'/revoke-invitation',{})).status).toBe(200)
+      expect((await request(buyer,'GET',target+'/app/promotions')).status).toBe(401)
+      expect((await request(other,'GET',target+'/app/promotions')).status).toBe(200)
+      expect((await request('root','POST',path+'/revoke',{})).status).toBe(200)
+      expect((await request(other,'GET',target+'/app/promotions')).status).toBe(401)
+      expect((await request('root','GET',target+'/app/promotions')).status).toBe(200)
+      const log=(await state.db!.query("SELECT * FROM admin_audit_log WHERE action LIKE 'venue.%'")).rows
+      expect(log.map(entry=>entry.action)).toEqual(expect.arrayContaining(['venue.invite_accept','venue.contract_renew','venue.invite_revoke','venue.contract_revoke']))
+      expect(JSON.stringify(log)).not.toContain(link.token)
+      expect(JSON.stringify(log)).not.toContain(link.verificationCode)
+    })
+  })
+
   it('manual migration is additive and repeatable without touching PIVNIK rows',async()=>{
     const before=await state.db!.query('SELECT * FROM wallets UNION ALL SELECT id,amount FROM transactions')
     const sql=await fs.readFile(new URL('../../admin-migrations/011_onboarding_invitation_access.sql',import.meta.url),'utf8')

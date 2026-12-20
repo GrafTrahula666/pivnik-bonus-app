@@ -4,7 +4,7 @@ import type { AdminPrincipal, VenueScope } from './types.js'
 
 export interface AuditInput {
   admin: AdminPrincipal
-  scope?: VenueScope | null
+  scope?: VenueScope | Pick<VenueScope, 'companyId' | 'id'> | null
   action: string
   entityType: string
   entityId?: string | null

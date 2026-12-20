@@ -706,7 +706,7 @@ export async function getClients(scope: VenueScope, url: URL) {
   }
 }
 
-export async function getClientDetail(scope: VenueScope, rawUserId: string) {
+export async function getClientDetail(scope: VenueScope, rawUserId: string, includeContact = false) {
   const barId = await requireLegacyBar(scope)
   const userId = parsePositiveId(rawUserId, 'user_id')
 
@@ -716,6 +716,7 @@ export async function getClientDetail(scope: VenueScope, rawUserId: string) {
     last_name: string | null
     username: string | null
     photo_url: string | null
+    phone?: string | null
     created_at: string
     membership_status: string
     balance: string
@@ -758,6 +759,7 @@ export async function getClientDetail(scope: VenueScope, rawUserId: string) {
      )
      SELECT
        u.id::text,u.first_name,u.last_name,u.username,u.photo_url,u.created_at::text,
+       ${includeContact ? "COALESCE(to_jsonb(u)->>'phone_e164',to_jsonb(u)->>'phone') AS phone," : ''}
        bc.status AS membership_status,
        COALESCE(w.balance,0)::text AS balance,
        COALESCE(bl.paid_ml_total,0)::text AS paid_ml_total,
@@ -818,6 +820,7 @@ export async function getClientDetail(scope: VenueScope, rawUserId: string) {
   const legacyStatus = resolvePivnikLegacyStatus(numeric(row.rolling_spend_cents), await loadPivnikStatusLevels(readPool))
   const detail: Record<string, unknown> = {
     id: row.id,
+    ...(includeContact && row.phone ? {phone:row.phone} : {}),
     name: [row.first_name, row.last_name].filter(Boolean).join(' '),
     username: row.username,
     photoUrl: row.photo_url,

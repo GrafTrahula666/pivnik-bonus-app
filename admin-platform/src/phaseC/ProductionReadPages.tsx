@@ -63,10 +63,12 @@ export function ProductionAnalytics({venue,period}:{venue:ApiVenue;period:Period
 }
 
 interface PlatformData {
-  companies:Array<{company_id:string;company_code:string;company_name:string;venue_id:string|null;venue_code:string|null;venue_name:string|null;legacy_bar_id:string|null;customers:string}>
+  companies:Array<{company_id:string;company_code:string;company_name:string;venue_id:string|null;venue_code:string|null;venue_name:string|null;legacy_bar_id:string|null;customers:number}>
+  owners:Array<{id:string;displayName:string;email:string;phone?:string;telegram?:string;vk?:string;venueIds:string[]}>
+  totalGuests:number
   metrics:Record<string,{value:null;reason:string}>
 }
-export function ProductionPlatform({mode,venues,onOpenVenue}:{mode:'platform'|'companies'|'venues';venues:ApiVenue[];onOpenVenue:(id:string)=>void}){
+export function ProductionPlatform({mode,venues,onOpenVenue,onOpenClients}:{mode:'platform'|'companies'|'venues';venues:ApiVenue[];onOpenVenue:(id:string)=>void;onOpenClients?:(id:string)=>void}){
   const [sort,setSort]=useState('company'),[direction,setDirection]=useState<SortDirection>('asc')
   const changeSort=(key:string,dir:SortDirection)=>{setSort(key);setDirection(dir)}
   const {data,error,loading,reload}=useResource<PlatformData>('/api/admin/platform')
@@ -78,14 +80,34 @@ export function ProductionPlatform({mode,venues,onOpenVenue}:{mode:'platform'|'c
     {error&&<ErrorCard error={error} onRetry={reload}/>}
     {loading&&!data&&<LoadingCard/>}
     {data&&mode==='platform'&&<>
-      <div className="platform-kpis">
+      <div className="platform-kpis platform-summary">
+        <div className="card platform-kpi"><span>Владельцы</span><b>{data.owners.length}</b><strong>с доступом</strong></div>
         <div className="card platform-kpi"><span>Компании</span><b>{grouped.length}</b><strong>активно</strong></div>
         <div className="card platform-kpi"><span>Заведения</span><b>{venues.length}</b><strong>активно</strong></div>
-        <div className="card platform-kpi"><span>Клиентов</span><b>{rub.format(grouped.reduce((s,[,v])=>s+v.customers,0))}</b><strong>в системе</strong></div>
-        {['За день','За неделю','За месяц'].map(x=><div className="card platform-kpi unavailable-platform" key={x}><span>{x}</span><b>Нет данных</b><strong>история накапливается</strong></div>)}
+        <div className="card platform-kpi"><span>Гости</span><b>{rub.format(data.totalGuests)}</b><strong>в подключённых базах</strong></div>
       </div>
+      <section className="card editor-card" aria-label="Владельцы заведений"><CardTitle title="Владельцы заведений"/>
+        {!data.owners.length&&<p>Пока нет владельцев с действующим доступом.</p>}
+        {data.owners.map(owner=><div key={owner.id} className="platform-owner">
+          <div><b>{owner.displayName}</b><div className="platform-contacts">
+            <a href={'mailto:'+owner.email}>{owner.email}</a>
+            {owner.phone&&<a href={'tel:'+owner.phone}>{owner.phone}</a>}
+            {owner.telegram&&<a href={'https://t.me/'+owner.telegram} target="_blank" rel="noreferrer">Telegram @{owner.telegram}</a>}
+            {owner.vk&&<a href={'https://vk.com/'+owner.vk} target="_blank" rel="noreferrer">VK · {owner.vk}</a>}
+          </div></div>
+          <div className="platform-owner-venues">{owner.venueIds.map(id=>{
+            const venue=data.companies.find(v=>v.venue_id===id)
+            return venue&&<button key={id} className="btn secondary" onClick={()=>onOpenVenue(id)}>{venue.company_name} · {venue.venue_name}<ArrowUpRight size={15}/></button>
+          })}</div>
+        </div>)}
+      </section>
       <section className="card editor-card"><CardTitle title="Заведения платформы"/>
-        {venues.map(v=><button className="platform-venue-row" key={v.id} onClick={()=>onOpenVenue(v.id)}><div><Store/><span><b>{v.name}</b><small>{v.companyName} · ID {v.id}</small></span></div><ArrowUpRight/></button>)}
+        {venues.map(v=><div className="platform-location" key={v.id}>
+          <button className="platform-venue-row" onClick={()=>onOpenVenue(v.id)}><div><Store/><span><b>{v.name}</b><small>{v.companyName} · ID {v.id}</small></span></div><ArrowUpRight/></button>
+          {v.companyCode==='pivnik'&&v.legacyBarId&&onOpenClients&&<button className="btn secondary" onClick={()=>onOpenClients(v.id)}>
+            Гости · {rub.format(data.companies.find(row=>row.venue_id===v.id)?.customers||0)}
+          </button>}
+        </div>)}
       </section>
     </>}
     {data&&mode==='companies'&&<div className="table-card card"><div className="table-scroll"><table><thead><tr><SortTh label="Компания" column="company" sort={sort} direction={direction} onSort={changeSort} initialDirection="asc"/><SortTh label="Заведений" column="venues" sort={sort} direction={direction} onSort={changeSort}/><SortTh label="Клиентов" column="customers" sort={sort} direction={direction} onSort={changeSort}/><th>Источник</th></tr></thead><tbody>
@@ -135,11 +157,12 @@ export function ProductionCapabilities({venue}:{venue:ApiVenue}){
 
 
 export function CompanyVenuesOverview({venues,onOpenVenue}:{venues:ApiVenue[];onOpenVenue:(id:string)=>void}){
-  const company=venues[0]?.companyName||'Компания'
+  const singleCompany=venues.every(v=>v.companyId===venues[0]?.companyId)
+  const company=singleCompany?venues[0]?.companyName||'Компания':'Все заведения'
   return <div className="page">
-    <PageHead eyebrow="МОИ ЗАВЕДЕНИЯ" title={company} sub="Все доступные заведения компании"/>
+    <PageHead eyebrow="МОИ ЗАВЕДЕНИЯ" title={company} sub={singleCompany?'Все доступные заведения компании':'Выберите нужную компанию и точку'}/>
     <div className="venue-grid">{venues.map(v=><article className="card venue-card" key={v.id}>
-      <div className="venue-thumb"><Store/></div><div><Status value="Доступно"/><h3>{v.name}</h3><p>{v.address||'Адрес не задан'}</p>
+      <div className="venue-thumb"><Store/></div><div><Status value="Доступно"/><h3>{!singleCompany&&v.companyName+' · '}{v.name}</h3><p>{v.address||'Адрес не задан'}</p>
         <div className="venue-stats"><span><b>{v.legacyBarId?'Подключено':'Готово'}</b> состояние</span><span><b>{v.code}</b> код заведения</span></div>
         <button className="btn secondary" onClick={()=>onOpenVenue(v.id)}>Открыть заведение <ArrowUpRight/></button>
       </div>

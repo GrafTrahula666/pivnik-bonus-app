@@ -13,6 +13,21 @@ interface VenueScopeRow extends QueryResultRow {
   address: string | null
   legacy_bar_id: string | null
   access_kind?: string
+  service_ends_at?: string
+}
+
+// Never broaden a personal grant via a company membership. The venue, company
+// and original bar binding must still match on each request.
+function ownerJoin(actor: '$1' | '$2') {
+  return `JOIN admin_active_venue_contracts service ON service.venue_id=v.id AND service.company_id=v.company_id
+    JOIN admin_venue_invitations grant_row ON grant_row.contract_id=service.id
+      AND grant_row.admin_id=${actor}::bigint AND grant_row.accepted_at IS NOT NULL AND grant_row.revoked_at IS NULL`
+}
+
+function serviceClause(admin: AdminPrincipal) {
+  if (!config.enableVenueAccess || admin.role === 'SUPER_ADMIN' || admin.venueOwner) return ''
+  return `AND (NOT EXISTS (SELECT 1 FROM admin_venue_contracts s WHERE s.venue_id=v.id)
+    OR EXISTS (SELECT 1 FROM admin_active_venue_contracts s WHERE s.venue_id=v.id))`
 }
 
 // The existing admin_company_access owner/trusted distinction is also the
@@ -59,6 +74,16 @@ export async function requireVenueAccess(
     throw new HttpError(403, 'DIRECTOR_READ_ONLY', 'Эта операция недоступна директору «Пивника».')
   }
   if (admin.role === 'SUPER_ADMIN') return
+  if (admin.venueOwner) {
+    // The guest app adapters operate on one legacy application. Other venues
+    // can use only their own CRM settings and location-bound sales report.
+    const linked = scope.companyCode === 'pivnik' && scope.code === 'pivnik' && scope.legacyBarId
+    const local = ['pos', 'audit', 'capabilities'].includes(resource)
+      || (child === 'manage' && ['branding', 'features', 'loyalty', 'shop', 'promotions'].includes(resource))
+    const app = ['dashboard', 'clients', 'operations', 'achievements', 'wheel', 'shop', 'promotions', 'app', 'broadcast'].includes(resource)
+    if (scope.accessKind === 'owner' && (local || (linked && app))) return
+    throw new HttpError(403, 'VENUE_RESOURCE_FORBIDDEN', 'Раздел не подключён для этой точки.')
+  }
   const result = await pool.query<{access_kind:string}>(
     'SELECT access_kind FROM admin_company_access WHERE admin_id=$1::bigint AND company_id=$2::bigint',
     [admin.id, scope.companyId],
@@ -92,6 +117,8 @@ export function buildVenueScopeQuery(
       throw new HttpError(404, 'VENUE_NOT_FOUND', 'Заведение не найдено или недоступно.')
     }
     accessClause = " AND c.code = 'pivnik' AND v.code = 'pivnik'"
+  } else if (admin.venueOwner) {
+    params.push(admin.id)
   } else if (admin.role !== 'SUPER_ADMIN') {
     params.push(admin.id)
     accessClause = `
@@ -114,10 +141,12 @@ export function buildVenueScopeQuery(
        v.legacy_bar_id::text
      FROM venues v
      JOIN companies c ON c.id = v.company_id
+     ${admin.venueOwner ? ownerJoin('$2') : ''}
      WHERE v.id = $1::bigint
        AND v.active = TRUE
        AND c.active = TRUE
        ${accessClause}
+       ${serviceClause(admin)}
      LIMIT 1`,
     params,
   }
@@ -146,6 +175,7 @@ export async function resolveVenueScope(
     name: row.name,
     address: row.address,
     legacyBarId: row.legacy_bar_id,
+    ...(admin.venueOwner ? {accessKind:'owner' as const} : {}),
     ...(isReadonlyDirector(admin) ? {accessKind:'viewer' as const} : {}),
   }
 }
@@ -158,7 +188,10 @@ export async function listAuthorizedVenues(admin: AdminPrincipal): Promise<Venue
   }
   const params: string[] = []
   let accessClause = ''
-  if (admin.role !== 'SUPER_ADMIN') {
+  if (admin.venueOwner) {
+    params.push(admin.id)
+    accessClause = ownerJoin('$1')
+  } else if (admin.role !== 'SUPER_ADMIN') {
     params.push(admin.id)
     accessClause = `
       JOIN admin_company_access aca
@@ -175,11 +208,13 @@ export async function listAuthorizedVenues(admin: AdminPrincipal): Promise<Venue
        v.name,
        v.address,
        v.legacy_bar_id::text,
-       ${admin.role === 'SUPER_ADMIN' ? "'owner'" : 'aca.access_kind'} AS access_kind
+       ${admin.venueOwner ? 'service.ends_at::text AS service_ends_at,' : ''}
+       ${admin.role === 'SUPER_ADMIN' || admin.venueOwner ? "'owner'" : 'aca.access_kind'} AS access_kind
      FROM venues v
      JOIN companies c ON c.id = v.company_id
      ${accessClause}
      WHERE v.active = TRUE AND c.active = TRUE
+     ${serviceClause(admin)}
      ORDER BY c.name, v.name`,
     params,
   )
@@ -193,6 +228,7 @@ export async function listAuthorizedVenues(admin: AdminPrincipal): Promise<Venue
     address: row.address,
     legacyBarId: row.legacy_bar_id,
     accessKind: row.access_kind === 'owner' ? 'owner' : 'trusted',
+    ...(row.service_ends_at ? {serviceEndsAt:row.service_ends_at} : {}),
   }))
 }
 
