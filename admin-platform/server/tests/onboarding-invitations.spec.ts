@@ -2,7 +2,7 @@
 import http from 'node:http'
 import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
-import type { PGlite } from '@electric-sql/pglite'
+import { PGlite } from '@electric-sql/pglite'
 import { afterAll,afterEach,beforeAll,describe,expect,it,vi } from 'vitest'
 
 const state=vi.hoisted(()=>({db:null as PGlite|null,failAudit:false}))
@@ -64,11 +64,15 @@ describe('invitations: signed Admin sessions, actual HTTP router and canonical S
   afterAll(async()=>{if(server)await new Promise<void>(resolve=>server.close(()=>resolve()));await state.db?.close()})
 
   describe('operational venue access',()=>{
+    let onboardingDb:PGlite
     const access='/api/admin/venue-access'
     const target='/api/admin/venues/1'
     const today=new Date(Date.now()+3*3600_000).toISOString().slice(0,10)+'T00:00'
     const input={companyId:'1',venueId:'1',email:'buyer@fixture.invalid',startsAt:today,dataConfirmed:true}
     beforeAll(async()=>{
+      // Keep the original account sessions, isolate the extended CRM schema and new owners.
+      onboardingDb=state.db!
+      state.db=new PGlite({loadDataDir:await onboardingDb.dumpDataDir('none')})
       config.enableVenueAccess=true
       await state.db!.exec(`INSERT INTO venues(company_id,code,name) VALUES(1,'neighbor','Соседняя');
         CREATE TABLE promotions(id BIGSERIAL PRIMARY KEY,code TEXT,title TEXT,description TEXT,badge TEXT,
@@ -77,7 +81,11 @@ describe('invitations: signed Admin sessions, actual HTTP router and canonical S
       const {platformContactsFixture}=await import('./onboarding-fixture.js')
       await platformContactsFixture(state.db!)
     })
-    afterAll(()=>{config.enableVenueAccess=false})
+    afterAll(async()=>{
+      config.enableVenueAccess=false
+      if(state.db!==onboardingDb)await state.db?.close()
+      state.db=onboardingDb
+    })
     async function issue(body:unknown){
       const response=await request('root','POST',access,body)
       expect(response.status).toBe(200)
