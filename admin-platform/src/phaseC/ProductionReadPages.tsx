@@ -1,20 +1,62 @@
-import { useMemo,useState } from 'react'
+import { useEffect,useMemo,useRef,useState } from 'react'
 import {
-  ArrowUpRight,BarChart3,Coins,Database,ShieldCheck,Store,
+  ArrowUpRight,BarChart3,Coins,Database,ShieldCheck,Store,X,
 } from 'lucide-react'
 import type { ApiVenue } from '../api'
 import type { Period } from './Layout'
-import { CardTitle,PageHead,Status,rub } from '../ui'
+import { CardTitle,Detail,PageHead,Status,rub } from '../ui'
 import { ErrorCard,LivePill,LoadingCard,SourceNote,dt,useResource } from './common'
 import { auditValueSummary,businessLabel } from './labels'
 import { SortTh,sortTableRows,type SortDirection } from './TableSort'
 
 const days=(p:Period)=>p==='Сегодня'?1:p==='7 дней'?7:p==='30 дней'?30:p==='3 месяца'?90:365
 
+interface OperationRow {
+  id:string;user_id:string;first_name:string|null;last_name:string|null;username?:string|null;
+  occurred_at:string;mode:string;status:string;checkAmount:number|null;cashPaid:number|null;
+  discount?:number|null;bonusEarned:number;bonusSpent:number;balance_after?:number|string|null;
+  reason:string|null;reward_code:string|null;is_suspicious:boolean;
+}
+const operationCustomer=(r:OperationRow)=>[r.first_name,r.last_name].filter(Boolean).join(' ')||'Без имени'
+const operationMoney=(n:number|null|undefined)=>n==null?'—':new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB'}).format(n)
+function OperationDetails({row,venue,onClose}:{row:OperationRow;venue:ApiVenue;onClose:()=>void}){
+  const ref=useRef<HTMLDialogElement>(null)
+  useEffect(()=>{const dialog=ref.current;if(dialog&&!dialog.open)dialog.showModal()},[])
+  return <dialog ref={ref} className="modal editor-modal" aria-label="Детали операции"
+    style={{position:'fixed',inset:0,margin:'auto',transform:'none',color:'inherit',width:'min(520px,calc(100% - 28px))',maxHeight:'88vh'}}
+    onCancel={event=>{event.preventDefault();onClose()}}>
+    <div className="modal-head"><div><span className="eyebrow">ОПЕРАЦИЯ #{row.id}</span><h2>Детали операции</h2><p>{venue.companyName} → {venue.name}</p></div><button type="button" className="icon-btn" aria-label="Закрыть операцию" onClick={onClose}><X/></button></div>
+    <div className="modal-body" style={{overflowWrap:'anywhere'}}>
+      <h3>Клиент: {operationCustomer(row)}</h3>
+      <div className="detail-grid">
+        <Detail label="ID клиента" value={row.user_id}/>
+        <Detail label="Имя пользователя" value={row.username?'@'+row.username.replace(/^@/,''):'—'}/>
+        <Detail label="Дата и время" value={dt(row.occurred_at)}/>
+        <Detail label="Тип" value={businessLabel(row.mode)}/>
+        <Detail label="Статус" value={businessLabel(row.status)}/>
+        <Detail label="Чек" value={operationMoney(row.checkAmount)}/>
+        <Detail label="Оплачено" value={operationMoney(row.cashPaid)}/>
+        <Detail label="Скидка" value={operationMoney(row.discount)}/>
+        <Detail label="Начислено бонусов" value={rub.format(row.bonusEarned)}/>
+        <Detail label="Списано бонусов" value={rub.format(row.bonusSpent)}/>
+        <Detail label="Баланс после операции" value={row.balance_after==null?'—':String(row.balance_after)}/>
+        <Detail label="Требует внимания" value={row.is_suspicious?'Да':'Нет'}/>
+        <Detail label="Комментарий" value={row.reason||'—'}/>
+        <Detail label="Код награды" value={row.reward_code||'—'}/>
+      </div>
+    </div>
+    <div className="modal-actions"><button type="button" className="btn secondary" onClick={onClose}>Закрыть</button></div>
+  </dialog>
+}
+
 export function ProductionOperations({venue}:{venue:ApiVenue}){
+  return <VenueOperations key={venue.companyId+':'+venue.id} venue={venue}/>
+}
+function VenueOperations({venue}:{venue:ApiVenue}){
+  const [selected,setSelected]=useState<OperationRow|null>(null)
   const [sort,setSort]=useState('date'),[direction,setDirection]=useState<SortDirection>('desc')
   const changeSort=(key:string,dir:SortDirection)=>{setSort(key);setDirection(dir)}
-  const {data,error,loading,reload}=useResource<{rows:Array<any>}>(`/api/admin/venues/${venue.id}/operations?limit=150&sort=${sort}&direction=${direction}`)
+  const {data,error,loading,reload}=useResource<{rows:OperationRow[]}>(`/api/admin/venues/${venue.id}/operations?limit=150&sort=${sort}&direction=${direction}`)
   return <div className="page">
     <PageHead eyebrow="ИСТОРИЯ ОПЕРАЦИЙ" title="Операции" sub={`${venue.companyName} → ${venue.name}`} actions={<LivePill/>}/>
     {error&&<ErrorCard error={error} onRetry={reload}/>}
@@ -28,11 +70,12 @@ export function ProductionOperations({venue}:{venue:ApiVenue}){
       </div>
       <div className="table-card card"><div className="table-scroll"><table>
         <thead><tr><SortTh label="Дата" column="date" sort={sort} direction={direction} onSort={changeSort}/><SortTh label="Клиент" column="customer" sort={sort} direction={direction} onSort={changeSort} initialDirection="asc"/><SortTh label="Тип" column="mode" sort={sort} direction={direction} onSort={changeSort} initialDirection="asc"/><SortTh label="Статус" column="status" sort={sort} direction={direction} onSort={changeSort} initialDirection="asc"/><SortTh label="Чек" column="check" sort={sort} direction={direction} onSort={changeSort}/><SortTh label="Оплачено" column="paid" sort={sort} direction={direction} onSort={changeSort}/><SortTh label="Бонусы" column="bonus" sort={sort} direction={direction} onSort={changeSort}/><SortTh label="Комментарий" column="comment" sort={sort} direction={direction} onSort={changeSort} initialDirection="asc"/></tr></thead>
-        <tbody>{data.rows.map(r=><tr key={r.id}><td>{dt(r.occurred_at)}</td><td><b>{[r.first_name,r.last_name].filter(Boolean).join(' ')}</b><br/><small>клиент #{r.user_id}</small></td>
+        <tbody>{data.rows.map(r=><tr key={r.id} onClick={()=>setSelected(r)} style={{cursor:'pointer'}}><td><button type="button" className="btn secondary" aria-label={`Открыть операцию ${r.id}`} onClick={event=>{event.stopPropagation();setSelected(r)}}>{dt(r.occurred_at)} <ArrowUpRight size={14}/></button></td><td><b>{operationCustomer(r)}</b><br/><small>клиент #{r.user_id}</small></td>
           <td>{businessLabel(r.mode)}</td><td><Status value={businessLabel(r.status)}/></td><td>₽ {rub.format(Math.round(r.checkAmount||0))}</td><td>₽ {rub.format(Math.round(r.cashPaid||0))}</td>
           <td><div className="bonus-flow"><span className="bonus-plus">+{r.bonusEarned||0} Б</span><span className="bonus-minus">−{r.bonusSpent||0} Б</span></div></td><td>{r.reason||r.reward_code||'—'}</td></tr>)}</tbody>
       </table></div></div>
     </>}
+    {selected&&<OperationDetails key={selected.id} row={selected} venue={venue} onClose={()=>setSelected(null)}/>}
   </div>
 }
 
