@@ -34,7 +34,11 @@ async function app(page: Page, options: { slowList?: string; listGate?: ReturnTy
     if (url.pathname === '/api/admin/venues/101/operations') return route.fulfill({ json: { rows: [{
       id:'op1',occurred_at:'2026-10-01T12:00:00Z',first_name:'Клиент',last_name:'Один',
       user_id:'101',mode:'accrue',status:'completed',checkAmount:100,cashPaid:100,
-      bonusEarned:5,bonusSpent:0,is_suspicious:false,reason:null,reward_code:null,
+      bonusEarned:5,bonusSpent:0,is_suspicious:false,reason:null,reward_code:null,username:'fixture_one',discount:0,balance_after:35,
+    },{
+      id:'op2',occurred_at:'2026-10-02T12:00:00Z',first_name:'Клиент',last_name:'Два',
+      user_id:'102',mode:'redeem',status:'completed',checkAmount:150.50,cashPaid:140.5,
+      bonusEarned:0,bonusSpent:10,is_suspicious:false,reason:'Проверка списания',reward_code:null,
     }] } })
     if (url.pathname === '/api/admin/venues/101/audit') return route.fulfill({ json: { rows: [{
       id:'audit1',created_at:'2026-10-01T12:00:00Z',admin_name:'Администратор',admin_role:'VENUE_ADMIN',
@@ -186,4 +190,29 @@ test('operation and audit headers request sorting from the server before limitin
   })
   await audit.click()
   await second
+})
+
+test('operations show distinct customer and transaction details by row and keyboard', async ({page})=>{
+  await app(page)
+  if(await page.locator('.mobile-menu').isVisible()) await page.locator('.mobile-menu').click()
+  await page.getByRole('button',{name:'Операции',exact:true}).click()
+  await page.getByText('Клиент Один',{exact:true}).click()
+  const details=page.getByRole('dialog',{name:'Детали операции'})
+  await expect(details).toBeVisible()
+  await expect(details).toContainText('ОПЕРАЦИЯ #op1')
+  await expect(details).toContainText('@fixture_one')
+  await expect(details).toContainText('Клиент: Клиент Один')
+  await expect(details).not.toContainText('Клиент Два')
+  await page.keyboard.press('Escape')
+  await expect(details).toHaveCount(0)
+  await page.getByRole('button',{name:'Открыть операцию op2',exact:true}).press('Enter')
+  await expect(details).toBeVisible()
+  await expect(details).toContainText('Клиент: Клиент Два')
+  await expect(details).toContainText('Проверка списания')
+  await expect(details).not.toContainText('@fixture_one')
+  await details.getByRole('button',{name:'Закрыть операцию'}).click()
+  await expect(details).toHaveCount(0)
+  await page.locator('.tenant-select').selectOption('102')
+  await expect(page.getByText('Клиент Один',{exact:true})).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'Открыть операцию op1'})).toHaveCount(0)
 })
