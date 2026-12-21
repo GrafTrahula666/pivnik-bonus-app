@@ -20,8 +20,10 @@ test('built VK bundle loads the gateway loader CSS in order, copies exact bytes 
     await fs.mkdir(path.join(temporary, 'assets/boot'), { recursive: true });
     await fs.copyFile(path.join(root, bootImage), path.join(temporary, bootImage));
     await fs.mkdir(path.join(temporary, 'minigames'), { recursive: true });
-    await fs.cp(path.join(root, 'minigames/pivnik-run'), path.join(temporary, 'minigames/pivnik-run'), { recursive: true });
-    await fs.symlink(await fs.realpath(path.join(root, 'node_modules')), path.join(temporary, 'node_modules'), 'dir');
+    for (const game of ['pivnik-run', 'pivnik-winter']) {
+      await fs.cp(path.join(root, 'minigames', game), path.join(temporary, 'minigames', game), { recursive: true });
+    }
+    await fs.symlink(await fs.realpath(path.join(root, 'node_modules')), path.join(temporary, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
     const build = () => execFileSync(process.execPath, ['scripts/build-vk-hosting.mjs'], {
       cwd: temporary, env: { PATH: process.env.PATH, PIVNIK_VK_API_BASE: 'https://vk-gateway.invalid' },
       stdio: 'pipe', timeout: 30_000
@@ -45,6 +47,13 @@ test('built VK bundle loads the gateway loader CSS in order, copies exact bytes 
     assert.doesNotMatch(run, /telegram\.org\/js\/telegram-web-app\.js/);
     assert.match(run, /id="exitApp" href="\/"/);
     await fs.access(path.join(temporary, 'vk-hosting-build/run/loc/menu-bg.webp'));
+
+    assert.match(html, /id="labWinterFight"/);
+    const winter = path.join(temporary, 'vk-hosting-build/winter-fight');
+    for (const file of ['index.html', 'main.mjs', 'art/theatre.webp', 'art/cast9.webp', 'audio/street.mp3']) {
+      assert.deepEqual(await fs.readFile(path.join(winter, file)),
+        await fs.readFile(path.join(root, 'minigames/pivnik-winter', file)));
+    }
 
     await fs.unlink(path.join(temporary, 'loader-fix.css'));
     assert.throws(build, (error) => /ENOENT/.test(String(error.stderr))
