@@ -1,3 +1,4 @@
+import { streetStep, floorAt, knockout, breakBalcony, balconyX, sill } from './street.mjs';
 import { heroFor, closeGesture, flightAngle } from './heroes.mjs';
 import { RULES as R, ground as G, clamp, nearSegment, shotOrigin, manualRay } from './rules.mjs';
 
@@ -94,7 +95,7 @@ function event(s, key) {
   s.events.push(key);
 }
 function effect(s, x, y, art, life = 12) {
-  insert(s, s.fx, { x, y, art, life });
+  return insert(s, s.fx, { x, y, art, life, spark: false });
 }
 function damage(s, cause) {
   const p = s.player;
@@ -116,7 +117,16 @@ function movePlayer(s, input) {
     axis = clamp(input.move || 0, -1, 1);
   for (const name of ['inv', 'hurt', 'dashCd', 'fireCd', 'cast', 'superPose', 'landing'])
     if (p[name] > 0) p[name]--;
-  if (input.jump) p.buffer = H.buffer;
+  if (input.jump || input.rise) {
+    p.buffer = H.buffer;
+    p.rise = !!input.rise;
+  }
+  if (s.road && input.drop && p.upper) {
+    p.upper = false;
+    p.grounded = false;
+    p.buffer = p.coyote = 0;
+    p.vy = Math.max(2, p.vy);
+  }
   if (input.dash && !p.dashCd) {
     p.dash = H.dashTicks;
     p.dashDir = Math.sign(input.dash);
@@ -125,19 +135,27 @@ function movePlayer(s, input) {
     s.stats.dashes++;
     event(s, 'dash');
   }
-  p.vx = p.dash ? p.dashDir * 8.15 : axis * H.speed;
+  p.vx = p.dash ? p.dashDir * 8.15 : axis * (s.road ? 5.2 : H.speed);
   if (p.dash) p.dash--;
   p.x = clamp(p.x + p.vx, 25, 928);
   if (p.vx) {
     p.facing = Math.sign(p.vx);
     p.stride += Math.abs(p.vx) / H.speed;
   }
+  const floor = floorAt(s, p.y);
+  if (p.grounded && p.y < floor) {
+    p.grounded = false;
+    p.vy = 0;
+    p.landing = 0;
+  }
   if (p.grounded) p.coyote = H.coyote;
   else p.coyote = Math.max(0, p.coyote - 1);
   if (p.buffer && p.coyote) {
     p.buffer = p.coyote = 0;
     p.grounded = false;
-    p.vy = H.jump;
+    const climb = s.road && p.rise && !p.upper;
+    if (climb) p.upper = true;
+    p.vy = !s.road ? H.jump : climb ? -11.85 : p.upper ? -6.1 : -7.1;
     p.jumpAge = 0;
     s.stats.jumps++;
     event(s, 'jump');
@@ -146,8 +164,9 @@ function movePlayer(s, input) {
     p.jumpAge++;
     p.vy += H.gravity;
     p.y += p.vy;
-    if (p.y >= G) {
-      p.y = G;
+    if (p.vy >= 0 && p.y >= floor) {
+      if (floor < G) s.stats.landings++;
+      p.y = floor;
       p.vy = 0;
       p.grounded = true;
       p.landing = 5;
@@ -161,6 +180,7 @@ function spawnMob(s) {
   const fromLeft = s.player.x > R.width * 0.55;
   insert(s, s.mobs, {
     kind,
+    air: kind === 'bauble',
     burn: 0,
     tagUntil: 0,
     streak: 0,
@@ -359,18 +379,32 @@ function updateHazards(s) {
     h.age++;
     h.x += h.vx;
     h.y += h.vy;
+    if (h.kind === 'splat') {
+      if (h.age >= h.life) h.active = false;
+      continue;
+    }
+    if (h.kind === 'egg') {
+      h.vy += 0.19;
+      const hit = nearSegment(h.x, h.y, p.x, p.y - 59, p.x, p.y - 15, h.r + H.radius);
+      if (hit) damage(s, h.cause);
+      if (hit || h.y >= G - 6)
+        Object.assign(h, { kind: 'splat', y: hit ? p.y : G, vx: 0, vy: 0, age: 0, life: 17 });
+      continue;
+    }
     if (h.kind === 'icicle') h.vy += 0.12;
     const hy = h.kind === 'spike' ? G - Math.min(h.age * 4, 48) : h.y;
     if (nearSegment(h.x, hy, p.x, p.y - 59, p.x, p.y - 15, h.r + H.radius))
       damage(
         s,
-        { icicle: 'Сосулька', wave: 'Ледяная волна', spike: 'Шип', snow: 'Снежок' }[h.kind]
+        h.kind === 'street'
+          ? h.cause
+          : { icicle: 'Сосулька', wave: 'Ледяная волна', spike: 'Шип', snow: 'Снежок' }[h.kind]
       );
     if (h.age >= h.life || h.x < -60 || h.x > 1020 || h.y > G + 20) h.active = false;
   }
 }
 export function bossTarget(s) {
-  if (s.intro || s.status !== 'fight') return null;
+  if (s.road || s.intro || s.status !== 'fight') return null;
   if (
     (s.phase === 1 && !s.weak) ||
     (s.phase === 2 && s.move === 'dive' && s.clock >= R.tell && s.clock < R.tell + 58)
@@ -604,20 +638,34 @@ function weapons(s, input) {
     h = heroFor(p.id);
   if (s.lockTicks) s.lockTicks--;
   if (s.mode === 'normal' && !p.fireCd) {
-    const t = choose(s);
-    if (t) {
-      const dist = Math.hypot(t.x - p.x, t.y - p.y + 50);
-      p.close =
-        !!h.melee &&
-        t.kind !== 'bauble' &&
-        !(t.id === -1 && s.phase === 2) &&
-        t.y >= G - 100 &&
-        dist < h.melee - (p.close ? 0 : 14);
-      attack(s, lead(p, t, h.speed, h.gravity), p.close);
-      p.fireCd = h.gap;
+    if (s.road?.ready) {
+      const ray = manualRay(p, balconyX(s.road), sill - 29);
+      p.cast = 14;
+      p.melee = false;
+      p.angle = ray.angle;
+      p.poseAngle = ray.poseAngle;
+      if (launch(s, ray, { super: false, energy: 0 }, { speed: 20 })) {
+        s.stats.shots++;
+        event(s, 'shot');
+        p.fireCd = 48;
+      }
     } else {
-      p.fireCd = 5;
-      p.close = false;
+      const t = choose(s);
+      if (t) {
+        const dist = Math.hypot(t.x - p.x, t.y - p.y + 50);
+        p.close =
+          !!h.melee &&
+          !t.air &&
+          t.kind !== 'bauble' &&
+          !(t.id === -1 && s.phase === 2) &&
+          t.y >= (s.road ? p.y : G) - 100 &&
+          dist < h.melee - (p.close ? 0 : 14);
+        attack(s, lead(p, t, h.speed, h.gravity), p.close);
+        p.fireCd = s.road ? Math.round(h.gap * 0.55) : h.gap;
+      } else {
+        p.fireCd = 5;
+        p.close = false;
+      }
     }
   }
   if (s.mode === 'hardcore' && input.fire) {
@@ -767,7 +815,10 @@ function hit(s, q, t) {
     t.hp -= points;
     t.hit = 8;
     if (q.kind === 'foam') t.x = clamp(t.x + Math.sign(q.vx) * 19, 22, 938);
-    if (t.hp <= 0) t.dying = 14;
+    if (t.hp <= 0) {
+      t.dying = 14;
+      knockout(s, t, effect);
+    }
   }
   if (q.volley.energy > 0) {
     gain(s, q.volley.energy);
@@ -794,7 +845,10 @@ function projectiles(s) {
   for (const m of s.mobs) {
     if (m.active && !m.dying && m.burn > 0 && --m.burn % 16 === 0) {
       m.hp -= m.burnPower;
-      if (m.hp <= 0) m.dying = 14;
+      if (m.hp <= 0) {
+        m.dying = 14;
+        knockout(s, m, effect);
+      }
     }
   }
   for (const q of s.shots) {
@@ -807,6 +861,10 @@ function projectiles(s) {
       y = q.y;
     moveShot(s, q);
     if (!q.active) continue;
+    if (breakBalcony(s, q, x, y)) {
+      q.active = false;
+      continue;
+    }
     for (const m of s.mobs) {
       if (!m.active || m.dying || m.id === q.hitMob || m.id === q.otherMob || !touches(q, m, x, y))
         continue;
@@ -820,6 +878,7 @@ function projectiles(s) {
       if (s.intro || s.status !== 'fight') return;
     } else if (
       q.kind === 'bolt' &&
+      !s.road &&
       !s.intro &&
       s.phase !== 2 &&
       nearSegment(s.bodyX, b ? G - 157 : G - 110, x, y, q.x, q.y, b ? 27 : 50)
@@ -837,12 +896,23 @@ export function step(s, input = {}) {
   s.tick++;
   s.player.animationTick = s.tick;
   movePlayer(s, input);
-  boss(s);
-  mobs(s);
+  if (s.road) streetStep(s, insert, damage);
+  else {
+    boss(s);
+    mobs(s);
+  }
   updateHazards(s);
   if (s.status === 'fight') {
     weapons(s, input);
     projectiles(s);
   }
-  for (const f of s.fx) if (f.active && ++f.age >= f.life) f.active = false;
+  for (const f of s.fx)
+    if (f.active) {
+      if (f.spark) {
+        f.x += f.vx;
+        f.y += f.vy;
+        f.vy += 0.27;
+      }
+      if (++f.age >= f.life) f.active = false;
+    }
 }

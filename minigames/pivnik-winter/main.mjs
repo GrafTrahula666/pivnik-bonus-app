@@ -1,3 +1,4 @@
+import { startStreet, sections, finishX } from './street.mjs';
 import { createFight, step } from './fight.mjs';
 import { RULES as R } from './rules.mjs';
 import { Controls } from './input.mjs';
@@ -218,15 +219,17 @@ function setRate() {
   loop.fpsLimit = rate;
   loop._limitRate = 1000 / rate - 0.65;
 }
-async function start(phase = 0) {
+async function start(phase = -1) {
   if (!app.scene || rotate) return;
   selectedPhase = phase;
   app.controls.reset();
   sound.unlock();
-  if (!app.scene.hasActor(selectedHero)) {
+  // Start playback on the actual gesture while the selected artwork loads.
+  sound.music(phase === -1 ? 'street' : phase === 2 ? 'flying-hat' : 'courtyard', true);
+  if (!app.scene.hasActor(selectedHero) || (phase === -1 && !app.scene.hasRoute())) {
     screen('gate');
     $('#gate-info').textContent = 'На арену выходит ' + heroFor(selectedHero).name;
-    await app.scene.loadActor(selectedHero);
+    await app.scene.loadActor(selectedHero, phase === -1);
     if (disposed || app.error) return;
     if (rotate || document.hidden) {
       screen('poster');
@@ -237,12 +240,12 @@ async function start(phase = 0) {
   app.slow = 0;
   app.simple = false;
   app.fight = createFight(app.mode, Math.floor(Math.random() * 4294967295), phase, selectedHero);
+  if (phase === -1) startStreet(app.fight);
   $('.vital span').textContent = heroFor(selectedHero).name;
   app.acc = 0;
   app.endTime = 0;
   screen('fight');
   hudKey = '';
-  sound.music(phase === 2 ? 'flying-hat' : 'courtyard');
   apply();
   hud();
 }
@@ -279,9 +282,9 @@ function finish() {
   $('#outcome').textContent = win ? 'Снеговик повержен!' : 'Поражение';
   $('#result-text').textContent =
     (win ? 'Двор снова ваш. ' : 'Последний удар — ' + s.lastHit + '. ') +
-    'Фаза ' +
-    (s.phase + 1) +
-    ' из 3 · ' +
+    (s.road
+      ? sections[s.road.zone] + ' · ' + s.stats.kills + ' KO · '
+      : 'Фаза ' + (s.phase + 1) + ' из 3 · ') +
     Math.floor(s.tick / 3600) +
     ':' +
     String(Math.floor(s.tick / 60) % 60).padStart(2, '0') +
@@ -300,7 +303,12 @@ function hud() {
     p = s.player;
   let hint = '';
   if (app.view === 'countdown') hint = String(Math.max(1, Math.ceil(app.remaining / 440)));
-  else if (s.intro)
+  else if (s.road) {
+    if (s.road.ready && s.mode === 'hardcore') hint = 'Выстрели в верхний балкон!';
+    else if (s.tick < 145) hint = 'Стик ↑ на ярус · ↓ вниз';
+    else if (s.tick < 245 && s.mode === 'hardcore') hint = 'Тап по цели · выстрел';
+    else if (s.road.chain >= 3 && s.road.chainTicks > 70) hint = 'Серия ×' + s.road.chain;
+  } else if (s.intro)
     hint =
       s.phase === 0
         ? s.tick < 60
@@ -311,17 +319,33 @@ function hud() {
         : 'Фаза ' + (s.phase + 1) + ' · ' + R.phases[s.phase].name;
   const cancel = app.controls?.preview?.role === 'aim',
     charge = Math.floor(p.energy);
-  const key = [p.hp, Math.ceil(s.hp), s.phase, charge, hint, cancel, !!p.dashCd].join('|');
+  const progress = s.road ? Math.floor((100 * s.road.dist) / finishX) : null;
+  const key = [
+    p.hp,
+    progress,
+    s.road?.zone,
+    Math.ceil(s.hp),
+    s.phase,
+    charge,
+    hint,
+    cancel,
+    !!p.dashCd,
+  ].join('|');
   if (hudKey === key) return;
   hudKey = key;
   $('#health').textContent =
     '♥'.repeat(Math.max(0, p.hp)) +
     '♡'.repeat(Math.max(0, (s.mode === 'hardcore' ? 3 : 5) - p.hp));
-  $('#roman').textContent = ['I', 'II', 'III'][s.phase];
-  $('#boss-hp').style.transform = 'scaleX(' + Math.max(0, s.hp / R.phaseHealth[s.phase]) + ')';
+  $('#place').textContent = s.road ? sections[s.road.zone] : 'Безумный снеговик';
+  $('#roman').textContent = s.road
+    ? s.road.zone + 1 + '/' + sections.length
+    : ['I', 'II', 'III'][s.phase];
+  $('#boss-hp').style.transform =
+    'scaleX(' + (s.road ? progress / 100 : Math.max(0, s.hp / R.phaseHealth[s.phase])) + ')';
   $('#super').style.setProperty('--charge', charge + '%');
   $('#super').classList.toggle('ready', charge >= 100);
   $('#super').setAttribute('aria-label', heroFor(p.id).special + ' · ' + charge + '%');
+  $('#callout').classList.toggle('combo', hint.startsWith('Серия'));
   $('#callout').hidden = !hint;
   $('#callout').textContent = hint;
   $('#cancel').hidden = !cancel;
@@ -334,7 +358,7 @@ function advance(dt) {
     if (app.remaining <= 0) {
       screen('fight');
       app.acc = 0;
-      sound.music(app.fight.phase === 2 ? 'flying-hat' : 'courtyard');
+      sound.music(app.fight.road ? 'street' : app.fight.phase === 2 ? 'flying-hat' : 'courtyard');
     }
     hud();
     return;
@@ -356,9 +380,11 @@ function advance(dt) {
     app.acc -= 1000 / 60;
     const s = app.fight,
       slot = app.mode === 'hardcore' ? 1 : 0;
+    if (!s.road && s.stats.roadTicks) selectedPhase = 0;
     app.seen[slot] = Math.max(app.seen[slot], s.phase);
     for (const e of s.events) {
       sound.play(e);
+      if (e === 'phase' && !s.road && s.stats.roadTicks === s.tick) sound.music('courtyard');
       if (e === 'phase' && s.phase === 2) sound.music('flying-hat');
     }
   }
@@ -392,8 +418,8 @@ for (const button of document.querySelectorAll('[data-mode]'))
       other.setAttribute('aria-pressed', String(other === button));
     $('#mode-help').textContent =
       app.mode === 'normal'
-        ? 'Автоогонь. Стик вверх — прыжок.'
-        : 'Тап — выстрел. Веди и отпусти — точный удар. Стик вверх — прыжок.';
+        ? 'Автоогонь. Стик ↑↓ меняет ярус.'
+        : 'Тап — выстрел. Веди и отпусти — точный удар. Стик ↑↓ меняет ярус.';
   });
 for (const k of Object.keys(settings))
   listen($('#' + k), 'change', (e) => {
@@ -409,6 +435,7 @@ for (const el of document.querySelectorAll('[data-exit]'))
   });
 listen($('#reload'), 'click', () => location.reload());
 listen($('#start'), 'click', () => start());
+listen($('#arena'), 'click', () => start(0));
 listen($('#pause'), 'click', pause);
 listen($('#retry'), 'click', () => start(selectedPhase));
 listen($('#again'), 'click', () => start(selectedPhase));

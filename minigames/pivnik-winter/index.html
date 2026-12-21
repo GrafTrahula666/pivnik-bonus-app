@@ -16,14 +16,14 @@
             <span>Кирилл</span><strong id="health" aria-label="Здоровье"></strong>
           </div>
           <div class="boss-hud">
-            <div><b id="roman">I</b><span>Безумный снеговик</span></div>
+            <div><b id="roman">I</b><span id="place">Безумный снеговик</span></div>
             <div class="track"><i id="boss-hp"></i></div>
           </div>
           <button id="pause" data-role="pause" aria-label="Пауза">Ⅱ</button>
         </div>
         <output id="callout" hidden></output>
         <div id="cancel" hidden>× Отмена</div>
-        <button id="stick" data-role="stick" aria-label="Горизонтальный стик">
+        <button id="stick" data-role="stick" aria-label="Стик движения и смены яруса">
           <i>‹</i><b id="knob"></b><i>›</i>
         </button>
         <button id="jump" data-role="jump" aria-label="Прыжок">↑</button>
@@ -33,15 +33,16 @@
         <div class="poster-copy">
           <p class="eyebrow">Пивник представляет</p>
           <h1>Новогодний<br /><em>переполох</em></h1>
-          <p class="venue">Заснеженный двор <i>✧</i> Безумный снеговик</p>
+          <p class="venue">Улицы Петербурга <i>→</i> Двор «Пивника»</p>
           <div class="tabs" role="group" aria-label="Режим боя">
             <button data-mode="normal" aria-pressed="true">Обычный</button
             ><button data-mode="hardcore" aria-pressed="false">Хардкор</button>
           </div>
-          <p id="mode-help">Автоогонь. Стик вверх — прыжок.</p>
+          <p id="mode-help">Автоогонь. Стик ↑↓ меняет ярус.</p>
           <div class="actions">
-            <button class="primary" id="start">Начать бой <span>→</span></button
-            ><button class="quiet" data-exit>В PLAYGROUND</button>
+            <button class="primary" id="start">В путь <span>→</span></button
+            ><button class="quiet" id="arena">К боссу · тренировка</button>
+            <button class="quiet" data-exit>В PLAYGROUND</button>
           </div>
         </div>
         <section id="casting" aria-label="Выбор героя">

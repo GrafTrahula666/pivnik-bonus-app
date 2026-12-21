@@ -6,6 +6,7 @@ import {
   aimPose,
   locomotionFrame,
 } from './rules.mjs';
+import { upper, spikes, finishX, pan, balconyX, sill } from './street.mjs';
 import { bindings } from './bindings.mjs';
 import { closeGesture, heroFor } from './heroes.mjs';
 import { divePoint } from './fight.mjs';
@@ -21,6 +22,7 @@ export function makeScene(app) {
     preload() {
       this.load.on('loaderror', (f) => app.failed('Не удалось загрузить ' + f.key + '.'));
       this.load.json('frames', 'art/frames.json');
+      this.load.json('street', 'art/street.json');
       this.load.json('actors', 'art/actors.json');
       this.load.json('layers', 'art/layers.json');
       for (const k of [
@@ -45,10 +47,13 @@ export function makeScene(app) {
     actorPages(id) {
       return id === 1 ? ['hero-r', 'hero-l', 'aim'] : ['actor' + id];
     }
+    hasRoute() {
+      return this.registered.has('street-atlas');
+    }
     hasActor(id) {
       return this.actorPages(id).every((key) => this.registered.has(key));
     }
-    async loadActor(id) {
+    async loadActor(id, road = false) {
       // Release the previous GPU texture and its pooled sprites before decoding the next fighter.
       if (this.actorId && this.actorId !== id) {
         for (const key of this.actorPages(this.actorId)) {
@@ -64,6 +69,17 @@ export function makeScene(app) {
       }
       this.actorId = id;
       const pages = this.actorPages(id).filter((key) => !this.registered.has(key));
+      if (road && !this.hasRoute())
+        pages.push(
+          'street-0',
+          'street-1',
+          'street-2',
+          'street-3',
+          'street-4',
+          'street-5',
+          'street-events',
+          'street-atlas'
+        );
       const pending = pages.map(
         (key) =>
           new Promise((resolve) => {
@@ -80,9 +96,13 @@ export function makeScene(app) {
     create() {
       this.frames = this.cache.json.get('frames')?.frames;
       if (!this.frames || app.error) return;
-      this.frames = { ...this.frames, ...this.cache.json.get('actors') };
+      this.frames = {
+        ...this.frames,
+        ...this.cache.json.get('actors'),
+        ...this.cache.json.get('street'),
+      };
       for (const value of Object.values(this.frames)) this.register(value.page);
-      this.add.image(480, 270, 'yard').setDisplaySize(960, 540).setDepth(-10);
+      this.yard = this.add.image(480, 270, 'yard').setDisplaySize(960, 540).setDepth(-10);
       const layers = this.cache.json.get('layers');
       for (const [k, [y, h]] of Object.entries(layers)) {
         const plane = this.add
@@ -92,7 +112,28 @@ export function makeScene(app) {
           .setDepth(k === 'rim' ? 22 : k === 'floor' ? -5 : -8);
         if (k === 'facade') this.facade = plane;
         if (k === 'floor') this.floor = plane;
+        if (k === 'rim') this.rim = plane;
       }
+      this.pavement = [0, 1].map(() =>
+        this.add
+          .image(0, 0, 'floor')
+          .setOrigin(0, 0)
+          .setDisplaySize(962, 180)
+          .setDepth(-2.7)
+          .setVisible(false)
+      );
+      this.cry = this.add
+        .text(0, 0, 'А НУ, КЫШ!', {
+          fontFamily: 'Arial',
+          fontStyle: 'bold italic',
+          fontSize: '19px',
+          color: '#fff4c9',
+          stroke: '#461c29',
+          strokeThickness: 5,
+        })
+        .setOrigin(1, 0.5)
+        .setDepth(16)
+        .setVisible(false);
       this.snow = this.add.graphics().setDepth(-3);
       this.shadow = this.add.graphics().setDepth(0);
       this.marks = this.add.graphics().setDepth(3);
@@ -145,6 +186,7 @@ export function makeScene(app) {
     }
     draw(s, view) {
       this.serial = (this.serial || 0) + 1;
+      this.cry.setVisible(false);
       this.snow.clear();
       this.front.clear();
       this.shadow.clear();
@@ -162,32 +204,78 @@ export function makeScene(app) {
       ])
         gl.fillCircle(x, y, 7 + Math.sin(tick / 22) * 2);
       gl.fillStyle(0xf4f5ff, 0.77);
-      const flakes = app.simple ? 15 : 36;
+      const flakes = app.simple ? 15 : 36,
+        scrollX = s.road ? pan(s.road.camera) : 0;
       for (let i = 0; i < flakes; i++) {
-        const x = (i * 173 + tick * 0.38 + Math.sin(tick / 53 + i) * 7) % 960,
+        const x =
+            (i * 173 +
+              tick * 0.38 +
+              Math.sin(tick / 53 + i) * 7 +
+              19200 -
+              (s.road?.camera || 0) * 0.62) %
+            960,
           y = (i * 79 + tick * (0.38 + (i % 3) * 0.15)) % 527;
-        gl.fillCircle(x, y, i % 4 === 0 ? 1.8 : 1);
+        if (x + scrollX < 4920 || x + scrollX > 6560) gl.fillCircle(x, y, i % 4 === 0 ? 1.8 : 1);
       }
       const shadow = (x, y, w) => {
         this.shadow.fillStyle(0x293449, 0.25);
         this.shadow.fillEllipse(x, y, w, 10);
       };
-      if (!idle) shadow(s.bodyX, G + 2, 134);
-      if (!idle) shadow(p.x, G + 1, Math.max(21, 51 - (G - p.y) * 0.13));
+      this.yard.setVisible(!s.road);
+      this.rim.setVisible(!s.road);
+      this.facade.setVisible(!s.road && !app.simple);
+      this.floor.setVisible(!s.road && !app.simple);
+      for (const path of this.pavement) path.setVisible(!!s.road);
+      if (s.road) this.drawStreet(s);
+      else if (!idle) shadow(s.bodyX, G + 2, 134);
+      if (!idle) {
+        const base = p.upper && p.y <= upper ? upper : G;
+        shadow(p.x, base + 1, Math.max(21, 51 - (base - p.y) * 0.13));
+      }
       const page = s.phase === 0 ? 'boss-plain' : s.phase === 1 ? 'boss-ice' : 'boss-split';
       let body = s.bodyPose;
       if (s.intro)
         body = s.phase === 0 ? (s.intro > 60 ? 1 : 2) : s.phase === 1 ? (s.intro > 40 ? 1 : 2) : 5;
-      const boss = !idle && this.sprite('boss', page + body, s.bodyX, G, 7);
+      const boss = !s.road && !idle && this.sprite('boss', page + body, s.bodyX, G, 7);
       if (boss) {
         if (s.bossFlash && !app.settings.calm) boss.setTint(0xffe6d8);
         else boss.clearTint();
       }
       if (s.phase === 2) this.sprite('head', page + s.headPose, s.head.x, s.head.y, 10);
-      if (!idle && !s.intro) this.telegraph(s);
+      if (!s.road && !idle && !s.intro) this.telegraph(s);
       for (let i = 0; i < s.mobs.length; i++) {
         const m = s.mobs[i];
         if (!m.active) continue;
+        if (s.road) {
+          const n = m.dying ? (m.dying > 9 ? 7 : 8) : m.hit ? 7 : m.pose;
+          const frame =
+            m.kind === 'cookie'
+              ? 'minions' + n
+              : m.kind === 'bauble'
+                ? 'minions' + (8 + n)
+                : m.kind + n;
+          this.sprite(
+            'mob' + i,
+            frame,
+            m.x,
+            m.y + m.offset,
+            8,
+            1,
+            0,
+            m.dying ? Math.min(1, m.dying / 6) : 1
+          );
+          if (!m.air) shadow(m.x, (s.road ? m.baseY + m.offset : G) + 2, 46);
+          if (m.armed) {
+            const y = m.y - 50;
+            this.front.lineStyle(6, 0x331523, 1);
+            this.front.lineBetween(m.x, y - 12, m.x, y - 4);
+            this.front.lineStyle(3, 0xffd770, 1);
+            this.front.lineBetween(m.x, y - 12, m.x, y - 4);
+            this.front.fillStyle(0xffdb72);
+            this.front.fillCircle(m.x, y + 1, 2.4);
+          }
+          continue;
+        }
         const base = m.kind === 'cookie' ? 0 : 8,
           n = m.dying
             ? m.dying > 8
@@ -230,7 +318,19 @@ export function makeScene(app) {
       for (let i = 0; i < s.hazards.length; i++) {
         const h = s.hazards[i];
         if (!h.active) continue;
-        if (h.kind === 'spike')
+        if (h.kind === 'egg' || h.kind === 'splat')
+          this.sprite(
+            'haz' + i,
+            h.kind === 'egg' ? 'granny15' : 'granny16',
+            h.x,
+            h.y,
+            12,
+            1,
+            h.kind === 'egg' ? h.age * 0.25 : 0
+          );
+        else if (h.kind === 'street')
+          this.sprite('haz' + i, h.art, h.x, h.y, 12, 1.3, Math.atan2(h.vy, h.vx));
+        else if (h.kind === 'spike')
           this.sprite(
             'haz' + i,
             'effects2',
@@ -260,11 +360,11 @@ export function makeScene(app) {
         if (f.active)
           this.sprite(
             'fx' + i,
-            'effects' + f.art,
+            f.spark ? 'magic16' : 'effects' + f.art,
             f.x,
             f.y,
             15,
-            0.55 + f.age * 0.04,
+            f.spark ? 0.55 - f.age * 0.022 : 0.55 + f.age * 0.04,
             0,
             1 - f.age / f.life
           );
@@ -369,6 +469,120 @@ export function makeScene(app) {
         this.lastShake = t;
         this.cameras.main.shake(100, 0.0025);
       }
+    }
+    drawStreet(s) {
+      const r = s.road,
+        offset = r.camera,
+        track = pan(offset);
+      const indoor = 4920 - track;
+      for (let i = 0; i < 6; i++) {
+        const x = i * 1640 - track;
+        if (x > 960 || x < -1640) continue;
+        const y = i === 3 ? 0 : i === 5 ? 18 : i < 2 ? -38 : 0;
+        this.sprite('pan' + i, 'street-' + i, x, y, i === 3 ? -2.5 : -4)?.setDisplaySize(
+          1642,
+          i === 3 ? 540 : i < 2 ? 504 : 465
+        );
+        if (i > 0 && x < 1150 && x > -190) this.sprite('seam' + i, 'tree', x, 431, -2, 2.1);
+      }
+      const first = Math.floor(offset / 960);
+      for (let i = 0; i < 2; i++) {
+        const index = i + first;
+        this.pavement[i]
+          .setPosition(index * 960 - offset, 369 + Math.max(0, Math.min(43, (track - 2340) * 0.1)))
+          .setFlipX(!!(index % 2));
+      }
+      // The room's floor renders above the street pavement.
+
+      this.marks.fillStyle(0xa6c8e3, 0.07);
+      this.marks.fillRect(0, 0, 960, 540);
+      if (track < 2450)
+        for (let i = Math.floor(offset / 498); i * 498 < offset + 1100; i++) {
+          const obj = ['arrow', 'lamp', 'crates', 'tree', 'lamp'][i % 5];
+          this.sprite(
+            'decor' + (i % 4),
+            obj,
+            i * 498 + 96 - offset,
+            G - 6,
+            1,
+            obj === 'tree' ? 0.89 : 1
+          );
+        }
+      for (let i = Math.floor(offset / 200); i * 200 < offset + 970; i++) {
+        const x = i * 200 - offset,
+          style = ['iron', 'wood', 'stripe'][Math.floor(i / 11) % 3];
+        this.sprite('walk' + (i % 7), style, x + 100, upper - 4, 5)?.setDisplaySize(206, 25);
+      }
+      for (let i = 0; i < spikes.length; i++) {
+        const x = spikes[i] - offset;
+        if (x < -80 || x > 1040) continue;
+        this.sprite('frost' + i, 'magic12', x, G - 18, 6)?.setDisplaySize(94, 47);
+      }
+      this.venues(r, track);
+      if (offset > finishX - 1520 && r.blast > 113)
+        this.sprite('exit', 'arch', finishX - offset, G + 4, 4, 0.85);
+      if (!this.reduced) {
+        const x = offset * 1.17;
+        for (let i = Math.floor(x / 292); i * 292 < x + 990; i++) {
+          const pos = i * 292 + 146 - x;
+          if (pos < indoor || pos > indoor + 1640)
+            this.sprite('bank' + (i % 6), 'drift', pos, 548, 21, 1.04);
+        }
+      }
+    }
+    venues(r, track) {
+      const flame = (key, x, y, t, k) =>
+        this.sprite(key, 'flames' + (1 + (Math.floor(t / 5) % 8)), x, y, 2, k);
+      const pubX = 6560 + 731 - track;
+      if (r.fire && pubX > -300) {
+        for (let i = 0; i < 4; i++) {
+          const elapsed = r.fire - 8 * i;
+          if (elapsed > 0)
+            flame(
+              'pub' + i,
+              pubX + 44 * i,
+              190,
+              elapsed,
+              Math.min(elapsed / 15, 1) * (0.74 + 0.22 * (i % 2))
+            );
+        }
+        if (r.fire > 20) flame('door', pubX + 76, 373, r.fire, 1.07);
+      }
+      if (!r.grannyAge) return;
+      const x = balconyX(r),
+        t = r.blast;
+      if (!t) {
+        const a = r.grannyAge % 93;
+        const pose = r.ready
+          ? 2
+          : a <= 22
+            ? 1 + Math.floor(a / 6)
+            : a < 39
+              ? 5 + Math.floor((a - 23) / 4)
+              : 1;
+        this.sprite('granny', 'granny' + pose, x, sill, 2, 1.03);
+        if (!r.ready && a < 29) this.cry.setVisible(true).setPosition(x - 48, sill - 27);
+        if (r.ready) {
+          this.front.lineStyle(3, 0xffdb55, 1);
+          this.front.strokeCircle(x, sill - 29, 42 + Math.sin(r.grannyAge * 0.3) * 4);
+        }
+        return;
+      }
+      this.shadow.fillStyle(0x301e25, 0.96);
+      this.shadow.fillRoundedRect(x - 93, sill - 99, 184, 105, 6);
+      for (let i = 0; i < 3; i++)
+        flame('flat' + i, x - 56 + i * 56, sill + 3, t + 9 * i, 0.85 + 0.17 * (i % 2));
+      if (t < 41)
+        this.sprite('blast', 'flames' + (9 + Math.floor((t - 1) / 5)), x, sill - 22, 9, 1.35);
+      const a = Math.min(t / 73, 1);
+      this.sprite(
+        'tumble',
+        'granny' + (a < 1 ? 9 + (Math.floor(t / 6) % 4) : 13 + (Math.floor(t / 15) % 2)),
+        x - 230 * a,
+        sill + (G - sill) * a * a - 46 * Math.sin(Math.PI * a),
+        9,
+        1.08
+      );
     }
     status(key, status, x, y, tick) {
       if (status.burn > 0) this.sprite(key, 'magic1', x, y - 32, 14, 1.1, -Math.PI / 2);

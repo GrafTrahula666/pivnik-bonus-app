@@ -65,6 +65,8 @@ export class Controls {
         'ArrowLeft',
         'ArrowRight',
         'ArrowUp',
+        'ArrowDown',
+        'KeyS',
         'Space',
         'KeyW',
         'KeyX',
@@ -80,7 +82,9 @@ export class Controls {
     }
     if (e.repeat) return;
     this.keys.add(e.code);
-    if (['ArrowUp', 'Space', 'KeyW'].includes(e.code)) this.edges.jump = true;
+    if (['ArrowUp', 'KeyW'].includes(e.code)) this.edges.rise = true;
+    if (['ArrowDown', 'KeyS'].includes(e.code)) this.edges.drop = true;
+    if (e.code === 'Space') this.edges.jump = true;
     if (e.code === 'Escape' || e.code === 'KeyP') {
       this.onPause();
       return;
@@ -116,10 +120,15 @@ export class Controls {
         h.zone = zone;
       }
       if (dy < -28 && dy < h.lastY - 1 && !h.up) {
-        this.edges.jump = true;
+        this.edges.rise = true;
         h.up = true;
       }
       if (dy > -10) h.up = false;
+      if (dy > 28 && !h.down) {
+        this.edges.drop = true;
+        h.down = true;
+      }
+      if (dy < 10) h.down = false;
       h.lastY = dy;
       this.knob.style.transform =
         'translate(' + clamp(dx, -27, 27) + 'px,' + clamp(dy, -6, 6) + 'px)';

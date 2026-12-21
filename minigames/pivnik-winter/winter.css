@@ -245,6 +245,32 @@ h2 {
     0 3px 0 #4c271e;
   color: #fff4d6;
 }
+#poster .actions {
+  gap: 4px;
+}
+#poster .quiet {
+  padding-inline: 7px;
+}
+#poster [data-exit] {
+  display: block;
+}
+@media (max-height: 360px) {
+  #poster {
+    padding-block: 6px;
+  }
+  #poster .actions button {
+    padding-block: 7px;
+  }
+  #poster h1 {
+    font-size: clamp(34px, 11vh, 40px);
+  }
+  #poster #mode-help {
+    margin: 4px 0;
+  }
+  .boss-hud {
+    min-width: 34vw;
+  }
+}
 .primary span {
   margin-left: 9px;
 }
@@ -479,6 +505,12 @@ h2 {
   text-align: center;
   pointer-events: none;
   text-wrap: balance;
+}
+#callout.combo {
+  left: max(12px, env(safe-area-inset-left));
+  top: max(53px, 10vh);
+  transform: none;
+  font-size: clamp(12px, 2.7vh, 19px);
 }
 #callout {
   top: max(55px, 14vh);

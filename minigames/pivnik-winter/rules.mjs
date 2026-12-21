@@ -3,7 +3,7 @@ import { heroFor } from './heroes.mjs';
 import { bindings } from './bindings.mjs';
 
 export const RULES = {
-  version: 2,
+  version: 3,
   width: 960,
   height: 540,
   ground: 426,
