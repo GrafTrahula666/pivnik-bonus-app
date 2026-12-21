@@ -100,6 +100,9 @@ try {
           initData: 'fixture-init',
           ready() {}, expand() {}, setHeaderColor() {}, setBackgroundColor() {}, setBottomBarColor() {},
           isVersionAtLeast() { return true; },
+          platform: 'android', isFullscreen: false,
+          requestFullscreen() { this.isFullscreen = true; },
+          exitFullscreen() { this.isFullscreen = false; },
           get isVerticalSwipesEnabled() { return window.fixtureTelegramSwipesEnabled; },
           disableVerticalSwipes() { window.fixtureTelegramSwipesEnabled = false; },
           enableVerticalSwipes() { window.fixtureTelegramSwipesEnabled = true; },
@@ -520,9 +523,18 @@ try {
         assert.match(await cta.innerText(), /ЖМИ\s*→/);
         assert((await cta.boundingBox()).y > card.y + card.height * .65);
         await cta.click();
-        await page.frameLocator('#labGameDialog iframe').locator('#poster:visible').waitFor();
+        const winterFrame = page.frameLocator('#labGameDialog iframe');
+        await winterFrame.locator('html.tg-fullscreen #poster:visible').waitFor();
+        await page.setViewportSize({ width: 844, height: 390 });
+        await winterFrame.locator('#start').click();
+        await winterFrame.locator('#field:visible').waitFor();
+        const canvas = await winterFrame.locator('#picture canvas').boundingBox();
+        assert(Math.abs(canvas.x) < 1 && Math.abs(canvas.width - 844) < 1);
+        assert(Math.abs(canvas.width / canvas.height - 16 / 9) < .01);
         await page.evaluate(() => window.fixtureTelegramBack());
         await page.locator('#labGameDialog iframe').waitFor({ state: 'detached' });
+        assert.equal(await page.evaluate(() => window.Telegram.WebApp.isFullscreen), false);
+        await page.setViewportSize({ width: 320, height: 568 });
         await screen('client');
         await page.locator('.winter-lab-entry').click();
         await screen('spaceverse-lab');

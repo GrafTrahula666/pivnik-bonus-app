@@ -5,6 +5,11 @@
   --wine: #aa362b;
   --ink: #221c22;
   --lift: 0px;
+  --safe-top: max(env(safe-area-inset-top), var(--host-top, 0px));
+  --safe-right: max(env(safe-area-inset-right), var(--host-right, 0px));
+  --safe-bottom: max(env(safe-area-inset-bottom), var(--host-bottom, 0px));
+  --safe-left: max(env(safe-area-inset-left), var(--host-left, 0px));
+  --control-base: max(14px, var(--safe-bottom) + 4px);
   font-family: Georgia, 'Times New Roman', serif;
 }
 * {
@@ -53,6 +58,22 @@ input:focus-visible {
   display: block;
   max-width: 100%;
   max-height: 100%;
+}
+/* Keep the 960 × 540 simulation and input plane intact. On wide phones
+   trim only sky and foreground, retaining at least 360 world units vertically.
+   Override the inline FIT dimensions even in the reduced-resolution renderer. */
+@media (min-aspect-ratio: 16/9) {
+  #picture canvas {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    margin: 0 !important;
+    max-width: none;
+    max-height: none;
+    width: min(100vw, 266.666667vh) !important;
+    height: min(56.25vw, 150vh) !important;
+  }
 }
 #field {
   position: absolute;
@@ -204,8 +225,8 @@ input:focus-visible {
 .leave {
   position: absolute;
   z-index: 2;
-  right: max(1.5vw, env(safe-area-inset-right));
-  top: max(2vh, env(safe-area-inset-top));
+  right: max(1.5vw, var(--safe-right));
+  top: max(2vh, var(--safe-top));
   width: clamp(36px, 8vh, 48px);
   aspect-ratio: 1;
   border: 1px solid #ebc786;
@@ -358,7 +379,7 @@ h1 em {
 }
 #roster {
   position: absolute;
-  bottom: max(2.2vh, env(safe-area-inset-bottom));
+  bottom: max(2.2vh, var(--safe-bottom));
   display: flex;
   gap: min(1.15vw, 2.1vh);
   width: max-content;
@@ -423,7 +444,7 @@ h1 em {
     width: 100%;
     left: 0;
     transform: none;
-    top: max(4vh, env(safe-area-inset-top));
+    top: max(4vh, var(--safe-top));
   }
   h1 {
     font-size: min(5.85vw, 4.2vh);
@@ -441,7 +462,7 @@ h1 em {
     position: absolute;
     width: 96%;
     margin: 0;
-    top: calc(44.5vh - max(4vh, env(safe-area-inset-top)));
+    top: calc(44.5vh - max(4vh, var(--safe-top)));
     left: 2%;
     display: flex;
     justify-content: space-evenly;
@@ -508,7 +529,7 @@ h1 em {
     flex-wrap: wrap;
     gap: 1.2vh 2.6vw;
     justify-content: center;
-    bottom: max(1.3vh, env(safe-area-inset-bottom));
+    bottom: max(1.3vh, var(--safe-bottom));
   }
   #roster button {
     height: min(6.7vh, 15.5vw);
@@ -582,8 +603,8 @@ h2 {
 .sheet {
   display: grid;
   place-items: center;
-  padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
-    max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  padding: max(10px, var(--safe-top)) max(12px, var(--safe-right))
+    max(10px, var(--safe-bottom)) max(12px, var(--safe-left));
   background: #0d1626ad;
 }
 .paper {
@@ -638,9 +659,9 @@ h2 {
 }
 #hud {
   position: absolute;
-  top: max(9px, env(safe-area-inset-top));
-  left: max(12px, env(safe-area-inset-left));
-  right: max(12px, env(safe-area-inset-right));
+  top: max(9px, var(--safe-top));
+  left: max(12px, var(--safe-left));
+  right: max(12px, var(--safe-right));
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -714,7 +735,7 @@ h2 {
 #jump,
 #super {
   position: absolute;
-  bottom: calc(max(24px, env(safe-area-inset-bottom) + 24px) + var(--lift));
+  bottom: calc(var(--control-base) + var(--lift));
   border: 2px solid #ffdfaabf;
   box-shadow:
     inset 0 0 0 2px #372c33b0,
@@ -725,8 +746,8 @@ h2 {
   padding: 0;
 }
 #stick {
-  left: max(22px, env(safe-area-inset-left) + 12px);
-  width: clamp(96px, 16vw, 132px);
+  left: max(16px, var(--safe-left) + 2px);
+  width: clamp(92px, 11vw, 132px);
   height: 52px;
   border-radius: 32px;
   display: flex;
@@ -748,7 +769,7 @@ h2 {
   border: 1px solid #ffedc8;
 }
 #jump {
-  right: max(22px, env(safe-area-inset-right) + 12px);
+  right: max(22px, var(--safe-right) + 12px);
   height: clamp(64px, 17vh, 80px);
   aspect-ratio: 1;
   border-radius: 50%;
@@ -758,9 +779,9 @@ h2 {
 }
 #super {
   bottom: calc(
-    max(24px, env(safe-area-inset-bottom) + 24px) + var(--lift) + clamp(53px, 14vh, 72px)
+    var(--control-base) + var(--lift) + clamp(53px, 14vh, 72px)
   );
-  right: max(78px, env(safe-area-inset-right) + 68px);
+  right: max(78px, var(--safe-right) + 68px);
   width: 49px;
   height: 49px;
   border-radius: 50%;
@@ -781,15 +802,15 @@ h2 {
 }
 .lefty #stick {
   left: auto;
-  right: max(22px, env(safe-area-inset-right) + 12px);
+  right: max(16px, var(--safe-right) + 2px);
 }
 .lefty #jump {
   right: auto;
-  left: max(22px, env(safe-area-inset-left) + 12px);
+  left: max(22px, var(--safe-left) + 12px);
 }
 .lefty #super {
   right: auto;
-  left: max(78px, env(safe-area-inset-left) + 68px);
+  left: max(78px, var(--safe-left) + 68px);
 }
 #callout,
 #cancel {
@@ -805,7 +826,7 @@ h2 {
   text-wrap: balance;
 }
 #callout.combo {
-  left: max(12px, env(safe-area-inset-left));
+  left: max(12px, var(--safe-left));
   top: max(53px, 10vh);
   transform: none;
   font-size: clamp(12px, 2.7vh, 19px);
@@ -818,10 +839,24 @@ h2 {
   max-width: 70vw;
 }
 #cancel {
-  bottom: calc(24px + env(safe-area-inset-bottom));
+  bottom: calc(24px + var(--safe-bottom));
   min-width: 86px;
   min-height: 34px;
   font: 600 12px/24px system-ui;
+}
+/* Keep the game edge-to-edge underneath Telegram's floating window controls. */
+.tg-fullscreen .leave {
+  top: max(48px, var(--host-top, 0px));
+}
+@media (orientation: landscape) {
+  .tg-fullscreen #hud {
+    top: 6px;
+    left: max(18vw, 100px, var(--host-left, 0px));
+    right: max(18vw, 100px, var(--host-right, 0px));
+  }
+  .tg-fullscreen #callout.combo {
+    top: max(56px, var(--host-top, 0px));
+  }
 }
 #rotate {
   z-index: 5;

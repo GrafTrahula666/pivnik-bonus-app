@@ -1856,6 +1856,43 @@ function backFromLabSection() {
   else switchScreen('client');
 }
 
+// Fullscreen belongs to this game only. Preserve an existing fullscreen session.
+let closeWinterViewport = null;
+function openWinterViewport(dialog) {
+  const bridge = tg;
+  if (IS_VK || !bridge || !['android', 'android_x', 'ios'].includes(bridge.platform)) return;
+  const events = ['fullscreenChanged', 'safeAreaChanged', 'contentSafeAreaChanged', 'viewportChanged'];
+  const update = () => {
+    const frame = dialog.querySelector('iframe');
+    if (!dialog.open || !frame?.contentWindow) return;
+    const inset = (side) => (bridge.safeAreaInset?.[side] || 0) + (bridge.isFullscreen ? bridge.contentSafeAreaInset?.[side] || 0 : 0);
+    frame.contentWindow.postMessage({
+      channel: 'pivnik-winter', v: 1, type: 'viewport', fullscreen: !!bridge.isFullscreen,
+      insets: [inset('top'), inset('right'), inset('bottom'), inset('left')]
+    }, location.origin);
+  };
+  let requested = false;
+  try {
+    bridge.expand?.();
+    if (bridge.isVersionAtLeast?.('8.0')) {
+      for (const name of events) bridge.onEvent?.(name, update);
+      if (!bridge.isFullscreen && bridge.requestFullscreen) {
+        bridge.requestFullscreen();
+        requested = true;
+      }
+    }
+  } catch { /* Older clients still use the expanded viewport. */ }
+  dialog.addEventListener('load', update, true);
+  closeWinterViewport = () => {
+    dialog.removeEventListener('load', update, true);
+    for (const name of events) bridge.offEvent?.(name, update);
+    if (requested) {
+      try { bridge.exitFullscreen?.(); } catch { /* Host already closed it. */ }
+    }
+    closeWinterViewport = null;
+  };
+}
+
 function mountLabGame(dialog, url, title, onLoad) {
   const frame = document.createElement('iframe');
   frame.title = title;
@@ -1887,7 +1924,8 @@ async function openLabGame(game) {
     if (!IS_VK) tg?.BackButton?.show();
   }
   if (!chess) {
-    mountLabGame(dialog, winter ? '/winter-fight/?lab=1&v=2' : '/run/?lab=1', title);
+    if (winter) openWinterViewport(dialog);
+    mountLabGame(dialog, winter ? '/winter-fight/?lab=1&v=3' : '/run/?lab=1', title);
     return;
   }
 
@@ -4314,6 +4352,7 @@ $('#labWinterFight')?.addEventListener('click', () => void openLabGame('winter')
 $('#labChessLink')?.addEventListener('click', () => void openLabGame('chess'));
 $('#labGameDialog')?.addEventListener('close', (event) => {
   if (!event.currentTarget.open) {
+    closeWinterViewport?.();
     setWinterSwipeGuard(false);
     if (winterFromHome) {
       winterFromHome = false;

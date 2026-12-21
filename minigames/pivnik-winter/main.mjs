@@ -211,6 +211,15 @@ listen(window, 'message', (e) => {
     typeof m.type !== 'string'
   )
     return;
+  if (m.type === 'viewport' && Array.isArray(m.insets)) {
+    const root = document.documentElement;
+    root.classList.toggle('tg-fullscreen', m.fullscreen === true);
+    for (const [i, side] of ['top', 'right', 'bottom', 'left'].entries()) {
+      const px = Number(m.insets[i]);
+      if (Number.isFinite(px)) root.style.setProperty('--host-' + side, Math.min(120, Math.max(0, px)) + 'px');
+    }
+    return;
+  }
   reward.message(m);
   if (m.type === 'init') boot();
 });
