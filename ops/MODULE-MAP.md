@@ -110,6 +110,15 @@ the fixed HTTPS destination after a bounded availability check. PIVNIK
 credentials stay out of the external frame URL. Wheel rules, history and prize
 handling continue through the existing wheel UI and endpoints.
 
+Chapter I of Новогодний переполох launches from the Telegram winter home
+and the games menu on both platforms. The parent requires the client session,
+profile and accepted terms. The gateway proxies the public static files to
+the Express mount at `/winter-fight/`. VK Hosting copies the same game assets.
+The game starts in a same-origin `?lab=1` iframe after a parent handshake.
+Only the parent manages Telegram vertical swipes. Closing the game returns
+to the calling screen. There is no result, rewards or wallet API. Chapters
+II and III are marked as coming soon.
+
 PANTHEON opens the current League and achievement catalog. The earlier
 `feat/league-season-champions-20261003` archive is exposed by the same
 `getLeagueSeasons` module in both servers, with auth and accepted rules.

@@ -302,6 +302,53 @@
 
 
 
+#appShell.pivnik-winter .winter-game-entry {
+  position: absolute;
+  z-index: 2;
+  top: clamp(8px, 3cqh, 15px);
+  left: 20px;
+  width: clamp(114px, 35cqw, 164px);
+  aspect-ratio: 1;
+  box-sizing: border-box;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-evenly;
+  padding: clamp(27px, 8.4cqw, 39px) 0 3px;
+  border: 1px solid #ffbd80 !important;
+  border-radius: clamp(13px, 4cqw, 20px);
+  color: #fff !important;
+  background: #940d10 url("gift-card.webp") center / cover no-repeat !important;
+  box-shadow: 0 2px 12px #fa251438, inset 0 0 3px #ffd6b480 !important;
+  text-align: center;
+  text-shadow: 0 1px 3px #590005;
+  cursor: pointer;
+}
+
+.winter-game-entry strong {
+  font: 800 13.6cqw/1 var(--winter-font);
+  letter-spacing: -.035em;
+}
+
+.winter-game-entry small {
+  font: 600 8.1cqw/1.12 var(--winter-font);
+  letter-spacing: -.02em;
+}
+
+.winter-game-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: .35em;
+  color: #ffe49a;
+  font: 850 9.3cqw/1 var(--winter-font);
+  letter-spacing: .04em;
+}
+
+.winter-game-cta span { font-size: 1.45em; line-height: .8; transform: translateY(-.1em); }
+.winter-game-entry:focus-visible { outline: 3px solid white; outline-offset: 3px; }
+.winter-game-entry:active { filter: brightness(1.16); }
+
 .winter-tree-hit {
   position: absolute;
   width: 45%;
@@ -576,6 +623,7 @@ body:has(#appShell.pivnik-winter) dialog.lab-dialog[open] {
 @media (max-width: 355px) {
   .winter-home, .winter-visit-dialog { padding-inline: 14px; }
   .winter-scene { margin-inline: -14px; }
+  #appShell.pivnik-winter .winter-game-entry { left: 14px; }
   .winter-id { gap: 16px; }
   .winter-home #clientName { font-size: 14px; }
   .winter-liters #beerProgressBar { gap: 3px; }

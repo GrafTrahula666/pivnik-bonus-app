@@ -12,17 +12,18 @@ const { documentSecurityHeaders, renderAppIndex } = await import('../universal-s
 const root = process.cwd();
 const output = path.join(root, 'artifacts/pivnik-lab-browser-smoke');
 await fs.mkdir(output, { recursive: true });
-const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
+const mime = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.m4a': 'audio/mp4', '.css': 'text/css', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
 const tgIndex = await renderAppIndex('telegram');
+let servingPlatform;
 const server = createServer(async (req, res) => {
   try {
     const u = new URL(req.url, 'http://localhost');
-    const isVk = u.searchParams.get('bundle') === 'vk' || req.headers.referer?.includes('bundle=vk');
+    const isVk = servingPlatform === 'vk';
     const base = isVk ? path.join(root, 'vk-hosting-build') : root;
     let name = decodeURIComponent(u.pathname).replace(/^\/+/, '') || 'index.html';
-    if (name === 'run/') name += 'index.html';
-    const file = path.resolve(base, isVk ? name : name.replace(/^run\//, 'minigames/pivnik-run/'));
-    assert(file.startsWith(base + '/'));
+    if (name === 'run/' || name === 'winter-fight/') name += 'index.html';
+    const file = path.resolve(base, isVk ? name : name.replace(/^run\//, 'minigames/pivnik-run/').replace(/^winter-fight\//, 'minigames/pivnik-winter/'));
+    assert(file.startsWith(base + path.sep));
     const data = name === 'index.html' && !isVk ? tgIndex : await fs.readFile(file);
     res.writeHead(200, { ...(name === 'index.html' && !isVk ? documentSecurityHeaders('telegram') : {}), 'content-type': mime[path.extname(name)] || 'application/octet-stream', 'cache-control': 'no-store' });
     res.end(data);
@@ -36,6 +37,7 @@ const diagnostics = [];
 let activePage;
 try {
   for (const platform of ['telegram', 'vk']) {
+    servingPlatform = platform;
     for (const width of [320, 390, 430, 1280]) {
       const name = `${platform}-${width}`;
       // The normal visual smoke uses reduced motion. Add actual moving-liquid
@@ -339,6 +341,7 @@ try {
       await waitForTelegramSwipes(true);
       assert.equal(await page.locator('.lab-projector:visible').count(), 5);
       await page.locator('#labGuide').click();
+      await textIs('#labWelcome .lab-guide-list', 'Новогодний переполох');
       await page.locator('#labWelcomeContinue').click();
       await page.locator('#labPlayground').click();
       await page.locator('#labWheel').click();
@@ -359,7 +362,12 @@ try {
       }
       await page.locator('#wheelBackButton').click();
       await open('labPlaygroundDialog');
+      assert.equal(await page.locator('#labWinterFight').isVisible(), true);
       if (width === 390) {
+        await page.locator('#labWinterFight').click();
+        const winter = page.frameLocator('#labGameDialog iframe');
+        await winter.locator('#poster:visible [data-exit]').click();
+        await page.locator('#labGameDialog iframe').waitFor({ state: 'detached' });
         await page.locator('#labChessLink').click();
         await textIs('#labGameStatus', 'Шахматы временно недоступны');
         await close('labGameDialog');
@@ -501,12 +509,26 @@ try {
         assert.equal(profile.profileFrame, 'visit-aurora');
         await page.evaluate(() => window.fixtureTelegramBack());
         await page.locator('.winter-visit-dialog').waitFor({ state: 'hidden' });
+        const gift = page.locator('.winter-game-entry');
+        const card = await gift.boundingBox();
+        const scene = await page.locator('.winter-scene').boundingBox();
+        assert(Math.abs(card.width - card.height) < 1 && card.x + card.width < scene.x + scene.width / 2);
+        assert(card.y >= scene.y && card.y - scene.y < 20);
+        assert(await gift.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
+        const cta = gift.locator('.winter-game-cta');
+        assert.match(await cta.innerText(), /ЖМИ\s*→/);
+        assert((await cta.boundingBox()).y > card.y + card.height * .65);
+        await cta.click();
+        await page.frameLocator('#labGameDialog iframe').locator('#poster:visible').waitFor();
+        await page.evaluate(() => window.fixtureTelegramBack());
+        await page.locator('#labGameDialog iframe').waitFor({ state: 'detached' });
+        await screen('client');
         await page.locator('.winter-lab-entry').click();
         await screen('spaceverse-lab');
         await page.evaluate(() => window.fixtureTelegramBack());
         await screen('client');
         assert.deepEqual(errors, [], 'winter Telegram: browser exceptions');
-        results.push({ name: 'telegram-winter-320', passed: true, checks: 'visits, Lab and Telegram Back' });
+        results.push({ name: 'telegram-winter-320', passed: true, checks: 'visits, winter game tile, Lab and Telegram Back' });
       }
       await context.close();
       activePage = null;

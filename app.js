@@ -1334,6 +1334,10 @@ function switchScreen(target, navigation = {}) {
 // Back must retain fromHistory even when the legacy overlay wraps switchScreen.
 const navigateScreen = switchScreen;
 window.__PIVNIK_GO_BACK__ = () => {
+  if (winterFromHome && $('#labGameDialog').open) {
+    $('#labGameDialog').close();
+    return;
+  }
   const visitDialog = $('.winter-visit-dialog[open]');
   if (visitDialog) {
     visitDialog.close();
@@ -1760,6 +1764,7 @@ async function contactOwnerAboutItem(code) {
 const LAB_SCREENS = new Set(['spaceverse-lab', 'spaceverse-business', 'wheel', 'league', 'league-seasons']);
 let labSession = false;
 let labLeaving = false;
+let winterFromHome = false;
 let wheelFromPlayground = false;
 let spaceverseLeadMode = 'business';
 let spaceverseLeadPending = false;
@@ -1779,12 +1784,16 @@ function finishLabSession() {
 
 window.addEventListener('popstate', () => {
   labLeaving = false;
+  if (winterFromHome && !history.state?.pivnikWinterFight) {
+    $('#labGameDialog').close();
+    return;
+  }
   if (!labSession || history.state?.pivnikLab) return;
   window.__PIVNIK_GO_BACK__();
   if (labSession) pushLabHistory();
 });
 if (!IS_VK) tg?.BackButton?.onClick(() => {
-  if (labSession || $('.winter-visit-dialog[open]')) window.__PIVNIK_GO_BACK__();
+  if (labSession || winterFromHome || $('.winter-visit-dialog[open]')) window.__PIVNIK_GO_BACK__();
 });
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || !labSession || $('dialog.lab-dialog[open]') || !$('.modal.open')) return;
@@ -1814,7 +1823,25 @@ function showLabDialog(id) {
 }
 
 function openLabPlayground() {
+  $('#labWinterFight').hidden = !winterFightAvailable();
   showLabDialog('labPlaygroundDialog');
+}
+
+function winterFightAvailable() {
+  return !!state.token && !!state.profile?.id && !!state.profile.termsAccepted;
+}
+
+let winterSwipeOwner = null;
+function setWinterSwipeGuard(active) {
+  if (!active && winterSwipeOwner) {
+    winterSwipeOwner.enableVerticalSwipes();
+    winterSwipeOwner = null;
+  } else if (active && !winterSwipeOwner && !IS_VK && tg?.isVersionAtLeast?.('7.7')
+      && tg.isVerticalSwipesEnabled === true && typeof tg.disableVerticalSwipes === 'function'
+      && typeof tg.enableVerticalSwipes === 'function') {
+    tg.disableVerticalSwipes();
+    winterSwipeOwner = tg;
+  }
 }
 
 function closeLabDialog() {
@@ -1843,16 +1870,24 @@ function mountLabGame(dialog, url, title, onLoad) {
 
 async function openLabGame(game) {
   const dialog = $('#labGameDialog');
-  if (dialog.open) return;
+  if (dialog.open || !['chess', 'run', 'winter'].includes(game)) return;
+  if (game === 'winter' && !winterFightAvailable()) return;
   const chess = game === 'chess';
-  const title = chess ? 'Ruslanych AI' : 'PIVNIK RUN';
+  const winter = game === 'winter';
+  const title = winter ? 'Новогодний переполох' : chess ? 'Ruslanych AI' : 'PIVNIK RUN';
+  dialog.classList.toggle('lab-winter-fight', winter);
   $('#labGameTitle').textContent = title;
   const status = $('#labGameStatus');
   status.hidden = !chess;
   status.textContent = 'Подключаем Ruslanych AI…';
   showLabDialog(dialog.id);
+  if (winter && !labSession) {
+    winterFromHome = true;
+    history.pushState({ ...history.state, pivnikWinterFight: true }, '');
+    if (!IS_VK) tg?.BackButton?.show();
+  }
   if (!chess) {
-    mountLabGame(dialog, '/run/?lab=1', title);
+    mountLabGame(dialog, winter ? '/winter-fight/?lab=1' : '/run/?lab=1', title);
     return;
   }
 
@@ -1883,6 +1918,18 @@ async function openLabGame(game) {
 window.addEventListener('message', (event) => {
   const dialog = $('#labGameDialog');
   const frame = $('iframe', dialog);
+  if (dialog.open && dialog.classList.contains('lab-winter-fight') && frame && event.origin === location.origin
+      && event.source === frame.contentWindow) {
+    const m = event.data;
+    if (!m || typeof m !== 'object' || m.channel !== 'pivnik-winter' || m.v !== 1) return;
+    if (m.type === 'close' && Object.keys(m).length === 3) { dialog.close(); return; }
+    if (!winterFightAvailable()) { dialog.close(); return; }
+    if (m.type === 'ready' && Object.keys(m).length === 3)
+      frame.contentWindow.postMessage({ channel: 'pivnik-winter', v: 1, type: 'init' }, location.origin);
+    if (m.type === 'swipes' && typeof m.active === 'boolean' && Object.keys(m).length === 4)
+      setWinterSwipeGuard(m.active);
+    return;
+  }
   if (dialog.open && frame?.title === 'PIVNIK RUN' && event.origin === location.origin
       && event.source === frame.contentWindow && event.data === 'pivnik-run-exit') dialog.close();
 });
@@ -2780,7 +2827,7 @@ function startVisitProgress() {
   if (IS_VK || visitProgressMount || !state.profile?.termsAccepted) return;
   visitProgressMount = Promise.resolve(window.__PIVNIK_HOME_READY__)
     .catch(() => {})
-    .then(() => import('/assets/pivnik-winter/winter.js?v=6'))
+    .then(() => import('/assets/pivnik-winter/winter.js?v=8'))
     .then(({ mountVisitProgress }) => mountVisitProgress({
       renderFrame: (code) => avatarInlineHtml({ ...state.profile, profileFrame: code }, "winter-fitting"),
       fetchProgress: () => api('/api/me/visits', { retries: 0 }),
@@ -4235,9 +4282,20 @@ $('#labLeague')?.addEventListener('click', () => { closeLabDialog(); switchScree
 $('#labAchievements')?.addEventListener('click', () => { closeLabDialog(); openAchievementHub(); });
 $('#labWelcomeContinue')?.addEventListener('click', closeLabDialog);
 $('#labRun')?.addEventListener('click', () => void openLabGame('run'));
+$('#labWinterFight')?.addEventListener('click', () => void openLabGame('winter'));
 $('#labChessLink')?.addEventListener('click', () => void openLabGame('chess'));
 $('#labGameDialog')?.addEventListener('close', (event) => {
-  if (!event.currentTarget.open) $('.lab-game-content', event.currentTarget).replaceChildren();
+  if (!event.currentTarget.open) {
+    setWinterSwipeGuard(false);
+    if (winterFromHome) {
+      winterFromHome = false;
+      if (!IS_VK) tg?.BackButton?.hide();
+      if (history.state?.pivnikWinterFight) history.back();
+      $('.winter-game-entry')?.focus({ preventScroll: true });
+    }
+    event.currentTarget.classList.remove('lab-winter-fight');
+    $('.lab-game-content', event.currentTarget).replaceChildren();
+  }
 });
 $('#openLeagueSeasons')?.addEventListener('click', () => switchScreen('league-seasons'));
 $('#leagueSeasonsBackButton')?.addEventListener('click', () => window.__PIVNIK_GO_BACK__());

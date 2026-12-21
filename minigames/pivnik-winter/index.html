@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <title>Новогодний переполох · Пивник</title>
+    <link rel="stylesheet" href="winter.css" />
+  </head>
+  <body>
+    <main id="stage" aria-label="Новогодний переполох">
+      <div id="picture" aria-hidden="true"></div>
+      <section id="field" aria-label="Поле боя" hidden>
+        <div id="hud">
+          <div class="vital">
+            <span>Кирилл</span><strong id="health" aria-label="Здоровье"></strong>
+          </div>
+          <div class="boss-hud">
+            <div><b id="roman">I</b><span id="place">Безумный снеговик</span></div>
+            <div class="track"><i id="boss-hp"></i></div>
+          </div>
+          <button id="pause" data-role="pause" aria-label="Пауза">Ⅱ</button>
+        </div>
+        <output id="callout" hidden></output>
+        <div id="cancel" hidden>× Отмена</div>
+        <button id="stick" data-role="stick" aria-label="Стик движения и смены яруса">
+          <i>‹</i><b id="knob"></b><i>›</i>
+        </button>
+        <button id="jump" data-role="jump" aria-label="Прыжок">↑</button>
+        <button id="super" data-role="super" aria-label="Чёрная орбита"><span>✦</span></button>
+      </section>
+      <section class="screen" id="poster" hidden>
+        <div class="theatre" aria-hidden="true">
+          <div class="flurries"></div>
+          <div class="solo"><div id="performer"></div></div>
+        </div>
+        <button class="leave" data-exit aria-label="Выйти из игры">×</button>
+        <section class="bill">
+          <h1>Новогодний<br /><em>переполох</em></h1>
+          <ol class="chapters" aria-label="Главы">
+            <li><b>I</b>Безумный снеговик</li>
+            <li><b>II</b>Дед Мороз <small>Скоро</small></li>
+            <li><b>III</b>Ёлка <small>Скоро</small></li>
+          </ol>
+        </section>
+        <section class="billing">
+          <div aria-live="polite">
+            <p class="role" id="hero-index"></p>
+            <h2 id="actor-name"></h2>
+            <p id="weapon"></p>
+            <p id="special"></p>
+          </div>
+          <div class="tabs" role="group" aria-label="Режим боя">
+            <button data-mode="normal" aria-pressed="true">Обычный</button>
+            <button data-mode="hardcore" aria-pressed="false">Хардкор</button>
+          </div>
+          <p id="mode-help">Автоогонь · Стик ↑↓ меняет ярус</p>
+          <button id="start">В путь <span>➜</span></button>
+          <button id="arena">Тренировка с боссом</button>
+        </section>
+        <div id="roster" role="group" aria-label="Выбор героя"></div>
+      </section>
+      <section class="sheet" id="intermission" hidden>
+        <div class="paper">
+          <p class="eyebrow">Заснеженный двор</p>
+          <h2>Антракт</h2>
+          <div class="options">
+            <label
+              >Частота кадров
+              <select id="fps">
+                <option value="auto">Авто</option>
+                <option value="60">60 FPS</option>
+                <option value="30">30 FPS</option>
+              </select></label
+            >
+            <label
+              >Высота кнопок
+              <select id="lift">
+                <option value="0">Обычная</option>
+                <option value="12">Выше</option>
+                <option value="24">Высокая</option>
+              </select></label
+            >
+            <label><input id="lefty" type="checkbox" /> Для левшей</label
+            ><label><input id="swipes" type="checkbox" /> Защита от случайных свайпов</label>
+            <label><input id="music" type="checkbox" /> Музыка и звуки</label
+            ><label><input id="calm" type="checkbox" /> Меньше вспышек и тряски</label>
+          </div>
+          <div class="actions">
+            <button class="primary" id="resume">Продолжить</button
+            ><button class="quiet" id="again">Заново</button
+            ><button class="quiet" id="recast">Сменить героя</button
+            ><button class="quiet" data-exit>Выйти из игры</button>
+          </div>
+        </div>
+      </section>
+      <section class="sheet" id="result" hidden>
+        <div class="paper">
+          <p class="eyebrow">Кирилл · Заснеженный двор</p>
+          <h2 id="outcome"></h2>
+          <p id="result-text"></p>
+          <p id="sequel" hidden>Глава II · Дед Мороз — скоро</p>
+          <div class="actions">
+            <button class="primary" id="retry">Ещё раз →</button
+            ><button class="quiet" id="choose">К афише</button
+            ><button class="quiet" data-exit>Выйти из игры</button>
+          </div>
+          <div id="training" hidden>
+            <select id="training-phase" aria-label="Фаза для тренировки"></select
+            ><button class="practice" id="practice">Тренировать</button>
+          </div>
+        </div>
+      </section>
+      <section class="sheet" id="gate">
+        <div class="paper">
+          <p class="eyebrow">Пивник · Глава I</p>
+          <h2 id="gate-title">Поднимаем занавес…</h2>
+          <p id="gate-info" role="status">Загружаем заснеженный двор.</p>
+          <button id="reload" hidden>Попробовать снова</button
+          ><button class="quiet" data-exit>Назад</button>
+        </div>
+      </section>
+      <section class="sheet" id="rotate" hidden>
+        <div class="paper">
+          <div class="turn-icon" aria-hidden="true">↻</div>
+          <h2>Поверните телефон</h2>
+          <p>Для боя нужен горизонтальный экран.</p>
+          <button class="quiet" id="back-poster" hidden>К выбору героя</button
+          ><button class="quiet" data-exit>Выйти из игры</button>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="main.mjs"></script>
+  </body>
+</html>
