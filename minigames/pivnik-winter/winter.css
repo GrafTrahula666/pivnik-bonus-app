@@ -132,6 +132,30 @@ input:focus-visible {
   height: 4%;
   background: radial-gradient(ellipse, #15132999, transparent 71%);
 }
+.solo.has-scythe::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  background: url('art/scythe.webp') center / 100% 100% no-repeat;
+  height: 79%;
+  width: 52%;
+  left: 0;
+  bottom: 40%;
+  transform-origin: 94% 90%;
+  animation: sling 2s ease-in-out infinite alternate;
+  filter: drop-shadow(0 1px 2px #cdeffd80);
+}
+@keyframes sling {
+  from {
+    transform: rotate(-1.5deg);
+  }
+  to {
+    transform: rotate(1deg);
+  }
+}
+#poster.still .solo::after {
+  animation: none;
+}
 #performer {
   position: absolute;
   inset: 0;
@@ -352,7 +376,17 @@ h1 em {
   box-shadow: 0 3px 4px #0007;
   transition: transform 0.18s ease-out;
 }
+#roster button[data-hero='1'] {
+  position: relative;
+}
+#roster button[data-hero='1']::before {
+  content: '';
+  position: absolute;
+  inset: 1% 51% 10% 1%;
+  background: url('art/scythe.webp') center/100% 100% no-repeat;
+}
 #roster img {
+  position: relative;
   display: block;
   width: 100%;
   height: 100%;

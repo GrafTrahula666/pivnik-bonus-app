@@ -45,7 +45,7 @@ export function makeScene(app) {
       this.registered.add(page);
     }
     actorPages(id) {
-      return id === 1 ? ['hero-r', 'hero-l', 'aim'] : ['actor' + id];
+      return id === 1 ? ['hero-r', 'hero-l', 'aim', 'scythe'] : ['actor' + id];
     }
     hasRoute() {
       return this.registered.has('street-atlas');
@@ -100,6 +100,12 @@ export function makeScene(app) {
         ...this.frames,
         ...this.cache.json.get('actors'),
         ...this.cache.json.get('street'),
+        kirillScythe: {
+          page: 'scythe',
+          rect: [0, 0, 384, 576],
+          size: [50, 85],
+          pivot: [0.91, 0.85],
+        },
       };
       for (const value of Object.values(this.frames)) this.register(value.page);
       this.yard = this.add.image(480, 270, 'yard').setDisplaySize(960, 540).setDepth(-10);
@@ -739,6 +745,41 @@ export function makeScene(app) {
         this.sprite('hero', base + id, x, y, 10, 1, 0, alpha, flip);
         return;
       }
+      // Kirill's back attachment follows the torso, even when aiming against movement.
+      const drawing =
+        active &&
+        (p.cast ||
+          preview ||
+          p.superPose ||
+          (s.mode === 'normal' &&
+            p.grounded &&
+            !p.vx &&
+            p.fireCd > 0 &&
+            p.fireCd <= 3 &&
+            s.aimLock));
+      const left = (drawing ? aimSide : side) === 'l';
+      const facing = left ? -1 : 1;
+      const waistFrame = this.frames[side + id + '-legs'];
+      const crouch = p.dash || s.status === 'loss';
+      const belt = crouch
+        ? this.frames[side + id].size[1] * 0.53
+        : waistFrame
+          ? waistFrame.size[1] * waistFrame.pivot[1]
+          : 51;
+      const sway = app.settings.calm
+        ? 0
+        : (p.vx ? 0.046 : 0.016) * Math.sin(t * (p.vx ? 0.27 : 0.074));
+      this.sprite(
+        'scythe',
+        'kirillScythe',
+        x - facing * (drawing ? 4 : 6),
+        y - belt - 5,
+        8.5,
+        1,
+        facing * (sway - (crouch ? 0.65 : !p.grounded ? 0.19 : p.vx ? 0.09 : 0)),
+        alpha,
+        left
+      );
       if (active) {
         if (p.superPose && p.grounded && Math.abs(p.vx) < 0.1) {
           this.sprite(

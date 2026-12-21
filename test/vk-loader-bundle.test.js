@@ -50,7 +50,7 @@ test('built VK bundle loads the gateway loader CSS in order, copies exact bytes 
 
     assert.match(html, /id="labWinterFight"/);
     const winter = path.join(temporary, 'vk-hosting-build/winter-fight');
-    for (const file of ['index.html', 'main.mjs', 'art/theatre.webp', 'art/cast9.webp', 'audio/street.mp3']) {
+    for (const file of ['index.html', 'main.mjs', 'art/theatre.webp', 'art/cast9.webp', 'art/scythe.webp', 'audio/street.mp3']) {
       assert.deepEqual(await fs.readFile(path.join(winter, file)),
         await fs.readFile(path.join(root, 'minigames/pivnik-winter', file)));
     }

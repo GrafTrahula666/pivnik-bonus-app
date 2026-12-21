@@ -42,6 +42,7 @@ function selectHero(id) {
   }
   const actor = $('#performer');
   actor.dataset.heroId = String(id);
+  actor.parentElement.classList.toggle('has-scythe', id === 1);
   actor.style.backgroundImage = 'url("./art/cast' + id + '.webp")';
   $('#hero-index').textContent = 'Герой 0' + id + ' / 09';
   if (!settings.calm && actor.parentElement.animate)
