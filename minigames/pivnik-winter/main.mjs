@@ -93,6 +93,34 @@ function ready(scene) {
   orient();
   setRate();
 }
+function pickRenderer() {
+  const canvas = document.createElement('canvas');
+  let context;
+  try {
+    context = canvas.getContext('webgl', {
+      alpha: false,
+      antialias: false,
+      depth: true,
+      stencil: true,
+      failIfMajorPerformanceCaveat: true,
+      powerPreference: 'low-power',
+    });
+  } catch {
+    return { type: Phaser.CANVAS };
+  }
+  if (!context) return { type: Phaser.CANVAS };
+  const info = context.getExtension('WEBGL_debug_renderer_info');
+  const software =
+    info &&
+    /swiftshader|llvmpipe|softpipe|software rasterizer|basic render driver/i.test(
+      context.getParameter(info.UNMASKED_RENDERER_WEBGL)
+    );
+  if (software || context.getParameter(context.MAX_TEXTURE_SIZE) < 2048) {
+    context.getExtension('WEBGL_lose_context')?.loseContext();
+    return { type: Phaser.CANVAS };
+  }
+  return { type: Phaser.WEBGL, canvas, context };
+}
 function boot() {
   if (loaded || disposed) return;
   loaded = true;
@@ -104,7 +132,7 @@ function boot() {
   vendor.onload = () => {
     if (disposed) return;
     app.game = new Phaser.Game({
-      type: Phaser.AUTO,
+      ...pickRenderer(),
       parent: 'picture',
       width: 960,
       height: 540,

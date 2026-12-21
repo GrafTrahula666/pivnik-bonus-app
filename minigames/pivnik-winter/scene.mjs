@@ -14,6 +14,7 @@ export function makeScene(app) {
       super('courtyard');
       this.pictures = new Map();
       this.registered = new Set();
+      this.reduced = false;
     }
     preload() {
       this.load.on('loaderror', (f) => app.failed('Не удалось загрузить ' + f.key + '.'));
@@ -53,6 +54,7 @@ export function makeScene(app) {
           .setDisplaySize(960, h)
           .setDepth(k === 'rim' ? 22 : k === 'floor' ? -5 : -8);
         if (k === 'facade') this.facade = plane;
+        if (k === 'floor') this.floor = plane;
       }
       this.snow = this.add.graphics().setDepth(-3);
       this.shadow = this.add.graphics().setDepth(0);
@@ -94,6 +96,14 @@ export function makeScene(app) {
         dt = Math.max(0, now - this.lastTime);
       this.lastTime = now;
       app.advance(dt);
+      if (this.reduced !== app.simple) {
+        this.reduced = app.simple;
+        const zoom = this.reduced ? 0.8 : 1;
+        this.game.scale.setGameSize(960 * zoom, 540 * zoom);
+        this.cameras.main.setOrigin(0, 0).setZoom(zoom).setScroll(0, 0);
+        this.facade.setVisible(!this.reduced);
+        this.floor.setVisible(!this.reduced);
+      }
       this.draw(app.fight, app.view);
     }
     draw(s, view) {
