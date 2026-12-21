@@ -341,6 +341,7 @@ try {
       await waitForTelegramSwipes(true);
       assert.equal(await page.locator('.lab-projector:visible').count(), 5);
       await page.locator('#labGuide').click();
+      await textIs('#labWelcome .lab-guide-list', 'Новогодний переполох');
       await page.locator('#labWelcomeContinue').click();
       await page.locator('#labPlayground').click();
       await page.locator('#labWheel').click();
@@ -508,7 +509,16 @@ try {
         assert.equal(profile.profileFrame, 'visit-aurora');
         await page.evaluate(() => window.fixtureTelegramBack());
         await page.locator('.winter-visit-dialog').waitFor({ state: 'hidden' });
-        await page.locator('.winter-game-entry').click();
+        const gift = page.locator('.winter-game-entry');
+        const card = await gift.boundingBox();
+        const scene = await page.locator('.winter-scene').boundingBox();
+        assert(Math.abs(card.width - card.height) < 1 && card.x + card.width < scene.x + scene.width / 2);
+        assert(card.y >= scene.y && card.y - scene.y < 20);
+        assert(await gift.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
+        const cta = gift.locator('.winter-game-cta');
+        assert.match(await cta.innerText(), /ЖМИ\s*→/);
+        assert((await cta.boundingBox()).y > card.y + card.height * .65);
+        await cta.click();
         await page.frameLocator('#labGameDialog iframe').locator('#poster:visible').waitFor();
         await page.evaluate(() => window.fixtureTelegramBack());
         await page.locator('#labGameDialog iframe').waitFor({ state: 'detached' });
@@ -518,7 +528,7 @@ try {
         await page.evaluate(() => window.fixtureTelegramBack());
         await screen('client');
         assert.deepEqual(errors, [], 'winter Telegram: browser exceptions');
-        results.push({ name: 'telegram-winter-320', passed: true, checks: 'visits, Lab and Telegram Back' });
+        results.push({ name: 'telegram-winter-320', passed: true, checks: 'visits, winter game tile, Lab and Telegram Back' });
       }
       await context.close();
       activePage = null;
