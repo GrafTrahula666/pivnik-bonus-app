@@ -110,6 +110,12 @@ the fixed HTTPS destination after a bounded availability check. PIVNIK
 credentials stay out of the external frame URL. Wheel rules, history and prize
 handling continue through the existing wheel UI and endpoints.
 
+On loopback, an authenticated client opened with `?winterFight=1` also shows
+the courtyard fight in PLAYGROUND. Its same-origin `/winter-fight/?lab=1`
+frame loads `minigames/pivnik-winter` on demand. The parent owns the Telegram
+swipe lease. VK Hosting copies the isolated module into `winter-fight/`.
+This local fight has no server result, reward or wallet endpoint.
+
 PANTHEON opens the current League and achievement catalog. The earlier
 `feat/league-season-champions-20261003` archive is exposed by the same
 `getLeagueSeasons` module in both servers, with auth and accepted rules.

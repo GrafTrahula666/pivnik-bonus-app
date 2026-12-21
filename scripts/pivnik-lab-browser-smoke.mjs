@@ -12,17 +12,18 @@ const { documentSecurityHeaders, renderAppIndex } = await import('../universal-s
 const root = process.cwd();
 const output = path.join(root, 'artifacts/pivnik-lab-browser-smoke');
 await fs.mkdir(output, { recursive: true });
-const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
+const mime = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.m4a': 'audio/mp4', '.css': 'text/css', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
 const tgIndex = await renderAppIndex('telegram');
+let servingPlatform;
 const server = createServer(async (req, res) => {
   try {
     const u = new URL(req.url, 'http://localhost');
-    const isVk = u.searchParams.get('bundle') === 'vk' || req.headers.referer?.includes('bundle=vk');
+    const isVk = servingPlatform === 'vk';
     const base = isVk ? path.join(root, 'vk-hosting-build') : root;
     let name = decodeURIComponent(u.pathname).replace(/^\/+/, '') || 'index.html';
-    if (name === 'run/') name += 'index.html';
-    const file = path.resolve(base, isVk ? name : name.replace(/^run\//, 'minigames/pivnik-run/'));
-    assert(file.startsWith(base + '/'));
+    if (name === 'run/' || name === 'winter-fight/') name += 'index.html';
+    const file = path.resolve(base, isVk ? name : name.replace(/^run\//, 'minigames/pivnik-run/').replace(/^winter-fight\//, 'minigames/pivnik-winter/'));
+    assert(file.startsWith(base + path.sep));
     const data = name === 'index.html' && !isVk ? tgIndex : await fs.readFile(file);
     res.writeHead(200, { ...(name === 'index.html' && !isVk ? documentSecurityHeaders('telegram') : {}), 'content-type': mime[path.extname(name)] || 'application/octet-stream', 'cache-control': 'no-store' });
     res.end(data);
@@ -36,6 +37,7 @@ const diagnostics = [];
 let activePage;
 try {
   for (const platform of ['telegram', 'vk']) {
+    servingPlatform = platform;
     for (const width of [320, 390, 430, 1280]) {
       const name = `${platform}-${width}`;
       // The normal visual smoke uses reduced motion. Add actual moving-liquid
@@ -153,7 +155,7 @@ try {
         if (url.origin === origin) return route.continue();
         return route.fulfill({ status: 204, body: '' });
       });
-      await page.goto(`${origin}/?bundle=${platform === 'vk' ? 'vk' : 'tg'}&winter=0&vk_app_id=54694987&vk_user_id=4242&vk_ts=123456&vk_platform=mobile_iphone&sign=fixture`, { waitUntil: 'domcontentloaded' });
+      await page.goto(`${origin}/?bundle=${platform === 'vk' ? 'vk' : 'tg'}&winter=0&winterFight=${width === 390 ? 1 : 0}&vk_app_id=54694987&vk_user_id=4242&vk_ts=123456&vk_platform=mobile_iphone&sign=fixture`, { waitUntil: 'domcontentloaded' });
       await page.waitForFunction(() => !document.querySelector('#appShell').classList.contains('hidden') && document.querySelector('.mazut-home'));
       await page.waitForFunction(() => document.querySelector('#clientBalance')?.textContent === '321', null, { timeout: 5000 });
       if (androidTier) {
@@ -359,7 +361,12 @@ try {
       }
       await page.locator('#wheelBackButton').click();
       await open('labPlaygroundDialog');
+      assert.equal(await page.locator('#labWinterFight').isVisible(), width === 390);
       if (width === 390) {
+        await page.locator('#labWinterFight').click();
+        const winter = page.frameLocator('#labGameDialog iframe');
+        await winter.locator('#rotate:visible [data-exit]').click();
+        await page.locator('#labGameDialog iframe').waitFor({ state: 'detached' });
         await page.locator('#labChessLink').click();
         await textIs('#labGameStatus', 'Шахматы временно недоступны');
         await close('labGameDialog');

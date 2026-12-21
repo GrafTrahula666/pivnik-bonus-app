@@ -1,0 +1,366 @@
+import { createFight, step } from './fight.mjs';
+import { RULES as R } from './rules.mjs';
+import { Controls } from './input.mjs';
+import { Sound } from './sound.mjs';
+import { makeScene } from './scene.mjs';
+
+const $ = (s) => document.querySelector(s),
+  life = new AbortController(),
+  listen = (el, type, fn) => el.addEventListener(type, fn, { signal: life.signal });
+const settings = {
+  fps: 'auto',
+  lefty: false,
+  swipes: true,
+  music: true,
+  calm: matchMedia('(prefers-reduced-motion: reduce)').matches,
+  lift: '0',
+};
+try {
+  const saved = JSON.parse(localStorage.getItem('winter-courtyard-settings-v1') || '{}');
+  for (const k of Object.keys(settings))
+    if (typeof saved[k] === typeof settings[k]) settings[k] = saved[k];
+} catch {}
+const local = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname),
+  channel = 'pivnik-winter',
+  v = 1;
+function tell(type, fields = {}) {
+  if (parent !== window) parent.postMessage({ channel, v, type, ...fields }, location.origin);
+}
+const sound = new Sound();
+const app = {
+  settings,
+  fight: createFight(),
+  mode: 'normal',
+  view: 'gate',
+  scene: null,
+  game: null,
+  error: false,
+  controls: null,
+  remaining: 0,
+  acc: 0,
+  endTime: 0,
+  seen: [0, 0],
+  simple: false,
+  slow: 0,
+  ready,
+  failed,
+  advance,
+};
+let gateTimer = 0,
+  loaded = false,
+  disposed = false,
+  hudKey = '',
+  rotate = false,
+  selectedPhase = 0,
+  currentRate = 0;
+function screen(view) {
+  app.view = view;
+  for (const id of ['poster', 'intermission', 'result', 'gate']) $('#' + id).hidden = id !== view;
+  $('#field').hidden = !['fight', 'countdown', 'ending'].includes(view);
+  if (!['countdown', 'fight'].includes(view)) $('#cancel').hidden = true;
+}
+function failed(reason) {
+  app.error = true;
+  clearTimeout(gateTimer);
+  app.controls?.reset();
+  screen('gate');
+  sound.pause();
+  tell('swipes', { active: false });
+  $('#gate-title').textContent = 'Занавес заело';
+  $('#gate-info').textContent = reason;
+  $('#reload').hidden = false;
+}
+function ready(scene) {
+  clearTimeout(gateTimer);
+  app.scene = scene;
+  screen('poster');
+  const canvas = scene.game.canvas;
+  app.controls = new Controls(
+    $('#field'),
+    () => canvas,
+    () => app.view === 'fight' && !rotate,
+    () => app.fight,
+    life.signal,
+    () => pause()
+  );
+  listen(canvas, 'webglcontextlost', (e) => {
+    e.preventDefault();
+    pause();
+  });
+  listen(canvas, 'webglcontextrestored', () => {
+    pause();
+  });
+  orient();
+  setRate();
+}
+function boot() {
+  if (loaded || disposed) return;
+  loaded = true;
+  clearTimeout(gateTimer);
+  gateTimer = setTimeout(() => failed('Двор не успел загрузиться.'), 30000);
+  const vendor = document.createElement('script');
+  vendor.src = './vendor/phaser-3.90.0.min.js';
+  vendor.onerror = () => failed('Движок не загрузился. Повторите вход.');
+  vendor.onload = () => {
+    if (disposed) return;
+    app.game = new Phaser.Game({
+      type: Phaser.AUTO,
+      parent: 'picture',
+      width: 960,
+      height: 540,
+      backgroundColor: '#19212a',
+      banner: false,
+      audio: { noAudio: true },
+      input: { keyboard: false, mouse: false, touch: false, gamepad: false },
+      scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
+      render: { antialias: true, roundPixels: false, powerPreference: 'low-power' },
+      fps: { target: 60, limit: 60, smoothStep: false },
+      scene: [makeScene(app)],
+    });
+  };
+  document.head.append(vendor);
+}
+listen(window, 'message', (e) => {
+  const m = e.data;
+  if (
+    e.source !== parent ||
+    e.origin !== location.origin ||
+    !local ||
+    !m ||
+    m.channel !== channel ||
+    m.v !== v ||
+    typeof m.type !== 'string'
+  )
+    return;
+  if (m.type === 'init' && Object.keys(m).length === 3) boot();
+});
+function apply() {
+  const l = ['0', '12', '24'].includes(settings.lift) ? settings.lift : '0';
+  document.documentElement.style.setProperty('--lift', l + 'px');
+  document.body.classList.toggle('lefty', settings.lefty);
+  sound.enabled = settings.music;
+  for (const k of Object.keys(settings)) {
+    const el = $('#' + k);
+    if (el.type === 'checkbox') el.checked = settings[k];
+    else el.value = settings[k];
+  }
+  tell('swipes', {
+    active: settings.swipes && ['fight', 'countdown'].includes(app.view) && !rotate,
+  });
+  setRate();
+}
+function setRate() {
+  if (!app.scene) return;
+  const loop = app.scene.game.loop,
+    rate = settings.fps === '30' || (settings.fps === 'auto' && app.slow > 3300) ? 30 : 60;
+  if (currentRate === rate) return;
+  currentRate = rate;
+  loop.fpsLimit = rate;
+  loop._limitRate = 1000 / rate - 0.65;
+}
+function start(phase = 0) {
+  if (!app.scene || rotate) return;
+  selectedPhase = phase;
+  app.controls.reset();
+  sound.unlock();
+  app.slow = 0;
+  app.simple = false;
+  app.fight = createFight(app.mode, Math.floor(Math.random() * 4294967295), phase);
+  app.acc = 0;
+  app.endTime = 0;
+  screen('fight');
+  hudKey = '';
+  sound.music(phase === 2 ? 'flying-hat' : 'courtyard');
+  apply();
+  hud();
+}
+function pause() {
+  if (!['fight', 'countdown', 'ending'].includes(app.view)) return;
+  app.controls?.reset();
+  app.acc = 0;
+  sound.pause();
+  if (app.view === 'ending') {
+    finish();
+    return;
+  }
+  screen('intermission');
+  apply();
+}
+function resume() {
+  if (rotate || app.view !== 'intermission') return;
+  app.controls.reset();
+  app.remaining = 1300;
+  app.acc = 0;
+  screen('countdown');
+  sound.unlock();
+  apply();
+  hud();
+}
+function finish() {
+  const s = app.fight,
+    win = s.status === 'win';
+  screen('result');
+  app.controls.reset();
+  apply();
+  $('#outcome').textContent = win ? 'Снеговик повержен!' : 'Кирилл повержен';
+  $('#result-text').textContent =
+    (win ? 'Двор снова ваш. ' : 'Последний удар — ' + s.lastHit + '. ') +
+    'Фаза ' +
+    (s.phase + 1) +
+    ' из 3 · ' +
+    Math.floor(s.tick / 3600) +
+    ':' +
+    String(Math.floor(s.tick / 60) % 60).padStart(2, '0') +
+    '.';
+  const seen = app.seen[app.mode === 'hardcore' ? 1 : 0];
+  $('#training').hidden = !seen;
+  const phases = $('#training-phase');
+  phases.replaceChildren();
+  for (let i = 0; i <= seen; i++)
+    phases.add(new Option('Фаза ' + (i + 1) + ' · ' + R.phases[i].name, String(i)));
+  phases.value = String(seen);
+  if (win && sound.active) sound.music('curtain-call');
+}
+function hud() {
+  const s = app.fight,
+    p = s.player;
+  let hint = '';
+  if (app.view === 'countdown') hint = String(Math.max(1, Math.ceil(app.remaining / 440)));
+  else if (s.intro)
+    hint =
+      s.phase === 0
+        ? s.tick < 60
+          ? 'Безумный снеговик'
+          : s.mode === 'hardcore'
+            ? 'Коснитесь поля и отпустите для выстрела'
+            : 'Стик — движение · ↑ — прыжок'
+        : 'Фаза ' + (s.phase + 1) + ' · ' + R.phases[s.phase].name;
+  const cancel = app.controls?.preview?.role === 'aim',
+    charge = Math.floor(p.energy);
+  const key = [p.hp, Math.ceil(s.hp), s.phase, charge, hint, cancel, !!p.dashCd].join('|');
+  if (hudKey === key) return;
+  hudKey = key;
+  $('#health').textContent =
+    '♥'.repeat(Math.max(0, p.hp)) +
+    '♡'.repeat(Math.max(0, (s.mode === 'hardcore' ? 3 : 5) - p.hp));
+  $('#roman').textContent = ['I', 'II', 'III'][s.phase];
+  $('#boss-hp').style.transform = 'scaleX(' + Math.max(0, s.hp / R.phaseHealth[s.phase]) + ')';
+  $('#super').style.setProperty('--charge', charge + '%');
+  $('#super').classList.toggle('ready', charge >= 100);
+  $('#super').setAttribute('aria-label', 'Чёрная орбита · ' + charge + '%');
+  $('#callout').hidden = !hint;
+  $('#callout').textContent = hint;
+  $('#cancel').hidden = !cancel;
+  $('#field').classList.toggle('ready-stick', !p.dashCd);
+}
+function advance(dt) {
+  if (rotate || document.hidden) return;
+  if (app.view === 'countdown') {
+    app.remaining -= Math.min(100, dt);
+    if (app.remaining <= 0) {
+      screen('fight');
+      app.acc = 0;
+      sound.music(app.fight.phase === 2 ? 'flying-hat' : 'courtyard');
+    }
+    hud();
+    return;
+  }
+  if (app.view === 'ending') {
+    app.endTime += Math.min(100, dt);
+    if (app.endTime >= 720) finish();
+    return;
+  }
+  if (app.view !== 'fight') return;
+  if (app.fight.tick > 200 && settings.fps === 'auto' && currentRate === 60) {
+    app.slow = Math.max(0, app.slow + (dt > 24 ? Math.min(dt, 60) : -dt * 0.65));
+    if (app.slow > 1500) app.simple = true;
+    setRate();
+  }
+  app.acc += Math.min(110, dt);
+  while (app.acc + 1e-6 >= 1000 / 60 && app.fight.status === 'fight') {
+    step(app.fight, app.controls.sample());
+    app.acc -= 1000 / 60;
+    const s = app.fight,
+      slot = app.mode === 'hardcore' ? 1 : 0;
+    app.seen[slot] = Math.max(app.seen[slot], s.phase);
+    for (const e of s.events) {
+      sound.play(e);
+      if (e === 'phase' && s.phase === 2) sound.music('flying-hat');
+    }
+  }
+  if (app.fight.status !== 'fight') {
+    app.controls.reset();
+    screen('ending');
+    tell('swipes', { active: false });
+    if (app.fight.status === 'loss') sound.player?.pause();
+  }
+  hud();
+}
+function orient() {
+  rotate = innerHeight > innerWidth;
+  $('#rotate').hidden = !rotate || !app.scene;
+  if (rotate) pause();
+}
+function dispose() {
+  if (disposed) return;
+  disposed = true;
+  clearTimeout(gateTimer);
+  app.controls?.reset();
+  tell('swipes', { active: false });
+  life.abort();
+  sound.destroy();
+  app.game?.destroy(true);
+}
+for (const button of document.querySelectorAll('[data-mode]'))
+  listen(button, 'click', () => {
+    app.mode = button.dataset.mode;
+    for (const other of document.querySelectorAll('[data-mode]'))
+      other.setAttribute('aria-pressed', String(other === button));
+    $('#mode-help').textContent =
+      app.mode === 'normal'
+        ? 'Кирилл стреляет сам. Двигайтесь и перепрыгивайте снежки.'
+        : 'Цельтесь пальцем. Каждый выстрел — при отпускании.';
+  });
+for (const k of Object.keys(settings))
+  listen($('#' + k), 'change', (e) => {
+    settings[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    try {
+      localStorage.setItem('winter-courtyard-settings-v1', JSON.stringify(settings));
+    } catch {}
+    apply();
+  });
+for (const el of document.querySelectorAll('[data-exit]'))
+  listen(el, 'click', () => {
+    tell('close');
+  });
+listen($('#reload'), 'click', () => location.reload());
+listen($('#start'), 'click', () => start());
+listen($('#pause'), 'click', pause);
+listen($('#retry'), 'click', () => start(selectedPhase));
+listen($('#again'), 'click', () => start(selectedPhase));
+listen($('#resume'), 'click', resume);
+listen($('#practice'), 'click', () => start(Number($('#training-phase').value)));
+listen($('#choose'), 'click', () => {
+  sound.pause();
+  app.fight = createFight(app.mode);
+  screen('poster');
+  apply();
+});
+listen(window, 'resize', () => {
+  pause();
+  orient();
+});
+listen(window, 'blur', pause);
+listen(document, 'visibilitychange', () => {
+  if (document.hidden) pause();
+});
+listen(window, 'orientationchange', () => {
+  pause();
+  orient();
+});
+listen(window, 'pagehide', dispose);
+apply();
+if (local && parent !== window && new URLSearchParams(location.search).get('lab') === '1') {
+  tell('ready');
+  gateTimer = setTimeout(() => failed('Вернитесь в PLAYGROUND и заново откройте карточку.'), 10000);
+} else failed('Откройте игру из PLAYGROUND в локальной тестовой сборке Пивника.');

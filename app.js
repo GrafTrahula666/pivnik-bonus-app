@@ -1814,7 +1814,26 @@ function showLabDialog(id) {
 }
 
 function openLabPlayground() {
+  $('#labWinterFight').hidden = !winterFightAvailable();
   showLabDialog('labPlaygroundDialog');
+}
+
+function winterFightAvailable() {
+  return ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+    && new URLSearchParams(location.search).get('winterFight') === '1' && !!state.token && !!state.profile?.id;
+}
+
+let winterSwipeOwner = null;
+function setWinterSwipeGuard(active) {
+  if (!active && winterSwipeOwner) {
+    winterSwipeOwner.enableVerticalSwipes();
+    winterSwipeOwner = null;
+  } else if (active && !winterSwipeOwner && !IS_VK && tg?.isVersionAtLeast?.('7.7')
+      && tg.isVerticalSwipesEnabled === true && typeof tg.disableVerticalSwipes === 'function'
+      && typeof tg.enableVerticalSwipes === 'function') {
+    tg.disableVerticalSwipes();
+    winterSwipeOwner = tg;
+  }
 }
 
 function closeLabDialog() {
@@ -1843,16 +1862,19 @@ function mountLabGame(dialog, url, title, onLoad) {
 
 async function openLabGame(game) {
   const dialog = $('#labGameDialog');
-  if (dialog.open) return;
+  if (dialog.open || !['chess', 'run', 'winter'].includes(game)) return;
+  if (game === 'winter' && !winterFightAvailable()) return;
   const chess = game === 'chess';
-  const title = chess ? 'Ruslanych AI' : 'PIVNIK RUN';
+  const winter = game === 'winter';
+  const title = winter ? 'Новогодний переполох' : chess ? 'Ruslanych AI' : 'PIVNIK RUN';
+  dialog.classList.toggle('lab-winter-fight', winter);
   $('#labGameTitle').textContent = title;
   const status = $('#labGameStatus');
   status.hidden = !chess;
   status.textContent = 'Подключаем Ruslanych AI…';
   showLabDialog(dialog.id);
   if (!chess) {
-    mountLabGame(dialog, '/run/?lab=1', title);
+    mountLabGame(dialog, winter ? '/winter-fight/?lab=1' : '/run/?lab=1', title);
     return;
   }
 
@@ -1883,6 +1905,18 @@ async function openLabGame(game) {
 window.addEventListener('message', (event) => {
   const dialog = $('#labGameDialog');
   const frame = $('iframe', dialog);
+  if (dialog.open && dialog.classList.contains('lab-winter-fight') && frame && event.origin === location.origin
+      && event.source === frame.contentWindow) {
+    const m = event.data;
+    if (!m || typeof m !== 'object' || m.channel !== 'pivnik-winter' || m.v !== 1) return;
+    if (m.type === 'close' && Object.keys(m).length === 3) { dialog.close(); return; }
+    if (!winterFightAvailable()) { dialog.close(); return; }
+    if (m.type === 'ready' && Object.keys(m).length === 3)
+      frame.contentWindow.postMessage({ channel: 'pivnik-winter', v: 1, type: 'init' }, location.origin);
+    if (m.type === 'swipes' && typeof m.active === 'boolean' && Object.keys(m).length === 4)
+      setWinterSwipeGuard(m.active);
+    return;
+  }
   if (dialog.open && frame?.title === 'PIVNIK RUN' && event.origin === location.origin
       && event.source === frame.contentWindow && event.data === 'pivnik-run-exit') dialog.close();
 });
@@ -4235,9 +4269,14 @@ $('#labLeague')?.addEventListener('click', () => { closeLabDialog(); switchScree
 $('#labAchievements')?.addEventListener('click', () => { closeLabDialog(); openAchievementHub(); });
 $('#labWelcomeContinue')?.addEventListener('click', closeLabDialog);
 $('#labRun')?.addEventListener('click', () => void openLabGame('run'));
+$('#labWinterFight')?.addEventListener('click', () => void openLabGame('winter'));
 $('#labChessLink')?.addEventListener('click', () => void openLabGame('chess'));
 $('#labGameDialog')?.addEventListener('close', (event) => {
-  if (!event.currentTarget.open) $('.lab-game-content', event.currentTarget).replaceChildren();
+  if (!event.currentTarget.open) {
+    setWinterSwipeGuard(false);
+    event.currentTarget.classList.remove('lab-winter-fight');
+    $('.lab-game-content', event.currentTarget).replaceChildren();
+  }
 });
 $('#openLeagueSeasons')?.addEventListener('click', () => switchScreen('league-seasons'));
 $('#leagueSeasonsBackButton')?.addEventListener('click', () => window.__PIVNIK_GO_BACK__());

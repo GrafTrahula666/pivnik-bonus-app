@@ -126,6 +126,17 @@ app.use('/run', express.static(path.join(__dirname, 'minigames', 'pivnik-run'), 
   }
 }));
 
+app.use('/winter-fight', (req, res, next) => {
+  if (!['localhost', '127.0.0.1', '[::1]'].includes(req.hostname)) return res.sendStatus(404);
+  next();
+}, express.static(path.join(__dirname, 'minigames', 'pivnik-winter'), {
+  setHeaders(res, file) {
+    if (path.basename(file) !== 'index.html' || res.req.query?.lab !== '1') return;
+    res.removeHeader('x-frame-options');
+    res.setHeader('content-security-policy', `frame-ancestors 'self' ${PIVNIK_PLATFORM_FRAME_ANCESTORS}`);
+  }
+}));
+
 const PERSONAL_QR_PREFIX = 'PIVNIK:';
 const SUSPICIOUS_THRESHOLD_CENTS = 300_000;
 const TERMS_VERSION = '2026-08-08';
