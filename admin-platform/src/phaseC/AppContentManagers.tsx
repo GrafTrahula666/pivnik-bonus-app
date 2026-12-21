@@ -26,14 +26,15 @@ export function AppPromotionsManager({venue,session}:{venue:ApiVenue;session:Adm
   const base=`/api/admin/venues/${venue.id}/app/promotions`
   const {data,error,loading,reload,setData}=useResource<{items:AppPromotion[]}>(base)
   const [edit,setEdit]=useState<PromotionDraft|null>(null),[remove,setRemove]=useState<AppPromotion|null>(null),[save,setSave]=useState(idle)
-  const canWrite=session.capabilities.writes
+  const canCreateOrDelete=session.capabilities.writes && !session.capabilities.limitedDirector
+  const canWrite=session.capabilities.writes||session.capabilities.directorMarketing===true
   if(loading&&!data)return <LoadingCard/>
   if(error&&!data)return <ErrorCard error={error} onRetry={reload}/>
   const items=data?.items||[]
   const put=(list:AppPromotion[])=>setData({items:[...list].sort((a,b)=>a.sortOrder-b.sortOrder||Number(a.id)-Number(b.id))})
 
   async function persist(){
-    if(!edit)return
+    if(!edit||(!edit.id&&!canCreateOrDelete))return
     const body:Record<string,unknown>={title:edit.title,description:edit.description,badge:edit.badge,active:edit.active,sortOrder:edit.sortOrder}
     if(edit.imageChanged)body.imageSrc=edit.imageSrc
     setSave({busy:true,error:'',ok:''})
@@ -59,7 +60,7 @@ export function AppPromotionsManager({venue,session}:{venue:ApiVenue;session:Adm
 
   return <div className="page">
     <PageHead eyebrow="ПРИЛОЖЕНИЕ ПИВНИК" title="Акции" sub={`${venue.companyName} → ${venue.name}`}
-      actions={<><WriteGatePill enabled={canWrite}/><button className="btn" disabled={!canWrite||save.busy} onClick={()=>{setSave(idle);setEdit(blank)}}><Plus/>Акция</button></>}/>
+      actions={<><WriteGatePill enabled={canWrite}/>{!session.capabilities.limitedDirector&&<button className="btn" disabled={!canWrite||save.busy} onClick={()=>{setSave(idle);setEdit(blank)}}><Plus/>Акция</button>}</>}/>
     <LinkedToAppNote/>
     <SaveMessage state={save}/>
     <div className="promo-grid">{!items.length&&<div className="empty card"><TicketPercent/><h3>Акций пока нет</h3><p>Добавьте первую: она появится на главном экране приложения.</p></div>}{items.map((x,i)=><article className={cn('promo-card card',!x.active&&'promo-hidden')} key={x.id}>
@@ -71,7 +72,7 @@ export function AppPromotionsManager({venue,session}:{venue:ApiVenue;session:Adm
           <span className="promo-actions">
             <button className="ghost-icon" title={x.active?'Скрыть':'Показать'} disabled={!canWrite||save.busy} onClick={()=>void toggle(x)}>{x.active?<EyeOff/>:<Eye/>}</button>
             <button className="ghost-icon" title="Изменить" disabled={!canWrite} onClick={()=>{setSave(idle);setEdit({id:x.id,title:x.title,description:x.description,badge:x.badge,active:x.active,sortOrder:x.sortOrder,imageSrc:x.imageSrc,imageChanged:false})}}><Pencil/></button>
-            {venue.accessKind!=='trusted'&&<button className="ghost-icon" title="Удалить" disabled={!canWrite||save.busy} onClick={()=>setRemove(x)}><Trash2/></button>}
+            {venue.accessKind!=='trusted'&&!session.capabilities.limitedDirector&&<button className="ghost-icon" title="Удалить" disabled={!canWrite||save.busy} onClick={()=>setRemove(x)}><Trash2/></button>}
           </span>
         </div>
         <h3>{x.title}</h3><p>{x.description}</p>

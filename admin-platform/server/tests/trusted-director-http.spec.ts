@@ -21,6 +21,8 @@ describe('trusted director through actual HTTP router and disposable PostgreSQL'
 
   beforeAll(async()=>{
     process.env.ADMIN_ENABLE_WRITES='true'
+    process.env.ADMIN_READONLY_DIRECTOR_ID='13'
+    process.env.ADMIN_READONLY_DIRECTOR_VENUE_ID='101'
     process.env.ADMIN_PRODUCTION_WRITE_DATABASE_URL='postgres://fixture.invalid/unused'
     process.env.ADMIN_PUBLIC_ORIGIN='https://director.fixture.invalid'
     process.env.ADMIN_CSRF_SECRET='fixture-only-director-secret-1234567890'
@@ -42,13 +44,13 @@ describe('trusted director through actual HTTP router and disposable PostgreSQL'
       INSERT INTO app_settings VALUES(1,'{}','{"texts":{"brand":"ПИВНИК"}}',NOW());
     `)
     const {hashPassword}=await import('../security.js')
-    for(const [id,email,role] of [[11,'trusted@fixture.invalid','VENUE_ADMIN'],[12,'owner@fixture.invalid','VENUE_ADMIN'],[1,'root@fixture.invalid','SUPER_ADMIN']] as const)
+    for(const [id,email,role] of [[11,'trusted@fixture.invalid','VENUE_ADMIN'],[12,'owner@fixture.invalid','VENUE_ADMIN'],[13,'viewer@fixture.invalid','VENUE_ADMIN'],[1,'root@fixture.invalid','SUPER_ADMIN']] as const)
       await state.db.query('INSERT INTO admin_accounts(id,email,display_name,role,password_hash) VALUES($1,$2,$2,$3,$4)',[id,email,role,hashPassword(password)])
     const {handleApi,sendApiError}=await import('../router.js')
     server=http.createServer((req,res)=>{void handleApi(req,res,new URL(req.url!,origin)).catch(error=>sendApiError(res,error,req))})
     await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve))
     origin=`http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`
-    for(const who of ['trusted','owner','root']){
+    for(const who of ['trusted','owner','viewer','root']){
       const r=await fetch(origin+'/api/admin/auth/login',{method:'POST',headers:{origin:'https://director.fixture.invalid','content-type':'application/json'},body:JSON.stringify({email:who+'@fixture.invalid',password})})
       expect(r.status).toBe(200)
       const body=await r.json() as {csrfToken:string}
@@ -65,6 +67,53 @@ describe('trusted director through actual HTTP router and disposable PostgreSQL'
     const session=sessions.get(who)!
     return fetch(origin+path,{method,headers:{cookie:session.cookie,origin:'https://director.fixture.invalid','content-type':'application/json',...(csrf?{'x-csrf-token':session.csrf}:{})},...(method==='GET'?{}:{body:JSON.stringify(body)})})
   }
+
+  it('gives a standalone viewer only the designated venue and read-only capabilities',async()=>{
+    const r=await request('viewer','GET','/api/admin/venues')
+    expect(r.status).toBe(200)
+    expect(await r.json()).toMatchObject({venues:[{id:'101',companyCode:'pivnik',accessKind:'viewer'}]})
+    const s=await request('viewer','GET','/api/admin/auth/session')
+    expect(await s.json()).toMatchObject({capabilities:{limitedDirector:true,directorMarketing:true,writes:false,productionBonusWrites:false}})
+    expect((await request('viewer','GET','/api/admin/venues/101/app/promotions')).status).toBe(200)
+    await state.db!.exec("INSERT INTO venues VALUES(102,10,'sibling','Same company',NULL,3,TRUE)")
+    try { expect((await request('viewer','GET','/api/admin/venues/102/app/promotions')).status).toBe(404) }
+    finally { await state.db!.exec("DELETE FROM venues WHERE id=102") }
+    expect((await request('viewer','GET','/api/admin/venues/202/app/promotions')).status).toBe(404)
+    expect((await request('viewer','GET','/api/admin/developer')).status).toBe(403)
+  })
+
+  it.each([
+    ['POST','venues/101/app/promotions'],['DELETE','venues/101/app/promotions/1'],
+    ['POST','venues/202/broadcast'],['PUT','venues/101/promotions/manage'],
+    ['POST','venues/101/clients/1/bonus-adjustments'],['POST','venues/101/beer-intake'],
+    ['POST','venues/101/beer-inventory'],['POST','onboarding/invitations'],
+    ['POST','onboarding/invitations/accept'],['PUT','venues/101/features/manage'],
+  ])('blocks scoped viewer %s %s even with valid CSRF',async(method,path)=>{
+    const r=await request('viewer',method,'/api/admin/'+path)
+    expect(r.status).toBe(403)
+    expect(await r.json()).toMatchObject({code:'DIRECTOR_READ_ONLY'})
+  })
+
+  it('permits editing existing app promotions and sending fixture broadcasts, each with valid CSRF',async()=>{
+    const created=await request('owner','POST','/api/admin/venues/101/app/promotions',{title:'Original',active:false})
+    expect(created.status).toBe(200)
+    const {id}=await created.json() as {id:string}
+    const path='/api/admin/venues/101/app/promotions/'+id
+    const edited=await request('viewer','PUT',path,{title:'Edited',active:true})
+    expect(edited.status).toBe(200)
+    expect(await edited.json()).toMatchObject({title:'Edited',active:true})
+    expect((await request('viewer','PUT',path,{title:'Not saved'},false)).status).toBe(403)
+    const {setBroadcastFetchForTests}=await import('../pivnik-broadcast.js')
+    const appFetch=vi.fn(async()=>new Response(JSON.stringify({ok:true,campaignId:'viewer-fixture',deduplicated:false,totalUsers:0,telegram:{attempted:0,delivered:0,failed:0},vk:{attempted:0,delivered:0,failed:0}}),{status:200}))
+    setBroadcastFetchForTests(appFetch)
+    try{
+      const payload={channel:'telegram',message:'Director synthetic test'}
+      expect((await request('viewer','POST','/api/admin/venues/101/broadcast',payload,false)).status).toBe(403)
+      expect((await request('viewer','POST','/api/admin/venues/101/broadcast',payload)).status).toBe(200)
+      expect(appFetch).toHaveBeenCalledOnce()
+    }finally{setBroadcastFetchForTests(null)}
+    expect((await request('owner','DELETE',path)).status).toBe(200)
+  })
 
   it('lists only the assigned company with trusted access kind',async()=>{
     const r=await request('trusted','GET','/api/admin/venues')

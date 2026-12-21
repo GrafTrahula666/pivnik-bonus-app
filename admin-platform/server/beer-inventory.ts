@@ -1,3 +1,4 @@
+import { readonlyDirectorCanAccessVenue } from './tenant.js'
 import {createHash} from 'node:crypto'
 import type {Pool,PoolClient} from 'pg'
 import {pool,readPool} from './db.js'
@@ -82,14 +83,14 @@ export async function getBeerInventory(admin:AdminPrincipal,scope:VenueScope,ran
  return transaction(deps.metadata,true,async meta=>{
   // FOR SHARE cannot execute in READ ONLY; authorization remains in router and
   // is rechecked below without row locks for a read-only report.
-  const access=await meta.query("SELECT v.id FROM venues v JOIN companies c ON c.id=v.company_id JOIN admin_accounts a ON a.id=$3::bigint AND a.active=TRUE AND a.role=$4 WHERE v.id=$1::bigint AND v.company_id=$2::bigint AND v.active AND c.active AND ($4='SUPER_ADMIN' OR EXISTS(SELECT 1 FROM admin_company_access g WHERE g.admin_id=a.id AND g.company_id=c.id AND g.access_kind='owner'))",[scope.id,scope.companyId,admin.id,admin.role])
+  const access=await meta.query("SELECT v.id FROM venues v JOIN companies c ON c.id=v.company_id JOIN admin_accounts a ON a.id=$3::bigint AND a.active=TRUE AND a.role=$4 WHERE v.id=$1::bigint AND v.company_id=$2::bigint AND v.active AND c.active AND ($4='SUPER_ADMIN' OR $5::boolean OR EXISTS(SELECT 1 FROM admin_company_access g WHERE g.admin_id=a.id AND g.company_id=c.id AND g.access_kind='owner'))",[scope.id,scope.companyId,admin.id,admin.role,readonlyDirectorCanAccessVenue(admin,scope)])
   if(!access.rows.length)throw new HttpError(403,'BEER_OWNER_REQUIRED','Требуются права владельца.')
   await schema(meta)
   const provider=await transaction(deps.reader,true,db=>readProvider(db,scope))
   const journal=await movements(meta,scope,provider.storeId),now=deps.now().toISOString()
   const asOf=new Date(Math.min(range.to.getTime(),Date.parse(now))).toISOString()
   return {...projectBeerInventory({...provider,movements:journal,asOf,periodFrom:range.from.toISOString(),periodUntil:range.to.toISOString(),now,
-   staleAfterMs:Math.max(30,config.beerInventorySyncSeconds)*3000,historyOffset}),storeId:provider.storeId,writeEnabled:config.enableWrites,
+   staleAfterMs:Math.max(30,config.beerInventorySyncSeconds)*3000,historyOffset}),storeId:provider.storeId,writeEnabled:config.enableWrites&&!readonlyDirectorCanAccessVenue(admin,scope),
    databaseBoundary:'separate_read_snapshots',historyLimit:100}
  })
 }
