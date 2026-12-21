@@ -186,7 +186,56 @@ for (const directory of ['assets', 'vendor']) await copyIfExists(directory);
 // Keep the existing Run navigation usable in the static VK bundle as well.
 // The standalone game already supports anonymous play; no session/leaderboard policy changes.
 await fs.cp(path.join(root, 'minigames/pivnik-run'), path.join(outDir, 'run'), { recursive: true });
-await fs.cp(path.join(root, 'minigames/pivnik-winter'), path.join(outDir, 'winter-fight'), { recursive: true });
+// VK Hosting accepts static web assets. Keep the game iframe local and serve
+// only its public soundtrack from the existing game host. No API credentials.
+async function buildWinterGame() {
+  const src = path.join(root, 'minigames/pivnik-winter');
+  const dst = path.join(outDir, 'winter-fight');
+  const read = (file) => fs.readFile(path.join(src, file), 'utf8');
+  const write = (file, data) => fs.writeFile(path.join(dst, file), data);
+  await fs.mkdir(path.join(dst, 'vendor'), { recursive: true });
+  await fs.mkdir(path.join(dst, 'art'), { recursive: true });
+  const html = await read('index.html');
+  if (!html.includes('src="main.mjs"')) throw new Error('Missing winter module entry');
+  await write('index.html', html.replace('src="main.mjs"', 'src="main.js"'));
+  await fs.copyFile(path.join(src, 'winter.css'), path.join(dst, 'winter.css'));
+  const phaser = 'vendor/phaser-3.90.0.min.js';
+  const notice = await read('vendor/PHASER-LICENSE.txt');
+  await write(phaser, '/*!\n' + notice + '\n*/\n' + await read(phaser));
+
+  const atlases = new Map();
+  for (const name of await fs.readdir(path.join(src, 'art'))) {
+    const file = 'art/' + name;
+    if (name.endsWith('.json')) atlases.set(file, JSON.parse(await read(file)));
+    else if (name.endsWith('.webp')) await fs.copyFile(path.join(src, file), path.join(dst, file));
+    else throw new Error('Unexpected winter asset: ' + file);
+  }
+  for (const name of await fs.readdir(src)) {
+    if (!name.endsWith('.mjs')) continue;
+    let code = (await read(name)).replace(/\.mjs(?=['"])/g, '.js');
+    if (name === 'scene.mjs') {
+      // Supply the small atlas maps directly to Phaser's scene cache.
+      code = code.replace(/this\.load\.json\('(\w+)', '(art\/[\w-]+\.json)'\);/g, (_, key, file) => {
+        if (!atlases.has(file)) throw new Error('Missing winter atlas: ' + file);
+        const data = atlases.get(file);
+        atlases.delete(file);
+        return 'this.cache.json.add(' + JSON.stringify(key) + ', ' + JSON.stringify(data) + ');';
+      });
+      if (atlases.size || code.includes('this.load.json(')) throw new Error('Unmapped winter atlas');
+    }
+    if (name === 'sound.mjs') {
+      // A cross-origin media element without CORS must play directly, outside Web Audio.
+      const audio = 'https://pivnik-bonus-app-production-df60.up.railway.app/winter-fight/audio/';
+      code = code.replace("'./audio/'", JSON.stringify(audio))
+        .replace(/      if \(this\.ctx\?\.createMediaElementSource\) \{[^{}]*\}\r?\n/, '');
+      if (!code.includes(audio) || code.includes('createMediaElementSource')) {
+        throw new Error('Unexpected winter soundtrack setup');
+      }
+    }
+    await write(name.replace(/\.mjs$/, '.js'), code);
+  }
+}
+await buildWinterGame();
 const runIndex = path.join(outDir, 'run/index.html');
 await fs.writeFile(runIndex, (await fs.readFile(runIndex, 'utf8'))
   .replace(/<script src="https:\/\/telegram\.org\/js\/telegram-web-app\.js"><\/script>/i, ''));
