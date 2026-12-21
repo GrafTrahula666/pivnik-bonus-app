@@ -3,6 +3,7 @@ import { RULES as R } from './rules.mjs';
 import { Controls } from './input.mjs';
 import { Sound } from './sound.mjs';
 import { makeScene } from './scene.mjs';
+import { heroes, heroFor } from './heroes.mjs';
 
 const $ = (s) => document.querySelector(s),
   life = new AbortController(),
@@ -27,6 +28,37 @@ function tell(type, fields = {}) {
   if (parent !== window) parent.postMessage({ channel, v, type, ...fields }, location.origin);
 }
 const sound = new Sound();
+let selectedHero = 1;
+try {
+  const savedHero = Number(localStorage.getItem('winter-hero-v1'));
+  if (heroes[savedHero]) selectedHero = savedHero;
+} catch {}
+function selectHero(id) {
+  selectedHero = id;
+  const h = heroFor(id);
+  for (const button of document.querySelectorAll('[data-hero]')) {
+    button.setAttribute('aria-pressed', String(Number(button.dataset.hero) === id));
+  }
+  $('#actor-name').textContent = h.name;
+  $('#weapon').textContent = h.action;
+  $('#special').textContent = '✦ ' + h.special;
+  try {
+    localStorage.setItem('winter-hero-v1', String(id));
+  } catch {}
+}
+for (let id = 1; id < heroes.length; id++) {
+  const button = document.createElement('button');
+  button.dataset.hero = String(id);
+  button.type = 'button';
+  const image = new Image();
+  image.src = './art/face' + id + '.webp';
+  image.alt = heroes[id].name;
+  button.title = heroes[id].name;
+  button.append(image);
+  $('#roster').append(button);
+  listen(button, 'click', () => selectHero(id));
+}
+selectHero(selectedHero);
 const app = {
   settings,
   fight: createFight(),
@@ -186,14 +218,26 @@ function setRate() {
   loop.fpsLimit = rate;
   loop._limitRate = 1000 / rate - 0.65;
 }
-function start(phase = 0) {
+async function start(phase = 0) {
   if (!app.scene || rotate) return;
   selectedPhase = phase;
   app.controls.reset();
   sound.unlock();
+  if (!app.scene.hasActor(selectedHero)) {
+    screen('gate');
+    $('#gate-info').textContent = 'На арену выходит ' + heroFor(selectedHero).name;
+    await app.scene.loadActor(selectedHero);
+    if (disposed || app.error) return;
+    if (rotate || document.hidden) {
+      screen('poster');
+      sound.pause();
+      return;
+    }
+  }
   app.slow = 0;
   app.simple = false;
-  app.fight = createFight(app.mode, Math.floor(Math.random() * 4294967295), phase);
+  app.fight = createFight(app.mode, Math.floor(Math.random() * 4294967295), phase, selectedHero);
+  $('.vital span').textContent = heroFor(selectedHero).name;
   app.acc = 0;
   app.endTime = 0;
   screen('fight');
@@ -230,7 +274,9 @@ function finish() {
   screen('result');
   app.controls.reset();
   apply();
-  $('#outcome').textContent = win ? 'Снеговик повержен!' : 'Кирилл повержен';
+  $('#result .eyebrow').textContent =
+    heroFor(s.player.id).name + ' · ' + (s.mode === 'normal' ? 'Обычный' : 'Хардкор');
+  $('#outcome').textContent = win ? 'Снеговик повержен!' : 'Поражение';
   $('#result-text').textContent =
     (win ? 'Двор снова ваш. ' : 'Последний удар — ' + s.lastHit + '. ') +
     'Фаза ' +
@@ -275,7 +321,7 @@ function hud() {
   $('#boss-hp').style.transform = 'scaleX(' + Math.max(0, s.hp / R.phaseHealth[s.phase]) + ')';
   $('#super').style.setProperty('--charge', charge + '%');
   $('#super').classList.toggle('ready', charge >= 100);
-  $('#super').setAttribute('aria-label', 'Чёрная орбита · ' + charge + '%');
+  $('#super').setAttribute('aria-label', heroFor(p.id).special + ' · ' + charge + '%');
   $('#callout').hidden = !hint;
   $('#callout').textContent = hint;
   $('#cancel').hidden = !cancel;
@@ -346,8 +392,8 @@ for (const button of document.querySelectorAll('[data-mode]'))
       other.setAttribute('aria-pressed', String(other === button));
     $('#mode-help').textContent =
       app.mode === 'normal'
-        ? 'Кирилл стреляет сам. Двигайтесь и перепрыгивайте снежки.'
-        : 'Цельтесь пальцем. Каждый выстрел — при отпускании.';
+        ? 'Автоогонь. Стик вверх — прыжок.'
+        : 'Тап — выстрел. Веди и отпусти — точный удар. Стик вверх — прыжок.';
   });
 for (const k of Object.keys(settings))
   listen($('#' + k), 'change', (e) => {
@@ -368,12 +414,13 @@ listen($('#retry'), 'click', () => start(selectedPhase));
 listen($('#again'), 'click', () => start(selectedPhase));
 listen($('#resume'), 'click', resume);
 listen($('#practice'), 'click', () => start(Number($('#training-phase').value)));
-listen($('#choose'), 'click', () => {
-  sound.pause();
-  app.fight = createFight(app.mode);
-  screen('poster');
-  apply();
-});
+for (const button of document.querySelectorAll('#choose,#recast'))
+  listen(button, 'click', () => {
+    sound.pause();
+    app.fight = createFight(app.mode);
+    screen('poster');
+    apply();
+  });
 listen(window, 'resize', () => {
   pause();
   orient();

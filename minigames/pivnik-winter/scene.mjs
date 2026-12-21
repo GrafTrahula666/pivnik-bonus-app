@@ -6,6 +6,8 @@ import {
   aimPose,
   locomotionFrame,
 } from './rules.mjs';
+import { bindings } from './bindings.mjs';
+import { closeGesture, heroFor } from './heroes.mjs';
 import { divePoint } from './fight.mjs';
 
 export function makeScene(app) {
@@ -19,18 +21,17 @@ export function makeScene(app) {
     preload() {
       this.load.on('loaderror', (f) => app.failed('Не удалось загрузить ' + f.key + '.'));
       this.load.json('frames', 'art/frames.json');
+      this.load.json('actors', 'art/actors.json');
       this.load.json('layers', 'art/layers.json');
       for (const k of [
         'yard',
         'facade',
         'floor',
         'rim',
-        'hero-r',
-        'hero-l',
+        'magic',
         'boss-plain',
         'minions',
         'effects',
-        'aim',
       ])
         this.load.image(k, 'art/' + k + '.webp');
     }
@@ -41,9 +42,45 @@ export function makeScene(app) {
         if (f.page === page) texture.add(id, 0, ...f.rect);
       this.registered.add(page);
     }
+    actorPages(id) {
+      return id === 1 ? ['hero-r', 'hero-l', 'aim'] : ['actor' + id];
+    }
+    hasActor(id) {
+      return this.actorPages(id).every((key) => this.registered.has(key));
+    }
+    async loadActor(id) {
+      // Release the previous GPU texture and its pooled sprites before decoding the next fighter.
+      if (this.actorId && this.actorId !== id) {
+        for (const key of this.actorPages(this.actorId)) {
+          for (const [name, item] of this.pictures) {
+            if (item.texture.key === key) {
+              item.destroy();
+              this.pictures.delete(name);
+            }
+          }
+          this.registered.delete(key);
+          this.textures.remove(key);
+        }
+      }
+      this.actorId = id;
+      const pages = this.actorPages(id).filter((key) => !this.registered.has(key));
+      const pending = pages.map(
+        (key) =>
+          new Promise((resolve) => {
+            this.load.once('filecomplete-image-' + key, () => {
+              this.register(key);
+              resolve();
+            });
+            this.load.image(key, 'art/' + key + '.webp');
+          })
+      );
+      if (!this.load.isLoading()) this.load.start();
+      await Promise.all(pending);
+    }
     create() {
       this.frames = this.cache.json.get('frames')?.frames;
       if (!this.frames || app.error) return;
+      this.frames = { ...this.frames, ...this.cache.json.get('actors') };
       for (const value of Object.values(this.frames)) this.register(value.page);
       this.add.image(480, 270, 'yard').setDisplaySize(960, 540).setDepth(-10);
       const layers = this.cache.json.get('layers');
@@ -80,7 +117,7 @@ export function makeScene(app) {
       if (item.frame.name !== id || item.texture.key !== f.page) item.setTexture(f.page, id);
       item
         .setVisible(true)
-        .setOrigin(...f.pivot)
+        .setOrigin(flip ? 1 - f.pivot[0] : f.pivot[0], f.pivot[1])
         .setDisplaySize(f.size[0] * scale, f.size[1] * scale)
         .setPosition(x, y)
         .setDepth(depth)
@@ -135,13 +172,13 @@ export function makeScene(app) {
         this.shadow.fillStyle(0x293449, 0.25);
         this.shadow.fillEllipse(x, y, w, 10);
       };
-      shadow(s.bodyX, G + 2, idle ? 190 : 134);
-      shadow(idle ? 386 : p.x, G + 1, Math.max(21, 51 - (G - p.y) * 0.13));
+      if (!idle) shadow(s.bodyX, G + 2, 134);
+      if (!idle) shadow(p.x, G + 1, Math.max(21, 51 - (G - p.y) * 0.13));
       const page = s.phase === 0 ? 'boss-plain' : s.phase === 1 ? 'boss-ice' : 'boss-split';
       let body = s.bodyPose;
       if (s.intro)
         body = s.phase === 0 ? (s.intro > 60 ? 1 : 2) : s.phase === 1 ? (s.intro > 40 ? 1 : 2) : 5;
-      const boss = this.sprite('boss', page + body, idle ? 759 : s.bodyX, G, 7, idle ? 1.43 : 1);
+      const boss = !idle && this.sprite('boss', page + body, s.bodyX, G, 7);
       if (boss) {
         if (s.bossFlash && !app.settings.calm) boss.setTint(0xffe6d8);
         else boss.clearTint();
@@ -181,7 +218,15 @@ export function makeScene(app) {
         if (!base) shadow(m.x, G + 2, 44);
         if (m.armed && m.age % 225 < 116) this.marker(m.mark, G, 22, 'fall');
       }
-      this.hero(s, idle, tick);
+      if (!idle) {
+        this.hero(s, tick);
+        const point = s.phase === 2 ? s.head : { x: s.bodyX, y: G - 96 };
+        this.status('boss-mark', s.bossStatus, point.x, point.y, s.tick);
+        for (const [i, m] of s.mobs.entries())
+          if (m.active && !m.dying) this.status('mark-mob' + i, m, m.x, m.y, t);
+        if (p.id === 7 && p.inv && s.tick < p.shieldUntil)
+          this.sprite('shield', 'magic11', p.x, p.y - 52, 11, 1.14, t * 0.04, 0.75);
+      }
       for (let i = 0; i < s.hazards.length; i++) {
         const h = s.hazards[i];
         if (!h.active) continue;
@@ -208,16 +253,7 @@ export function makeScene(app) {
       }
       for (let i = 0; i < s.shots.length; i++) {
         const q = s.shots[i];
-        if (q.active)
-          this.sprite(
-            'shot' + i,
-            'effects5',
-            q.x,
-            q.y,
-            13,
-            q.orb ? 1.65 : 1 + (q.power - 1) * 0.25,
-            q.angle
-          );
+        if (q.active && q.age && !q.delay) this.projectile(q, i);
       }
       for (let i = 0; i < s.fx.length; i++) {
         const f = s.fx[i];
@@ -233,7 +269,22 @@ export function makeScene(app) {
             1 - f.age / f.life
           );
       }
-      if (s.orbit && s.orbit.age < 16)
+      if (p.id === 9 && s.orbit && s.orbit.age < 30) {
+        this.sprite('lotus', 'magic15', p.x, p.y - 13, 8, 1, 0, 0.84);
+        for (let i = 0; i < 8; i++) {
+          const a = (i * Math.PI) / 4 + s.orbit.age * 0.17;
+          this.sprite(
+            'orbit' + i,
+            'magic8',
+            p.x + Math.cos(a) * 57,
+            p.y - 54 + Math.sin(a) * 31,
+            Math.sin(a) < 0 ? 8 : 12,
+            1,
+            a + Math.PI / 2
+          );
+        }
+      }
+      if (p.id === 1 && s.orbit && s.orbit.age < 16)
         for (let i = 0; i < 6; i++) {
           const a = (i * Math.PI) / 3 + s.orbit.age * 0.145;
           this.sprite(
@@ -246,6 +297,26 @@ export function makeScene(app) {
             a
           );
         }
+      if (
+        view === 'fight' &&
+        s.mode === 'hardcore' &&
+        p.energy >= R.hero.energyMax &&
+        !app.controls?.preview &&
+        p.id !== 7 &&
+        p.id !== 3
+      ) {
+        const x = p.x,
+          y = p.y - 51,
+          dx = Math.cos(p.angle),
+          dy = Math.sin(p.angle);
+        const g = this.front;
+        g.lineStyle(4, 0x231e21, 0.9);
+        g.lineBetween(x + 48 * dx, y + 48 * dy, x + 66 * dx, y + 66 * dy);
+        g.lineStyle(2, 0xffdb8a, 1);
+        g.lineBetween(x + 48 * dx, y + 48 * dy, x + 66 * dx, y + 66 * dy);
+        g.fillStyle(0xffdb8a);
+        g.fillCircle(x + 66 * dx, y + 66 * dy, 3);
+      }
       if (app.controls?.preview && view === 'fight') {
         const h = app.controls.preview,
           ray = h.role === 'aim' ? manualRay(p, h.target.x, h.target.y) : null;
@@ -259,8 +330,25 @@ export function makeScene(app) {
         const len = h.role === 'super' ? 113 : 81,
           cs = Math.cos(h.angle),
           sn = Math.sin(h.angle);
+        const hDef = heroFor(p.id);
+        const guide = () => {
+          if (ray && closeGesture(p, h.target)) {
+            g.beginPath();
+            g.arc(p.x, p.y - 50, hDef.melee, ray.poseAngle - 0.82, ray.poseAngle + 0.82);
+            g.strokePath();
+          } else if (ray && hDef.gravity) {
+            g.beginPath();
+            g.moveTo(m.x, m.y);
+            for (let t = 1; t <= 14; t++)
+              g.lineTo(
+                m.x + hDef.speed * t * cs,
+                m.y + hDef.speed * t * sn + 0.5 * hDef.gravity * t * t
+              );
+            g.strokePath();
+          } else g.lineBetween(m.x, m.y, m.x + len * cs, m.y + len * sn);
+        };
         g.lineStyle(3, 0x302a37, 0.9);
-        g.lineBetween(m.x, m.y, m.x + len * cs, m.y + len * sn);
+        guide();
         g.lineStyle(1.5, c, 1);
         const charge = Math.min(1, (s.tick - (h.start ?? s.tick)) / R.hero.chargeTicks);
         if (h.role === 'aim' && charge > 0) {
@@ -268,7 +356,7 @@ export function makeScene(app) {
           g.arc(m.x, m.y, 8, -Math.PI / 2, -Math.PI / 2 + charge * Math.PI * 2);
           g.strokePath();
         }
-        g.lineBetween(m.x, m.y, m.x + len * cs, m.y + len * sn);
+        guide();
         if (h.role === 'aim') {
           g.strokeCircle(h.target.x, h.target.y, 7);
           g.lineBetween(h.target.x - 11, h.target.y, h.target.x + 11, h.target.y);
@@ -280,6 +368,65 @@ export function makeScene(app) {
       if (!app.settings.calm && s.impact === 10 && this.lastShake !== t) {
         this.lastShake = t;
         this.cameras.main.shake(100, 0.0025);
+      }
+    }
+    status(key, status, x, y, tick) {
+      if (status.burn > 0) this.sprite(key, 'magic1', x, y - 32, 14, 1.1, -Math.PI / 2);
+      else if (status.tagUntil > tick) this.sprite(key, 'magic2', x, y - 32, 14, 1.2);
+    }
+    projectile(q, i) {
+      const key = 'shot' + i;
+      if (q.kind === 'ring') {
+        const d = q.radius * 2;
+        this.sprite(
+          key,
+          q.art,
+          q.x,
+          q.y,
+          12,
+          1,
+          0,
+          Math.max(0.14, 0.68 - d / 3200)
+        )?.setDisplaySize(d, d);
+      } else if (q.kind === 'column') {
+        const height = (G - q.y + q.radius) * Math.min(1, q.age / 3);
+        this.sprite(
+          key,
+          q.art,
+          q.x,
+          G - height / 2,
+          11,
+          1,
+          0,
+          Math.min(1, (16 - q.age) / 4)
+        )?.setDisplaySize(78, height);
+      } else if (q.kind === 'runner') {
+        const flip = q.vx < 0;
+        this.sprite(key, q.art, q.x - q.vx * 2, q.y, 12, 2.1, q.angle, 0.85);
+        this.sprite('runner' + i, 'h2-E6', q.x, q.y + 52, 13, 1, 0, 0.87, flip)?.setTint(0xffbe48);
+      } else if (q.kind === 'strike') {
+        const reach = q.radius * (0.55 + q.age * 0.055);
+        this.sprite(
+          key,
+          q.art,
+          q.x + reach * Math.cos(q.angle),
+          q.y + reach * Math.sin(q.angle),
+          13,
+          1,
+          q.angle,
+          0.96 - q.age * 0.085
+        );
+      } else {
+        const spin = q.kind === 'bounce' || q.kind === 'return';
+        this.sprite(
+          key,
+          q.art,
+          q.x,
+          q.y,
+          13,
+          q.orb ? 1.55 : 1 + Math.min(0.5, (q.power - 1) * 0.2),
+          spin ? q.age * 0.28 : q.angle
+        );
       }
     }
     marker(x, y, r, kind) {
@@ -331,7 +478,7 @@ export function makeScene(app) {
         g.strokeCircle(s.bodyX, y, 18 + Math.sin(k / 8) * 3);
       }
     }
-    hero(s, poster, t) {
+    hero(s, t) {
       const p = s.player,
         preview = app.controls?.preview,
         a =
@@ -346,9 +493,39 @@ export function makeScene(app) {
       else if (p.dash) id = 'C' + (5 + Math.min(3, Math.floor((9 - p.dash) / 2)));
       else id = locomotionFrame(p, t);
       const alpha = p.inv && !app.settings.calm && Math.floor(t / 5) % 2 ? 0.68 : 1;
-      const x = poster ? 386 : p.x;
-      const y = poster ? G : p.y;
-      if (!poster && !p.hurt && !p.dash && s.status === 'fight') {
+      const x = p.x,
+        y = p.y;
+      const active = !p.hurt && !p.dash && s.status === 'fight';
+      if (p.id > 1) {
+        const base = 'h' + p.id + '-';
+        const stationary = p.grounded && !p.landing && Math.abs(p.vx) < 0.12;
+        let flip = side === 'l';
+        if (active && p.superPose && stationary && !preview) {
+          id = 'E' + Math.min(8, 1 + Math.floor((36 - p.superPose) / 4.5));
+          flip = aimSide === 'l';
+        } else if (active && p.cast && p.melee && !preview && stationary) {
+          const elapsed = 18 - p.cast;
+          const n = elapsed < 2 ? 1 : elapsed < 8 ? 2 : elapsed < 14 ? 3 : 4;
+          id = p.id === 8 && (n === 2 || n === 3) ? 'E6' : 'D' + n;
+          flip = aimSide === 'l';
+        } else if (active && (p.cast || preview || p.superPose || (p.id === 6 && s.orbit))) {
+          this.sprite('hero', base + id + '-legs', x, y, 9, 1, 0, alpha, flip);
+          this.sprite(
+            'torso',
+            base + 'aim' + aimPose(a),
+            x,
+            y - bindings[p.id].waist[id],
+            10,
+            1,
+            0,
+            alpha
+          );
+          return;
+        }
+        this.sprite('hero', base + id, x, y, 10, 1, 0, alpha, flip);
+        return;
+      }
+      if (active) {
         if (p.superPose && p.grounded && Math.abs(p.vx) < 0.1) {
           this.sprite(
             'hero',
@@ -396,7 +573,6 @@ export function makeScene(app) {
         }
       }
       if (
-        !poster &&
         s.mode === 'normal' &&
         p.grounded &&
         !p.hurt &&
@@ -410,7 +586,7 @@ export function makeScene(app) {
         this.sprite('hero', aimSide + 'D1', x, y, 10, 1, 0, alpha);
         return;
       }
-      this.sprite('hero', side + id, x, y, 10, poster ? 1.16 : 1, 0, alpha);
+      this.sprite('hero', side + id, x, y, 10, 1, 0, alpha);
     }
   };
 }

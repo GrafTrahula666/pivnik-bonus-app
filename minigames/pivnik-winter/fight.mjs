@@ -1,3 +1,4 @@
+import { heroFor, closeGesture, flightAngle } from './heroes.mjs';
 import { RULES as R, ground as G, clamp, nearSegment, shotOrigin, manualRay } from './rules.mjs';
 
 const H = R.hero;
@@ -13,7 +14,7 @@ function noise(s) {
   s.rng = (Math.imul(s.rng, 1664525) + 1013904223) >>> 0;
   return s.rng / 4294967296;
 }
-export function createFight(mode = 'normal', seed = 12345, phase = 0) {
+export function createFight(mode = 'normal', seed = 12345, phase = 0, heroId = 1) {
   phase = clamp(Math.trunc(phase) || 0, 0, 2);
   return {
     version: R.version,
@@ -39,8 +40,9 @@ export function createFight(mode = 'normal', seed = 12345, phase = 0) {
     headPose: 1,
     impact: 0,
     bossFlash: 0,
+    bossStatus: {},
     player: {
-      id: 1,
+      id: heroFor(heroId) === heroFor(1) ? 1 : heroId,
       x: 184,
       y: G,
       vx: 0,
@@ -73,6 +75,8 @@ export function createFight(mode = 'normal', seed = 12345, phase = 0) {
     lockTicks: 0,
     stats: {
       shots: 0,
+      melee: 0,
+      ricochets: 0,
       hits: 0,
       supers: 0,
       autoQueries: 0,
@@ -157,6 +161,10 @@ function spawnMob(s) {
   const fromLeft = s.player.x > R.width * 0.55;
   insert(s, s.mobs, {
     kind,
+    burn: 0,
+    tagUntil: 0,
+    streak: 0,
+    lastHit: -100,
     x: fromLeft ? 35 : 920,
     y: kind === 'cookie' ? G - 25 : 195,
     dir: fromLeft ? 1 : -1,
@@ -404,84 +412,230 @@ function choose(s) {
   }
   return target;
 }
-function lead(p, t) {
-  let x = t.x,
-    y = t.y;
-  for (let i = 0; i < 3; i++) {
-    const f = Math.hypot(x - p.x, y - p.y + 60) / H.shotSpeed;
-    x = clamp(t.x + t.vx * f, 10, 950);
-    y = clamp(t.y + t.vy * f, 48, G);
+function lead(p, target, projectileSpeed, gravity = 0) {
+  let x = target.x,
+    y = target.y,
+    ray;
+  for (let i = 0; i < 4; i++) {
+    ray = manualRay(p, x, y);
+    const dx = x - ray.origin.x,
+      dy = y - ray.origin.y;
+    ray.angle = flightAngle(dx, dy, projectileSpeed, gravity);
+    const horizontal = projectileSpeed * Math.cos(ray.angle);
+    const flight =
+      Math.abs(horizontal) > 0.1 ? Math.abs(dx / horizontal) : Math.abs(dy) / projectileSpeed;
+    x = clamp(target.x + target.vx * flight, 10, 950);
+    y = clamp(target.y + target.vy * flight, 48, G);
   }
-  return manualRay(p, x, y);
+  return ray;
 }
-function shoot(s, angle, power = 1, orb = false, origin = null) {
-  const p = s.player;
-  const m = origin || shotOrigin(p, angle),
-    speed = orb ? 9 : H.shotSpeed;
-  insert(s, s.shots, {
-    x: m.x,
-    y: m.y,
+
+function launch(s, ray, volley, options = {}) {
+  const h = heroFor(s.player.id),
+    angle = ray.angle + (options.offset || 0);
+  const speed = options.speed ?? h.speed;
+  const origin = ray.origin;
+  const shot = insert(s, s.shots, {
+    x: origin.x,
+    y: origin.y + (options.yOffset || 0),
     vx: Math.cos(angle) * speed,
     vy: Math.sin(angle) * speed,
     angle,
-    power,
-    orb,
+    gravity: options.gravity || 0,
+    art: options.art || h.art,
+    kind: options.kind || 'bolt',
+    volley,
+    power: options.power ?? h.power,
+    orb: volley.super,
     skip: 0,
     pierced: false,
+    radius: options.radius ?? 5,
+    life: options.life ?? 125,
+    bounces: options.bounces || 0,
+    back: false,
+    hitBoss: false,
+    hitMob: 0,
+    otherMob: 0,
+    delay: options.delay || 0,
   });
-  if (!orb) {
-    s.stats.shots++;
-    p.cast = 12;
-    p.angle = angle;
-    event(s, 'shot');
+  return shot;
+}
+
+function attack(s, ray, melee, charge = 1) {
+  const p = s.player,
+    h = heroFor(p.id);
+  const volley = { super: false, energy: h.energy * (melee ? 1.55 : 1) };
+  p.angle = ray.angle;
+  p.poseAngle = ray.poseAngle;
+  p.cast = melee ? 18 : 13;
+  p.melee = melee;
+  s.stats.shots++;
+  event(s, 'shot');
+  if (melee) {
+    s.stats.melee++;
+    const angle = Math.atan2(Math.sin(ray.poseAngle), Math.cos(ray.poseAngle));
+    for (let i = 0; i < (p.id === 7 ? 2 : 1); i++) {
+      launch(s, { origin: { x: p.x, y: p.y - 50 }, angle }, volley, {
+        kind: 'strike',
+        art: 'magic16',
+        speed: 0,
+        life: 6,
+        radius: h.melee,
+        delay: i * 8,
+        power: h.closePower * charge,
+      });
+    }
+    return;
   }
+  const opts = { power: h.power * charge, gravity: h.gravity || 0 };
+  if (p.id === 2) {
+    launch(s, ray, volley, { ...opts, yOffset: -5 });
+    launch(s, ray, volley, { ...opts, yOffset: 5, delay: 3 });
+  } else if (p.id === 4) {
+    for (const offset of [-0.094, 0, 0.094]) launch(s, ray, volley, { ...opts, offset, radius: 8 });
+  } else if (p.id === 5) launch(s, ray, volley, { ...opts, kind: 'return', life: 160, radius: 10 });
+  else launch(s, ray, volley, opts);
+}
+
+function beginSuper(s, input) {
+  const p = s.player;
+  if (!input.super || p.energy < H.energyMax || s.orbit) return;
+  const manual = s.mode === 'hardcore',
+    centered = p.id === 3 || p.id === 7;
+  const target = manual || centered ? null : choose(s);
+  if (!manual && !centered && !target) return;
+  const a =
+    manual && Number.isFinite(input.super.angle)
+      ? input.super.angle
+      : target
+        ? lead(p, target, 13).angle
+        : p.angle;
+  p.angle = a;
+  p.poseAngle = a;
+  p.energy = 0;
+  p.superPose = 36;
+  s.stats.supers++;
+  s.orbit = { age: 0, angle: a, manual, super: true, energy: 0, anchor: { x: p.x, y: p.y - 54 } };
+  if (p.id === 7) {
+    p.inv = Math.max(p.inv, 68);
+    p.shieldUntil = s.tick + 68;
+  }
+  event(s, 'super');
+}
+
+function special(s) {
+  const p = s.player,
+    h = heroFor(p.id),
+    o = s.orbit;
+  const age = ++o.age;
+  const release = (options = {}, angle = o.angle, origin = shotOrigin(p, angle)) =>
+    launch(s, { angle, origin }, o, { power: h.superPower, speed: 14, radius: 12, ...options });
+  const aim = (speed) => {
+    if (o.manual) return o.angle;
+    const target = p.id === 5 ? bossTarget(s) || choose(s) : choose(s);
+    return target ? lead(p, target, speed).angle : o.angle;
+  };
+  switch (p.id) {
+    case 1:
+      if (age >= 15 && age <= 45 && (age - 15) % 6 === 0) {
+        const angle = o.manual ? o.angle + ((age - 15) / 6 - 2.5) * 0.073 : aim(9);
+        release({ speed: 9 }, angle);
+      }
+      break;
+    case 2:
+      if (age === 9) release({ kind: 'runner', art: 'magic13', speed: 21, radius: 33 }, aim(21));
+      break;
+    case 3:
+    case 7:
+      if (age === 6 || (p.id === 3 && (age === 18 || age === 30)))
+        release(
+          { kind: 'ring', speed: 0, art: p.id === 3 ? 'magic10' : 'magic11', life: 54, radius: 0 },
+          0,
+          { x: p.x, y: p.y - 52 }
+        );
+      break;
+    case 4:
+      if ([6, 15, 24].includes(age))
+        release({ art: 'magic14', yOffset: (age - 15) * 4.6, radius: 22 }, aim(14));
+      break;
+    case 5:
+      if (age === 7) release({ kind: 'bounce', speed: 18, bounces: 6, life: 235 }, aim(18));
+      break;
+    case 6:
+      if (age >= 8 && age <= 68 && age % 5 === 3) {
+        o.angle = aim(22);
+        p.poseAngle = o.angle;
+        release({ kind: 'foam', speed: 22, art: 'magic9', radius: 15 }, o.angle);
+      }
+      break;
+    case 8:
+      if (age >= 6 && age <= 48 && (age - 6) % 6 === 0) {
+        const i = (age - 6) / 6;
+        const center = o.anchor;
+        const distance = (i + 1) * 107;
+        const x = center.x + Math.cos(o.angle) * distance;
+        const y = center.y + Math.sin(o.angle) * distance;
+        const high = i === 7;
+        let origin = { x, y: Math.min(G - 32, y) };
+        if (!o.manual) {
+          const t = bossTarget(s) || choose(s);
+          if (t)
+            origin = { x: center.x + ((t.x - center.x) * (i + 1)) / 8, y: high ? t.y : G - 51 };
+        }
+        release(
+          { kind: 'column', art: 'magic12', speed: 0, radius: high ? 70 : 39, life: 15 },
+          o.angle,
+          origin
+        );
+      }
+      break;
+    case 9:
+      if (age === 30)
+        for (let i = 0; i < 8; i++) {
+          const angle = aim(16) + (i - 3.5) * (o.manual ? 0.048 : 0.014);
+          release({ speed: 16 }, angle);
+        }
+      break;
+  }
+  if (age >= (p.id === 6 ? 71 : 49)) s.orbit = null;
 }
 function weapons(s, input) {
-  const p = s.player;
+  const p = s.player,
+    h = heroFor(p.id);
   if (s.lockTicks) s.lockTicks--;
   if (s.mode === 'normal' && !p.fireCd) {
-    const target = choose(s);
-    if (target) {
-      const ray = lead(p, target);
-      shoot(s, ray.angle, 1, false, ray.origin);
-      p.poseAngle = ray.poseAngle;
-      p.fireCd = H.shotGap;
-    } else p.fireCd = 5;
+    const t = choose(s);
+    if (t) {
+      const dist = Math.hypot(t.x - p.x, t.y - p.y + 50);
+      p.close =
+        !!h.melee &&
+        t.kind !== 'bauble' &&
+        !(t.id === -1 && s.phase === 2) &&
+        t.y >= G - 100 &&
+        dist < h.melee - (p.close ? 0 : 14);
+      attack(s, lead(p, t, h.speed, h.gravity), p.close);
+      p.fireCd = h.gap;
+    } else {
+      p.fireCd = 5;
+      p.close = false;
+    }
   }
   if (s.mode === 'hardcore' && input.fire) {
-    const release = (f) => {
-      const { origin, angle, poseAngle } = manualRay(p, f.x, f.y);
-      shoot(s, angle, 1 + clamp((f.hold || 0) / H.chargeTicks, 0, 1.7), false, origin);
-      p.poseAngle = poseAngle;
-    };
+    const release = (f) =>
+      attack(
+        s,
+        manualRay(p, f.x, f.y),
+        closeGesture(p, f),
+        1 + clamp((f.hold || 0) / H.chargeTicks, 0, 1.7)
+      );
     release(input.fire);
     if (input.extraFire) for (const f of input.extraFire) release(f);
     p.fireCd = H.manualGap;
   }
-  if (input.super && p.energy >= H.energyMax && !s.orbit) {
-    const manual = s.mode === 'hardcore';
-    const a = manual && Number.isFinite(input.super.angle) ? input.super.angle : p.angle;
-    p.angle = a;
-    p.energy = 0;
-    p.superPose = 36;
-    s.stats.supers++;
-    s.orbit = { age: 0, angle: a, manual };
-    event(s, 'super');
-  }
-  if (s.orbit) {
-    const o = s.orbit;
-    o.age++;
-    if (o.age >= 15 && o.age <= 45 && (o.age - 15) % 6 === 0) {
-      let a = o.angle + ((o.age - 15) / 6 - 2.5) * 0.073;
-      if (!o.manual) {
-        const t = choose(s);
-        if (t) a = lead(p, t).angle;
-      }
-      shoot(s, a, 3, true);
-    }
-    if (o.age >= 48) s.orbit = null;
-  }
+  beginSuper(s, input);
+  if (s.orbit) special(s);
 }
+
 function gain(s, n) {
   const p = s.player,
     was = p.energy;
@@ -497,6 +651,7 @@ function advance(s) {
     return;
   }
   s.phase++;
+  s.bossStatus = {};
   s.stats.phases.push(s.phase + 1);
   s.hp = R.phaseHealth[s.phase];
   s.intro = R.transition;
@@ -512,46 +667,159 @@ function advance(s) {
   for (const pool of [s.hazards, s.mobs, s.shots]) for (const a of pool) a.active = false;
   event(s, 'phase');
 }
+function moveShot(s, q) {
+  const p = s.player;
+  q.age++;
+  if (q.kind === 'strike') {
+    q.x = p.x;
+    q.y = p.y - 50;
+  } else if (q.kind === 'ring') {
+    q.radius = q.age * 19;
+  } else if (q.kind === 'return') {
+    if (!q.back && (q.age >= 52 || q.x < 5 || q.x > 955 || q.y < 18 || q.y > G)) {
+      q.back = true;
+      q.hitBoss = false;
+      q.hitMob = 0;
+      q.otherMob = 0;
+    }
+    if (q.back) {
+      const dx = p.x - q.x,
+        dy = p.y - 55 - q.y;
+      if (Math.hypot(dx, dy) < 19) {
+        q.active = false;
+        return;
+      }
+      q.angle = Math.atan2(dy, dx);
+      q.vx = Math.cos(q.angle) * 16;
+      q.vy = Math.sin(q.angle) * 16;
+    }
+  } else if (q.kind === 'bounce') {
+    const wall = q.x + q.vx < 8 || q.x + q.vx > 952,
+      floor = q.y + q.vy < 14 || q.y + q.vy > G;
+    if (wall || floor) {
+      if (!q.bounces--) {
+        q.active = false;
+        return;
+      }
+      if (wall) q.vx *= -1;
+      if (floor) q.vy *= -1;
+      if (s.mode === 'normal') {
+        const t = bossTarget(s) || choose(s);
+        if (t) {
+          const a = Math.atan2(t.y - q.y, t.x - q.x);
+          q.vx = Math.cos(a) * 18;
+          q.vy = Math.sin(a) * 18;
+        }
+      }
+      q.hitBoss = false;
+      q.hitMob = 0;
+      q.otherMob = 0;
+      s.stats.ricochets++;
+    }
+  }
+  q.x += q.vx;
+  q.y += q.vy + q.gravity * 0.5;
+  q.vy += q.gravity;
+  if (q.gravity) q.angle = Math.atan2(q.vy, q.vx);
+}
+
+function touches(q, t, x, y) {
+  if (q.kind === 'strike') {
+    const dx = t.x - q.x,
+      dy = t.y - q.y;
+    return (
+      Math.hypot(dx, dy) <= q.radius + t.r * 0.45 &&
+      dx * Math.cos(q.angle) + dy * Math.sin(q.angle) >= -4
+    );
+  }
+  if (q.kind === 'ring') return Math.abs(Math.hypot(t.x - q.x, t.y - q.y) - q.radius) < t.r + 17;
+  if (q.kind === 'column')
+    return Math.abs(t.x - q.x) < t.r + 29 && t.y >= q.y - q.radius - t.r && t.y <= G;
+  return nearSegment(t.x, t.y, x, y, q.x, q.y, t.r + q.radius);
+}
+
+function hit(s, q, t) {
+  const boss = t.id === -1,
+    p = s.player;
+  const status = boss ? s.bossStatus : t;
+  let points = q.power;
+  if (p.id === 3) {
+    if (q.orb && status.tagUntil > s.tick) points *= 1.8;
+    if (!q.orb) {
+      status.streak = status.lastHit >= s.tick - 84 ? (status.streak || 0) + 1 : 1;
+      status.lastHit = s.tick;
+      if (status.streak >= 3) status.tagUntil = s.tick + 180;
+    }
+  }
+  if (p.id === 2 && !q.orb) {
+    status.burn = 32;
+    status.burnPower = q.power * 0.125;
+  }
+  s.stats.hits++;
+  if (boss) {
+    q.hitBoss = true;
+    s.hp -= points * (s.weak ? 1.55 : 1);
+    s.bossFlash = 5;
+    if (s.phase === 2) s.stats.airHits++;
+  } else {
+    q.otherMob = q.hitMob;
+    q.hitMob = t.id;
+    t.hp -= points;
+    t.hit = 8;
+    if (q.kind === 'foam') t.x = clamp(t.x + Math.sign(q.vx) * 19, 22, 938);
+    if (t.hp <= 0) t.dying = 14;
+  }
+  if (q.volley.energy > 0) {
+    gain(s, q.volley.energy);
+    q.volley.energy = 0;
+  }
+  effect(s, t.x, t.y, p.id === 1 ? 6 : 8, 8);
+  event(s, 'hit');
+  if (!boss && p.id === 1 && !q.orb && !q.pierced && s.stats.hits % 3 === 0) {
+    q.pierced = true;
+    q.skip = t.id;
+    return;
+  }
+  if (!['strike', 'ring', 'runner', 'return', 'bounce', 'column', 'foam'].includes(q.kind))
+    q.active = false;
+}
+
 function projectiles(s) {
   const b = bossTarget(s);
+  if (s.bossStatus.burn > 0 && --s.bossStatus.burn % 16 === 0 && b) {
+    s.hp -= s.bossStatus.burnPower;
+    advance(s);
+    if (s.intro || s.status !== 'fight') return;
+  }
+  for (const m of s.mobs) {
+    if (m.active && !m.dying && m.burn > 0 && --m.burn % 16 === 0) {
+      m.hp -= m.burnPower;
+      if (m.hp <= 0) m.dying = 14;
+    }
+  }
   for (const q of s.shots) {
     if (!q.active) continue;
+    if (q.delay) {
+      q.delay--;
+      continue;
+    }
     const x = q.x,
       y = q.y;
-    q.x += q.vx;
-    q.y += q.vy;
-    q.age++;
+    moveShot(s, q);
+    if (!q.active) continue;
     for (const m of s.mobs) {
-      if (!m.active || m.dying || m.id === q.skip) continue;
-      if (!nearSegment(m.x, m.y, x, y, q.x, q.y, m.r + 4)) continue;
-      s.stats.hits++;
-      m.hp -= q.power;
-      m.hit = 8;
-      if (m.hp <= 0) m.dying = 14;
-      effect(s, m.x, m.y, 6);
-      gain(s, 3);
-      event(s, 'hit');
-      if (!q.orb && !q.pierced && s.stats.hits % 3 === 0) {
-        q.pierced = true;
-        q.skip = m.id;
+      if (!m.active || m.dying || m.id === q.hitMob || m.id === q.otherMob || !touches(q, m, x, y))
         continue;
-      }
-      q.active = false;
-      break;
+      hit(s, q, m);
+      if (!q.active) break;
     }
     if (!q.active) continue;
-    if (b && nearSegment(b.x, b.y, x, y, q.x, q.y, b.r + 4)) {
-      s.stats.hits++;
-      if (s.phase === 2) s.stats.airHits++;
-      s.hp -= q.power * (s.weak ? 1.55 : 1);
-      s.bossFlash = 5;
-      gain(s, q.orb ? 1 : 3.6);
-      effect(s, q.x, q.y, 6);
-      event(s, 'hit');
-      q.active = false;
+    if (b && !q.hitBoss && touches(q, b, x, y)) {
+      hit(s, q, b);
       advance(s);
       if (s.intro || s.status !== 'fight') return;
     } else if (
+      q.kind === 'bolt' &&
       !s.intro &&
       s.phase !== 2 &&
       nearSegment(s.bodyX, b ? G - 157 : G - 110, x, y, q.x, q.y, b ? 27 : 50)
@@ -559,9 +827,10 @@ function projectiles(s) {
       q.active = false;
       effect(s, q.x, q.y, 8, 7);
     }
-    if (q.age > 135 || q.x < -40 || q.x > 1000 || q.y < -40 || q.y > G + 40) q.active = false;
+    if (q.age >= q.life || q.x < -40 || q.x > 1000 || q.y < -40 || q.y > G + 40) q.active = false;
   }
 }
+
 export function step(s, input = {}) {
   s.events.length = 0;
   if (s.status !== 'fight') return;

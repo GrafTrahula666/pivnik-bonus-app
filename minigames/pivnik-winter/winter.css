@@ -82,6 +82,74 @@ input:focus-visible {
   );
   overflow: auto;
 }
+#poster {
+  justify-content: space-between;
+  padding-right: max(env(safe-area-inset-right), 6vw);
+  gap: 2vw;
+}
+#casting {
+  --tile: clamp(48px, min(10vw, 19vh), 103px);
+  text-align: center;
+  flex: none;
+  padding: clamp(8px, 2vh, 18px);
+  background: linear-gradient(165deg, #32252aed, #171923f5);
+  border: 1px solid #dfb46f;
+  border-radius: 14px;
+  box-shadow:
+    inset 0 0 0 4px #251d28,
+    inset 0 0 0 5px #cca36373,
+    0 8px 26px #0f172888;
+}
+#roster {
+  display: grid;
+  grid-template-columns: repeat(3, var(--tile));
+  gap: clamp(4px, 1.1vh, 10px);
+  margin: 2px 2px 2.4vh;
+}
+#roster button {
+  position: relative;
+  border-radius: 9px;
+  height: var(--tile);
+  border: 1px solid #a48b6e;
+  padding: 0;
+  background: radial-gradient(ellipse at 42% 42%, #9fb5bb, #536474 70%);
+  overflow: hidden;
+  touch-action: manipulation;
+}
+#roster img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  pointer-events: none;
+}
+#roster button[aria-pressed='true'] {
+  background: radial-gradient(#ffe49d, #c34b25);
+  border-color: #fff1be;
+  box-shadow: 0 0 0 2px #ffc663;
+}
+#roster button[aria-pressed='true']::after {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  content: '✓';
+  background: #ffd88e;
+  color: #382420;
+  border-radius: 8px 0 0;
+  font: 900 12px/1.3 system-ui;
+  width: 17px;
+}
+#actor-name {
+  font-size: clamp(18px, 4.9vh, 32px);
+}
+#weapon,
+#special {
+  margin-top: 0.55vh;
+  font: 500 clamp(11px, 2.4vh, 15px) / 1.2 system-ui;
+}
+#special {
+  color: var(--gold);
+}
 .poster-copy {
   max-width: 59%;
   padding-block: 3px;
