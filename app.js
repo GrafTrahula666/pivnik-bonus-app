@@ -1887,7 +1887,7 @@ async function openLabGame(game) {
     if (!IS_VK) tg?.BackButton?.show();
   }
   if (!chess) {
-    mountLabGame(dialog, winter ? '/winter-fight/?lab=1' : '/run/?lab=1', title);
+    mountLabGame(dialog, winter ? '/winter-fight/?lab=1&v=2' : '/run/?lab=1', title);
     return;
   }
 
@@ -1915,6 +1915,32 @@ async function openLabGame(game) {
   }
 }
 
+async function submitWinter(frame, m) {
+  const userId = state.profile.id;
+  const claim = m.type === 'claim';
+  const reply = (data) => {
+    if (frame.isConnected && state.profile?.id === userId) {
+      frame.contentWindow.postMessage({ channel: 'pivnik-winter', v: 1, type: m.type + '-reply', ...data }, location.origin);
+    }
+  };
+  try {
+    const data = await api(claim ? '/api/winter/claim' : '/api/winter/start', {
+      method: 'POST', body: JSON.stringify(claim ? m.proof : {}), retries: 1, timeoutMs: claim ? 12000 : 4500
+    });
+    if (claim && typeof data.granted === 'boolean' && Number.isSafeInteger(data.balance)) {
+      if (state.profile?.id === userId) {
+        state.profile.balance = data.balance;
+        renderProfile();
+      }
+      reply({ granted: data.granted });
+    } else if (!claim && (data.claimed || (data.ticket && Number.isInteger(data.seed)))) {
+      reply({ ticket: data.ticket, seed: data.seed, claimed: !!data.claimed });
+    } else reply({ error: true });
+  } catch (error) {
+    reply({ error: true, refused: error.status === 422 });
+  }
+}
+
 window.addEventListener('message', (event) => {
   const dialog = $('#labGameDialog');
   const frame = $('iframe', dialog);
@@ -1925,7 +1951,9 @@ window.addEventListener('message', (event) => {
     if (m.type === 'close' && Object.keys(m).length === 3) { dialog.close(); return; }
     if (!winterFightAvailable()) { dialog.close(); return; }
     if (m.type === 'ready' && Object.keys(m).length === 3)
-      frame.contentWindow.postMessage({ channel: 'pivnik-winter', v: 1, type: 'init' }, location.origin);
+      frame.contentWindow.postMessage({ channel: 'pivnik-winter', v: 1, type: 'init', rewards: !IS_VK }, location.origin);
+    if (!IS_VK && (m.type === 'enroll' || (m.type === 'claim' && m.proof?.ticket)))
+      void submitWinter(frame, m);
     if (m.type === 'swipes' && typeof m.active === 'boolean' && Object.keys(m).length === 4)
       setWinterSwipeGuard(m.active);
     return;
