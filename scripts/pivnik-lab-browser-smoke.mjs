@@ -127,6 +127,7 @@ try {
           }
           if (url.pathname === '/api/leaderboard/seasons') body = { seasons: [{ month: 'октябрь 2026 г.', leaders: [leader] }] };
           if (url.pathname === '/api/run/leaderboard') body = { leaders: [], me: null, total: 0 };
+          if (url.pathname === '/api/winter/start') body = { ticket: 'fixture-winter-ticket', seed: 12071 };
           if (url.pathname === '/api/run/start') body = { ticket: 'fixture-run-ticket' };
           if (url.pathname === '/api/wheel/status') body = wheelStatus;
           if (url.pathname === '/api/wheel/history') body = { spins: [spin] };

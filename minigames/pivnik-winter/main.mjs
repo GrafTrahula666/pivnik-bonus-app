@@ -1,3 +1,4 @@
+import { winterReward } from './reward.mjs';
 import { startStreet, sections, finishX } from './street.mjs';
 import { createFight, step } from './fight.mjs';
 import { RULES as R } from './rules.mjs';
@@ -29,6 +30,7 @@ function tell(type, fields = {}) {
   if (parent !== window) parent.postMessage({ channel, v, type, ...fields }, location.origin);
 }
 const sound = new Sound();
+const reward = winterReward(tell);
 let selectedHero = 1;
 try {
   const savedHero = Number(localStorage.getItem('winter-hero-v1'));
@@ -209,7 +211,8 @@ listen(window, 'message', (e) => {
     typeof m.type !== 'string'
   )
     return;
-  if (m.type === 'init' && Object.keys(m).length === 3) boot();
+  reward.message(m);
+  if (m.type === 'init') boot();
 });
 function apply() {
   const l = ['0', '12', '24'].includes(settings.lift) ? settings.lift : '0';
@@ -237,7 +240,7 @@ function setRate() {
   loop._limitRate = 1000 / rate - 0.65;
 }
 async function start(phase = -1, retry = false) {
-  if (!app.scene) return;
+  if (!app.scene || $('#start').disabled) return;
   if (rotate) {
     pendingPhase = phase;
     $('#rotate').hidden = false;
@@ -251,6 +254,20 @@ async function start(phase = -1, retry = false) {
   sound.unlock();
   // Start playback on the actual gesture while the selected artwork loads.
   sound.music(phase === -1 ? 'street' : phase === 2 ? 'flying-hat' : 'courtyard', true);
+  if (phase === -1) {
+    $('#start').disabled = true;
+    screen('gate');
+    $('#gate-info').textContent = 'Готовим забег…';
+    const ok = await reward.prepare();
+    $('#start').disabled = false;
+    if (disposed || app.error) return;
+    if (!ok) {
+      sound.pause();
+      screen('poster');
+      $('#mode-help').textContent = 'Нет связи · Нажмите «В путь» ещё раз';
+      return;
+    }
+  }
   if (!app.scene.hasActor(selectedHero) || (phase === -1 && !app.scene.hasRoute())) {
     screen('gate');
     $('#gate-info').textContent = 'На арену выходит ' + heroFor(selectedHero).name;
@@ -264,7 +281,8 @@ async function start(phase = -1, retry = false) {
   }
   app.slow = 0;
   app.simple = false;
-  app.fight = createFight(app.mode, Math.floor(Math.random() * 4294967295), phase, selectedHero);
+  const seed = reward.start(phase, !!checkpoint, selectedHero, app.mode);
+  app.fight = createFight(app.mode, seed ?? Math.floor(Math.random() * 4294967295), phase, selectedHero);
   if (phase === -1) startStreet(app.fight);
   $('.vital span').textContent = heroFor(selectedHero).name;
   app.acc = 0;
@@ -321,6 +339,7 @@ function finish() {
     String(Math.floor(s.tick / 60) % 60).padStart(2, '0') +
     '.';
   if (win && checkpoint) {
+    reward.win();
     const total = s.tick + (s.stats.roadTicks ? 0 : checkpoint.ticks);
     $('#result-text').textContent =
       'Снеговик повержен · ' +
@@ -417,13 +436,14 @@ function advance(dt) {
   }
   app.acc += Math.min(110, dt);
   while (app.acc + 1e-6 >= 1000 / 60 && app.fight.status === 'fight') {
-    step(app.fight, app.controls.sample());
+    step(app.fight, reward.tick(app.controls.sample()));
     app.acc -= 1000 / 60;
     const s = app.fight,
       slot = app.mode === 'hardcore' ? 1 : 0;
     if (!s.road && s.stats.roadTicks && selectedPhase === -1) {
       selectedPhase = 0;
       checkpoint = { ticks: s.stats.roadTicks, kills: s.stats.kills };
+      reward.reachedBoss();
     }
     app.seen[slot] = Math.max(app.seen[slot], s.phase);
     for (const e of s.events) {

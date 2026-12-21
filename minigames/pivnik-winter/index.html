@@ -55,7 +55,7 @@
             <button data-mode="hardcore" aria-pressed="false">Хардкор</button>
           </div>
           <p id="mode-help">Автоогонь · Стик ↑↓ меняет ярус</p>
-          <button id="start">В путь <span>➜</span></button>
+          <button id="start">В путь <span id="prize-hint">➜</span></button>
           <button id="arena">Тренировка с боссом</button>
         </section>
         <div id="roster" role="group" aria-label="Выбор героя"></div>
@@ -99,6 +99,8 @@
           <p class="eyebrow">Кирилл · Заснеженный двор</p>
           <h2 id="outcome"></h2>
           <p id="result-text"></p>
+          <p id="prize" role="status" hidden></p>
+          <button class="practice" id="claim-again" hidden>Повторить проверку</button>
           <p id="sequel" hidden>Глава II · Дед Мороз — скоро</p>
           <div class="actions">
             <button class="primary" id="retry">Ещё раз →</button
@@ -130,6 +132,6 @@
         </div>
       </section>
     </main>
-    <script type="module" src="main.mjs"></script>
+    <script type="module" src="main.mjs?v=2"></script>
   </body>
 </html>
