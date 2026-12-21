@@ -126,10 +126,7 @@ app.use('/run', express.static(path.join(__dirname, 'minigames', 'pivnik-run'), 
   }
 }));
 
-app.use('/winter-fight', (req, res, next) => {
-  if (!['localhost', '127.0.0.1', '[::1]'].includes(req.hostname)) return res.sendStatus(404);
-  next();
-}, express.static(path.join(__dirname, 'minigames', 'pivnik-winter'), {
+app.use('/winter-fight', express.static(path.join(__dirname, 'minigames', 'pivnik-winter'), {
   setHeaders(res, file) {
     if (path.basename(file) !== 'index.html' || res.req.query?.lab !== '1') return;
     res.removeHeader('x-frame-options');

@@ -155,7 +155,7 @@ try {
         if (url.origin === origin) return route.continue();
         return route.fulfill({ status: 204, body: '' });
       });
-      await page.goto(`${origin}/?bundle=${platform === 'vk' ? 'vk' : 'tg'}&winter=0&winterFight=${width === 390 ? 1 : 0}&vk_app_id=54694987&vk_user_id=4242&vk_ts=123456&vk_platform=mobile_iphone&sign=fixture`, { waitUntil: 'domcontentloaded' });
+      await page.goto(`${origin}/?bundle=${platform === 'vk' ? 'vk' : 'tg'}&winter=0&vk_app_id=54694987&vk_user_id=4242&vk_ts=123456&vk_platform=mobile_iphone&sign=fixture`, { waitUntil: 'domcontentloaded' });
       await page.waitForFunction(() => !document.querySelector('#appShell').classList.contains('hidden') && document.querySelector('.mazut-home'));
       await page.waitForFunction(() => document.querySelector('#clientBalance')?.textContent === '321', null, { timeout: 5000 });
       if (androidTier) {
@@ -361,11 +361,11 @@ try {
       }
       await page.locator('#wheelBackButton').click();
       await open('labPlaygroundDialog');
-      assert.equal(await page.locator('#labWinterFight').isVisible(), width === 390);
+      assert.equal(await page.locator('#labWinterFight').isVisible(), true);
       if (width === 390) {
         await page.locator('#labWinterFight').click();
         const winter = page.frameLocator('#labGameDialog iframe');
-        await winter.locator('#rotate:visible [data-exit]').click();
+        await winter.locator('#poster:visible [data-exit]').click();
         await page.locator('#labGameDialog iframe').waitFor({ state: 'detached' });
         await page.locator('#labChessLink').click();
         await textIs('#labGameStatus', 'Шахматы временно недоступны');
@@ -508,6 +508,11 @@ try {
         assert.equal(profile.profileFrame, 'visit-aurora');
         await page.evaluate(() => window.fixtureTelegramBack());
         await page.locator('.winter-visit-dialog').waitFor({ state: 'hidden' });
+        await page.locator('.winter-game-entry').click();
+        await page.frameLocator('#labGameDialog iframe').locator('#poster:visible').waitFor();
+        await page.evaluate(() => window.fixtureTelegramBack());
+        await page.locator('#labGameDialog iframe').waitFor({ state: 'detached' });
+        await screen('client');
         await page.locator('.winter-lab-entry').click();
         await screen('spaceverse-lab');
         await page.evaluate(() => window.fixtureTelegramBack());

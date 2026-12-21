@@ -8,7 +8,7 @@ const winterEnabled = pivnikHomeParams.get('winter') === '1'
     && winterDate < Date.parse('2027-01-15T00:00:00+03:00'));
 if (pivnikHomeParams.get('mazut') !== '0') {
   const homeReady = winterEnabled && window.__PIVNIK_PLATFORM__ !== 'vk'
-    ? import('/assets/pivnik-winter/winter.js?v=6').then(({ mountWinter }) => mountWinter())
+    ? import('/assets/pivnik-winter/winter.js?v=7').then(({ mountWinter }) => mountWinter())
     : enableMazutHome();
   window.__PIVNIK_HOME_READY__ = homeReady;
   homeReady.catch((error) => {

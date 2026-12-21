@@ -43,7 +43,7 @@ function loadStylesheet() {
   stylesheet ||= new Promise((resolve, reject) => {
     const style = document.createElement('link');
     style.rel = 'stylesheet';
-    style.href = root + 'winter.css?v=4';
+    style.href = root + 'winter.css?v=5';
     style.onload = resolve;
     style.onerror = reject;
     document.head.append(style);
@@ -519,6 +519,9 @@ export async function mountWinter() {
   };
   scene.append(button('', 'winter-tree-hit', enterLab));
   scene.querySelector('button').setAttribute('aria-label', 'Подлететь к ёлке');
+  const game = button('Новогодний переполох', 'winter-game-entry', () => byId('labWinterFight').click());
+  game.setAttribute('aria-label', 'Играть в «Новогодний переполох»');
+  scene.append(game);
   slot('.winter-dock').append(button('Пивник Лаб', 'winter-lab-entry', enterLab));
   home.prepend(stage);
   animateEarth(slot('.winter-earth'), shell, home);

@@ -22,7 +22,7 @@ try {
   for (const k of Object.keys(settings))
     if (typeof saved[k] === typeof settings[k]) settings[k] = saved[k];
 } catch {}
-const local = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname),
+const embedded = parent !== window && new URLSearchParams(location.search).get('lab') === '1',
   channel = 'pivnik-winter',
   v = 1;
 function tell(type, fields = {}) {
@@ -40,6 +40,18 @@ function selectHero(id) {
   for (const button of document.querySelectorAll('[data-hero]')) {
     button.setAttribute('aria-pressed', String(Number(button.dataset.hero) === id));
   }
+  const actor = $('#performer');
+  actor.dataset.heroId = String(id);
+  actor.style.backgroundImage = 'url("./art/cast' + id + '.webp")';
+  $('#hero-index').textContent = 'Герой 0' + id + ' / 09';
+  if (!settings.calm && actor.parentElement.animate)
+    actor.parentElement.animate(
+      [
+        { opacity: 0, translate: '-12% 0' },
+        { opacity: 1, translate: '0 0' },
+      ],
+      { duration: 245, easing: 'ease-out' }
+    );
   $('#actor-name').textContent = h.name;
   $('#weapon').textContent = h.action;
   $('#special').textContent = '✦ ' + h.special;
@@ -84,10 +96,13 @@ let gateTimer = 0,
   disposed = false,
   hudKey = '',
   rotate = false,
+  pendingPhase = null,
   selectedPhase = 0,
+  checkpoint = null,
   currentRate = 0;
 function screen(view) {
   app.view = view;
+  $('#rotate').hidden = !rotate || view === 'poster' || view === 'gate';
   for (const id of ['poster', 'intermission', 'result', 'gate']) $('#' + id).hidden = id !== view;
   $('#field').hidden = !['fight', 'countdown', 'ending'].includes(view);
   if (!['countdown', 'fight'].includes(view)) $('#cancel').hidden = true;
@@ -186,7 +201,7 @@ listen(window, 'message', (e) => {
   if (
     e.source !== parent ||
     e.origin !== location.origin ||
-    !local ||
+    !embedded ||
     !m ||
     m.channel !== channel ||
     m.v !== v ||
@@ -200,6 +215,7 @@ function apply() {
   document.documentElement.style.setProperty('--lift', l + 'px');
   document.body.classList.toggle('lefty', settings.lefty);
   sound.enabled = settings.music;
+  $('#poster').classList.toggle('still', settings.calm);
   for (const k of Object.keys(settings)) {
     const el = $('#' + k);
     if (el.type === 'checkbox') el.checked = settings[k];
@@ -219,8 +235,16 @@ function setRate() {
   loop.fpsLimit = rate;
   loop._limitRate = 1000 / rate - 0.65;
 }
-async function start(phase = -1) {
-  if (!app.scene || rotate) return;
+async function start(phase = -1, retry = false) {
+  if (!app.scene) return;
+  if (rotate) {
+    pendingPhase = phase;
+    $('#rotate').hidden = false;
+    $('#back-poster').hidden = false;
+    sound.unlock();
+    return;
+  }
+  if (!retry || phase !== 0) checkpoint = null;
   selectedPhase = phase;
   app.controls.reset();
   sound.unlock();
@@ -279,7 +303,13 @@ function finish() {
   apply();
   $('#result .eyebrow').textContent =
     heroFor(s.player.id).name + ' · ' + (s.mode === 'normal' ? 'Обычный' : 'Хардкор');
-  $('#outcome').textContent = win ? 'Снеговик повержен!' : 'Поражение';
+  $('#sequel').hidden = !win;
+  $('#outcome').textContent = win
+    ? checkpoint
+      ? 'Глава I пройдена!'
+      : 'Снеговик повержен!'
+    : 'Поражение';
+  $('#retry').textContent = win && checkpoint ? 'Пройти заново →' : 'Ещё раз →';
   $('#result-text').textContent =
     (win ? 'Двор снова ваш. ' : 'Последний удар — ' + s.lastHit + '. ') +
     (s.road
@@ -289,6 +319,16 @@ function finish() {
     ':' +
     String(Math.floor(s.tick / 60) % 60).padStart(2, '0') +
     '.';
+  if (win && checkpoint) {
+    const total = s.tick + (s.stats.roadTicks ? 0 : checkpoint.ticks);
+    $('#result-text').textContent =
+      'Снеговик повержен · ' +
+      checkpoint.kills +
+      ' KO · ' +
+      Math.floor(total / 3600) +
+      ':' +
+      String(Math.floor(total / 60) % 60).padStart(2, '0');
+  }
   const seen = app.seen[app.mode === 'hardcore' ? 1 : 0];
   $('#training').hidden = !seen;
   const phases = $('#training-phase');
@@ -380,7 +420,10 @@ function advance(dt) {
     app.acc -= 1000 / 60;
     const s = app.fight,
       slot = app.mode === 'hardcore' ? 1 : 0;
-    if (!s.road && s.stats.roadTicks) selectedPhase = 0;
+    if (!s.road && s.stats.roadTicks && selectedPhase === -1) {
+      selectedPhase = 0;
+      checkpoint = { ticks: s.stats.roadTicks, kills: s.stats.kills };
+    }
     app.seen[slot] = Math.max(app.seen[slot], s.phase);
     for (const e of s.events) {
       sound.play(e);
@@ -398,7 +441,13 @@ function advance(dt) {
 }
 function orient() {
   rotate = innerHeight > innerWidth;
-  $('#rotate').hidden = !rotate || !app.scene;
+  $('#rotate').hidden = !rotate || !app.scene || (app.view === 'poster' && pendingPhase === null);
+  if (!rotate && pendingPhase !== null) {
+    const phase = pendingPhase;
+    pendingPhase = null;
+    $('#back-poster').hidden = true;
+    void start(phase);
+  }
   if (rotate) pause();
 }
 function dispose() {
@@ -418,8 +467,8 @@ for (const button of document.querySelectorAll('[data-mode]'))
       other.setAttribute('aria-pressed', String(other === button));
     $('#mode-help').textContent =
       app.mode === 'normal'
-        ? 'Автоогонь. Стик ↑↓ меняет ярус.'
-        : 'Тап — выстрел. Веди и отпусти — точный удар. Стик ↑↓ меняет ярус.';
+        ? 'Автоогонь · Стик ↑↓ меняет ярус'
+        : 'Тап по цели · Стик ↑↓ меняет ярус';
   });
 for (const k of Object.keys(settings))
   listen($('#' + k), 'change', (e) => {
@@ -434,11 +483,18 @@ for (const el of document.querySelectorAll('[data-exit]'))
     tell('close');
   });
 listen($('#reload'), 'click', () => location.reload());
+listen($('#back-poster'), 'click', () => {
+  pendingPhase = null;
+  $('#back-poster').hidden = true;
+  $('#rotate').hidden = true;
+});
 listen($('#start'), 'click', () => start());
 listen($('#arena'), 'click', () => start(0));
 listen($('#pause'), 'click', pause);
-listen($('#retry'), 'click', () => start(selectedPhase));
-listen($('#again'), 'click', () => start(selectedPhase));
+listen($('#retry'), 'click', () =>
+  start(app.fight.status === 'win' && checkpoint ? -1 : selectedPhase, true)
+);
+listen($('#again'), 'click', () => start(selectedPhase, true));
 listen($('#resume'), 'click', resume);
 listen($('#practice'), 'click', () => start(Number($('#training-phase').value)));
 for (const button of document.querySelectorAll('#choose,#recast'))
@@ -462,7 +518,7 @@ listen(window, 'orientationchange', () => {
 });
 listen(window, 'pagehide', dispose);
 apply();
-if (local && parent !== window && new URLSearchParams(location.search).get('lab') === '1') {
+if (embedded) {
   tell('ready');
-  gateTimer = setTimeout(() => failed('Вернитесь в PLAYGROUND и заново откройте карточку.'), 10000);
-} else failed('Откройте игру из PLAYGROUND в локальной тестовой сборке Пивника.');
+  gateTimer = setTimeout(() => failed('Закройте окно и откройте игру ещё раз.'), 10000);
+} else failed('Откройте игру в приложении «Пивник».');

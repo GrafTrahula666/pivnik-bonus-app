@@ -3209,11 +3209,6 @@ export const server = http.createServer(async (req, res) => {
   if (spaceverseCustomerHttp && await spaceverseCustomerHttp(req, res)) return;
   try {
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
-    if ((url.pathname === '/winter-fight' || url.pathname.startsWith('/winter-fight/'))
-        && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
-      res.writeHead(404).end();
-      return;
-    }
     if (url.pathname.startsWith('/api/')) enforceMutationOrigin(req);
     // New wallet mutations use the same financial authority as the cloud bonus
     // worker. The gateway's legacy display/owner policy is not a second ledger.
