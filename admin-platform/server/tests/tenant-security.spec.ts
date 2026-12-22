@@ -23,6 +23,12 @@ describe('tenant scope query construction',()=>{
     expect(statement.params).toEqual(['202'])
     expect(statement.text).not.toContain('aca.admin_id = $2')
   })
+  it('accepts the exact signed PostgreSQL BIGINT upper bound',()=>{
+    expect(parsePositiveId('9223372036854775807','venue_id')).toBe('9223372036854775807')
+  })
+  it.each(['9223372036854775808','9999999999999999999','10000000000000000000','9'.repeat(1000)])('rejects oversized IDs before SQL %s',(value:string)=>{
+    expect(()=>buildVenueScopeQuery(venueAdmin,value)).toThrow('Некорректный venue_id.')
+  })
   it.each(['../202','101 OR 1=1','0','-1','1?company_id=999'])('rejects forged venue id %s',(value:string)=>{
     expect(()=>parsePositiveId(value,'venue_id')).toThrow()
   })
