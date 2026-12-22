@@ -110,6 +110,15 @@ the fixed HTTPS destination after a bounded availability check. PIVNIK
 credentials stay out of the external frame URL. Wheel rules, history and prize
 handling continue through the existing wheel UI and endpoints.
 
+Chapter I of Новогодний переполох launches from the Telegram winter home
+and the games menu on both platforms. The parent requires the client session,
+profile and accepted terms. The gateway proxies the public static files to
+the Express mount at `/winter-fight/`. VK Hosting copies the same game assets.
+The game starts in a same-origin `?lab=1` iframe after a parent handshake.
+Only the parent manages Telegram vertical swipes. Closing the game returns
+to the calling screen. There is no result, rewards or wallet API. Chapters
+II and III are marked as coming soon.
+
 PANTHEON opens the current League and achievement catalog. The earlier
 `feat/league-season-champions-20261003` archive is exposed by the same
 `getLeagueSeasons` module in both servers, with auth and accepted rules.
@@ -141,8 +150,12 @@ Processing starts with purchases dated December 14, 2026 or later. Historic
 purchase rows are not backfilled. Repeated purchases on the same local date
 do not count twice. Ordinary returns keep the original visit.
 
-Milestones grant a frame at 3 and 100 bonuses at 5. At 25 they grant «Соратник
-Пивника», the aurora frame and 100 bonuses. Wallet credits also appear in
+The Lab shop and the client shop modal share the frame catalog and owned collection. The existing bonus purchase endpoint applies a new frame immediately. Owned frames use the existing profile settings endpoint.
+
+The 20 calendar quests in achievements.js read distinct local dates from the existing visit ledger. Standard achievement settings, wallet persistence and one-time grant codes apply. The visit-frost hat and visit-aurora VIP dragon keep the original ownership IDs. Creator access remains separate.
+
+Milestones grant a Santa hat at 3 and 100 bonuses at 5. At 25 they grant «Соратник
+Пивника», the VIP frame and 100 bonuses. Wallet credits also appear in
 transaction history. At 10, 20 and 25, staff record separate one-time physical
 pickups of 1 litre, pizza and beer, and 3 litres. Staff verify age and register the gift at the till before confirming pickup. Physical rewards do not change the standard beer balance. Guest
 progress and automatic awards roll back together on transaction failure.

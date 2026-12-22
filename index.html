@@ -7,14 +7,14 @@
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <title>Пивник | Бонусы</title>
   <script defer src="https://telegram.org/js/telegram-web-app.js?63"></script>
-  <link rel="stylesheet" href="styles.css?v=20.9-service-entry-canonical-profile-placement-20260925-league-portrait-20260925-v2-home-cards-20260926-wheel-approved-history-20260929-white-gold-creator-above-v2-20261105-android-motion-20261108" />
+  <link rel="stylesheet" href="styles.css?v=20.9-service-entry-canonical-profile-placement-20260925-league-portrait-20260925-v2-home-cards-20260926-wheel-approved-history-20260929-white-gold-creator-above-v2-20261105-android-motion-20261108-quests-shop" />
   <link rel="stylesheet" href="/service-white-gold.css?v=20.8-service-white-gold" />
-  <script defer src="app.js?v=20.9-service-entry-canonical-profile-placement-20260925-wheel-reference-20260926-wheel-approved-history-20260929-white-gold-creator-above-v2-20261105-android-motion-20261108-lab-20261108-winter-visits-3"></script>
+  <script defer src="app.js?v=20.9-service-entry-canonical-profile-placement-20260925-wheel-reference-20260926-wheel-approved-history-20260929-white-gold-creator-above-v2-20261105-android-motion-20261108-lab-20261108-winter-visits-6-chapter-1-gift-bonus50-full"></script>
   <script defer src="/red-cosmos-v2.js?v=2.0.0"></script>
   <link rel="stylesheet" href="/assets/spaceverse/lab.css?v=4" />
   <link rel="stylesheet" href="/pos-admin.css?v=2" />
   <script defer src="/pos-admin.js?v=2"></script>
-  <script defer src="/assets/home-mazut/home.js?v=15"></script>
+  <script defer src="/assets/home-mazut/home.js?v=20"></script>
 </head>
 <body>
   <div id="bootScreen" class="boot-screen" aria-live="polite">
@@ -197,7 +197,7 @@
               <svg class="lab-hologram" viewBox="0 0 430 405" preserveAspectRatio="xMidYMin meet" aria-hidden="true"><defs><clipPath id="labPantheonMedalClip"><ellipse cx="208" cy="201" rx="208" ry="200"/></clipPath></defs><g clip-path="url(#labPantheonMedalClip)"><svg width="430" height="405" viewBox="48 935 430 405" overflow="hidden"><image width="864" height="1440" data-lab-art="/assets/spaceverse/lab-pantheon.webp"/></svg></g></svg>
               <span class="lab-emitter" aria-hidden="true"></span>
             </button>
-            <button class="lab-projector lab-playground" id="labPlayground" type="button" aria-label="PLAYGROUND — шахматы, Run и колесо">
+            <button class="lab-projector lab-playground" id="labPlayground" type="button" aria-label="PLAYGROUND — шахматы, PIVNIK RUN, «Новогодний переполох» и колесо">
               <strong>PLAYGROUND</strong>
               <svg class="lab-hologram" viewBox="0 0 680 494" preserveAspectRatio="xMidYMin meet" aria-hidden="true"><svg width="680" height="494" viewBox="100 890 680 494" overflow="hidden"><image width="864" height="1440" data-lab-art="/assets/spaceverse/lab-playground.webp"/></svg></svg>
               <span class="lab-emitter" aria-hidden="true"></span>
@@ -828,7 +828,7 @@
       <button class="close" data-close="achievementsModal">×</button>
       <span class="muted">Коллекция Пивника</span>
       <h2>Достижения</h2>
-      <p class="help-intro">Условия считаются автоматически по завершённым операциям. Обычные награды дают 10 бонусов, редкие — 20, эпические — 30.</p>
+      <p class="help-intro">За день засчитывается один визит по московскому времени. Нажмите «Подробнее», чтобы узнать условия награды.</p>
       <div class="achievement-tabs" role="tablist" aria-label="Редкость достижений">
         <button class="active" data-achievement-tab="common" type="button">Обычные</button>
         <button data-achievement-tab="rare" type="button">Редкие</button>
@@ -899,15 +899,7 @@
     <div class="modal-sheet tall-sheet premium-sheet">
       <button class="close" data-close="shopModal">×</button>
       <div class="modal-title-row"><div><span class="muted">Лавка Пивника</span><h2>Магазин</h2></div><button class="text-btn admin-write-only" id="editShopQuick" type="button">Редактировать</button></div>
-      <div class="shop-private-stock" aria-label="Привилегии магазина">
-        <span class="shop-private-monogram">P</span>
-        <div><small>PRIVATE STOCK · ПИВНИК</small><strong>Редкие вещи для своих</strong><p>Крафт, лимитированные бокалы и оформление профиля — с выдачей прямо в баре.</p></div>
-        <span class="shop-private-seal">№ 55</span>
-      </div>
-      <div class="shop-trust-row"><span>◆ Безопасная покупка по QR</span><span>◆ Получение у сотрудника</span></div>
-      <p class="help-intro" id="shopNote">Каталог разделён по категориям. Товары за бонусы выдаёт сотрудник по QR, рублёвые позиции оплачиваются в баре.</p>
-      <div id="shopCatalog" class="shop-catalog empty-state">Загрузка каталога…</div>
-      <small class="shop-legal">Алкогольные позиции выдаются только совершеннолетним посетителям при наличии товара.</small>
+      <div class="frame-store" data-frame-store></div>
     </div>
   </div>
 
@@ -1107,7 +1099,7 @@
       <p>Игры, награды и новые возможности для бизнеса.</p>
       <dl class="lab-guide-list">
         <div><dt>PANTHEON</dt><dd>Лига, чемпионы и ваши достижения.</dd></div>
-        <div><dt>PLAYGROUND</dt><dd>Шахматы, PIVNIK RUN и колесо.</dd></div>
+        <div><dt>PLAYGROUND</dt><dd>Шахматы, PIVNIK RUN, «Новогодний переполох» и колесо.</dd></div>
         <div><dt>SHOP</dt><dd>Ассортимент появится позже.</dd></div>
         <div><dt>SPACEVERSE BUSINESS</dt><dd>Мини-приложение для вашего бизнеса. Подключение и первый месяц за 1 ₽.</dd></div>
         <div><dt>PARTNER</dt><dd>Знакомы с владельцем бизнеса? Порекомендуйте SpaceVerse. Условия вознаграждения обсудим заранее.</dd></div>
@@ -1122,6 +1114,7 @@
       <div class="lab-menu">
         <button id="labChessLink" type="button"><span>♞</span><strong>Шахматы</strong><small>Ruslanych AI</small></button>
         <button id="labRun" type="button"><span>↗</span><strong>PIVNIK RUN</strong><small>Открыть игру</small></button>
+        <button id="labWinterFight" type="button" hidden><span>❄</span><strong>Новогодний переполох</strong><small>Глава I · Безумный снеговик</small></button>
         <button id="labWheel" type="button"><span>◈</span><strong>Колесо</strong><small>Колесо Пивника</small></button>
       </div>
       <form method="dialog"><button class="lab-secondary" type="submit">← В Лабу</button></form>
@@ -1141,8 +1134,8 @@
 
   <dialog class="lab-dialog" id="labShopDialog" aria-labelledby="labShopTitle">
     <div class="lab-sheet">
-      <h2 id="labShopTitle">SHOP</h2>
-      <p>Мы в скором времени добавим ассортимент</p>
+      <h2 id="labShopTitle">Рамки</h2>
+      <div class="frame-store" data-frame-store></div>
       <form class="lab-shop-back" method="dialog"><button class="lab-secondary" type="submit">← В Лабу</button></form>
     </div>
   </dialog>

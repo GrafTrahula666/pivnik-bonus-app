@@ -295,12 +295,59 @@
   left: 73.5%;
   margin-top: 20.1%;
   border-radius: 50%;
-  background: #070e20 url("earth.webp") left top / 100% 9600% no-repeat;
-  animation: winter-earth-turn 40s steps(96) infinite;
+  height: auto;
+  background: #070e20;
   box-shadow: .1rem 0 .45rem #7abfff66;
 }
 
-@keyframes winter-earth-turn { to { background-position: 0 101.05263%; } }
+
+
+#appShell.pivnik-winter .winter-game-entry {
+  position: absolute;
+  z-index: 2;
+  top: clamp(8px, 3cqh, 15px);
+  left: 20px;
+  width: clamp(114px, 35cqw, 164px);
+  aspect-ratio: 1;
+  box-sizing: border-box;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-evenly;
+  padding: clamp(27px, 8.4cqw, 39px) 0 3px;
+  border: 1px solid #ffbd80 !important;
+  border-radius: clamp(13px, 4cqw, 20px);
+  color: #fff !important;
+  background: #940d10 url("gift-card.webp") center / cover no-repeat !important;
+  box-shadow: 0 2px 12px #fa251438, inset 0 0 3px #ffd6b480 !important;
+  text-align: center;
+  text-shadow: 0 1px 3px #590005;
+  cursor: pointer;
+}
+
+.winter-game-entry strong {
+  font: 800 13.6cqw/1 var(--winter-font);
+  letter-spacing: -.035em;
+}
+
+.winter-game-entry small {
+  font: 600 8.1cqw/1.12 var(--winter-font);
+  letter-spacing: -.02em;
+}
+
+.winter-game-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: .35em;
+  color: #ffe49a;
+  font: 850 9.3cqw/1 var(--winter-font);
+  letter-spacing: .04em;
+}
+
+.winter-game-cta span { font-size: 1.45em; line-height: .8; transform: translateY(-.1em); }
+.winter-game-entry:focus-visible { outline: 3px solid white; outline-offset: 3px; }
+.winter-game-entry:active { filter: brightness(1.16); }
 
 .winter-tree-hit {
   position: absolute;
@@ -492,7 +539,7 @@
   animation-play-state: paused !important;
 }
 
-.winter-static .winter-earth { visibility: hidden; }
+
 
 .winter-visit-dialog {
   box-sizing: border-box;
@@ -576,6 +623,7 @@ body:has(#appShell.pivnik-winter) dialog.lab-dialog[open] {
 @media (max-width: 355px) {
   .winter-home, .winter-visit-dialog { padding-inline: 14px; }
   .winter-scene { margin-inline: -14px; }
+  #appShell.pivnik-winter .winter-game-entry { left: 14px; }
   .winter-id { gap: 16px; }
   .winter-home #clientName { font-size: 14px; }
   .winter-liters #beerProgressBar { gap: 3px; }
@@ -617,21 +665,16 @@ body:has(#appShell.pivnik-winter) dialog.lab-dialog[open] {
 
 .winter-frame-details { font-size: 13px; color: var(--winter-ice); }
 .winter-frame-details summary { cursor: pointer; min-height: 44px; padding: 10px 0; }
-.winter-frame-preview {
-  width: 76px;
-  height: 76px;
-  border-radius: 50%;
-  border: 3px double #c7e9ff;
-  box-shadow: 0 0 11px #91b9f4, inset 0 0 9px #c7e9ff86;
+.winter-frame-preview { margin: 38px 28px; }
+.winter-fitting.avatar-render {
   display: grid;
   place-items: center;
-  font-size: 28px;
-  margin: 8px 0;
+  position: relative;
+  width: 76px;
+  height: 76px;
   background: #182b47;
-}
-.winter-frame-aurora {
-  border-color: #b7ffc9;
-  box-shadow: 0 -3px 11px #b19dff, 0 3px 11px #72ffd1, inset 0 0 12px #9aebf8;
+  border-radius: 50%;
+  font-size: 28px;
 }
 .winter-frame-preview img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
 
@@ -737,7 +780,7 @@ body:has(#appShell.pivnik-winter .client-screen.active)
       #notificationsModal, #deleteAccountModal, #wheelRulesModal, #achievementsModal) .modal-sheet
   :is(.status-level, .help-section, .profile-stats-grid article, .privacy-switches label,
       .primary-avatar-choice, .secondary-avatar-choice, .selected-avatar-line, .profile-frame-choice,
-      #profileAgeOptions button, .achievement-tile, .achievement-next, .achievement-tabs button,
+      #profileAgeOptions button,
       .close, .profile-back, .secondary, .copy-code, .help-footer) {
   border-color: #ffffff30 !important;
   background: #19273e !important;
@@ -864,3 +907,50 @@ body:has(#appShell.pivnik-winter) #profileSetupModal :is(.telegram-avatar-previe
 .winter-visit-check[hidden], .winter-choose-frame[hidden] { display: none !important; }
 .winter-visit-dialog .winter-pickup-state:empty { display: none; }
 .winter-visit-dialog .winter-pickup-state { color: var(--winter-ice); }
+
+/* Planet light on the destination glass. */
+body:has(#appShell.pivnik-winter) #labPlaygroundDialog { --planet: #94ccff; }
+body:has(#appShell.pivnik-winter) #labShopDialog { --planet: #83ebc0; }
+body:has(#appShell.pivnik-winter) #achievementsModal { --planet: #e1bdff; }
+body:has(#appShell.pivnik-winter) #wheelRulesModal,
+#appShell.pivnik-winter .client-screen.active[data-screen="wheel"] { --planet: #ffd18d; }
+#appShell.pivnik-winter .client-screen.active[data-screen^="league"] { --planet: #ffa9cb; }
+
+body:has(#appShell.pivnik-winter .client-screen.active)
+  :is(#labPlaygroundDialog, #labShopDialog, #achievementsModal, #wheelRulesModal) > :is(.lab-sheet, .modal-sheet),
+#appShell.pivnik-winter .client-screen.active:is([data-screen="wheel"],[data-screen^="league"]) {
+  background: radial-gradient(ellipse at 75% -10%, color-mix(in srgb, var(--planet) 32%, transparent), transparent 68%), #070b17ed !important;
+  border-color: color-mix(in srgb, var(--planet) 45%, transparent) !important;
+  box-shadow: inset 0 1px 0 #ffffff35 !important;
+  color: #fff !important;
+}
+body:has(#appShell.pivnik-winter .client-screen.active)
+  :is(#labPlaygroundDialog, #labShopDialog, #achievementsModal, #wheelRulesModal) :is(.lab-sheet, .modal-sheet)
+  :is(#achievementCatalog .achievement-tile, #achievementCatalog .achievement-next, #achievementsModal .achievement-tabs button, .lab-menu button, .lab-secondary, .lab-primary),
+#appShell.pivnik-winter .client-screen.active:is([data-screen="wheel"],[data-screen^="league"])
+  :is(#leaderboardPreview > span, .client-page-title, .vip-glass-card, .wheel-history, .wheel-control-card, .wheel-rules-link, .league-prev-month, .leaderboard-row) {
+  background: linear-gradient(125deg, color-mix(in srgb,var(--planet) 14%, transparent),#ffffff04) !important;
+  border-color: color-mix(in srgb,var(--planet) 32%, transparent) !important;
+  color: #fff !important;
+}
+body:has(#appShell.pivnik-winter .client-screen.active) #achievementsModal .modal-sheet #achievementCatalog .achievement-state,
+body:has(#appShell.pivnik-winter .client-screen.active) #achievementsModal .modal-sheet .achievement-tabs button.active[data-achievement-tab] {
+  background: var(--planet) !important;
+  color: #251633 !important;
+}
+body:has(#appShell.pivnik-winter .client-screen.active) :is(#labPlaygroundDialog, #labShopDialog, #achievementsModal) :is(h2,.lab-sheet-kicker),
+#appShell.pivnik-winter .client-screen.active:is([data-screen="wheel"],[data-screen^="league"]) :is(h1,h2) {
+  color: var(--planet) !important;
+}
+
+body:has(#appShell.pivnik-winter .client-screen.active) #achievementsModal #achievementCatalog .achievement-progress i {
+  background: var(--planet) !important;
+}
+body:has(#appShell.pivnik-winter .client-screen.active) #achievementsModal #achievementCatalog .achievement-tile-icon {
+  color: var(--planet) !important;
+  background: #c493ff1c !important;
+}
+
+.winter-frame-status { display: block; margin-top: 6px; }
+.winter-frame-status:empty { display: none; }
+.winter-choose-frame:disabled { opacity: .8; }
