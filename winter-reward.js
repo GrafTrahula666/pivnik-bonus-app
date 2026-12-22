@@ -35,13 +35,15 @@ async function verifyReplay(proof) {
 export async function claimWinter(pool, secret, id, body, grantReward) {
   if (typeof body?.ticket !== 'string' || body.ticket.length > 200) throw invalid();
   const run = readRunTicket(secret, body.ticket, owner(id));
-  const { ticks, mode, hero, controls, restart } = body;
+  // Tickets issued before the higher jump shipped have unversioned controls.
+  const { ticks, mode, hero, controls, restart, version = 3 } = body;
+  if (version !== 3 && version !== 4) throw invalid();
   if (!run || !Number.isInteger(ticks) || ticks < 1 || ticks > 108000 ||
       ticks > (Date.now() - run.startedAt + 1500) * 0.06 ||
       !['normal', 'hardcore'].includes(mode) || !Number.isInteger(hero) || hero < 1 || hero > 9 ||
       !Array.isArray(controls) || controls.length > ticks || !Number.isInteger(restart) ||
       restart < 0 || restart >= ticks) throw invalid();
-  if (!await verifyReplay({ ticks, mode, hero, controls, restart, seed: seedOf(body.ticket) })) throw invalid();
+  if (!await verifyReplay({ ticks, mode, hero, controls, restart, version, seed: seedOf(body.ticket) })) throw invalid();
 
   const db = await pool.connect();
   try {
@@ -62,10 +64,15 @@ export async function claimWinter(pool, secret, id, body, grantReward) {
   } finally { db.release(); }
 }
 
-export async function replayWinter({ ticks, mode, hero, controls, restart, seed }) {
+export async function replayWinter({ ticks, mode, hero, controls, restart, seed, version = 3 }) {
+  if (version !== 3 && version !== 4) return false;
   const { createFight, step } = await import('./minigames/pivnik-winter/fight.mjs');
   const { startStreet } = await import('./minigames/pivnik-winter/street.mjs');
-  const fresh = () => createFight(mode, seed, 0, hero);
+  const fresh = () => {
+    const state = createFight(mode, seed, 0, hero);
+    state.version = version;
+    return state;
+  };
   let state = startStreet(fresh()), index = 0, move = 0, crossed = false;
   for (let t = 0; t < ticks; t++) {
     if (t && restart === t) {

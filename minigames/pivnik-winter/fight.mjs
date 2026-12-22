@@ -155,7 +155,8 @@ function movePlayer(s, input) {
     p.grounded = false;
     const climb = s.road && p.rise && !p.upper;
     if (climb) p.upper = true;
-    p.vy = !s.road ? H.jump : climb ? -11.85 : p.upper ? -6.1 : -7.1;
+    const streetJump = s.version === 3 ? -7.1 : H.streetJump;
+    p.vy = !s.road ? H.jump : climb ? -11.85 : p.upper ? -6.1 : streetJump;
     p.jumpAge = 0;
     s.stats.jumps++;
     event(s, 'jump');

@@ -9,6 +9,8 @@ import {
 import { upper, spikes, finishX, pan, balconyX, sill } from './street.mjs';
 import { bindings } from './bindings.mjs';
 import { closeGesture, heroFor } from './heroes.mjs';
+import { balconyFrames, upperBalcony, grannyPose } from './balcony.mjs';
+import { preparePlane, prepareDetails } from './scenery.mjs';
 import { divePoint } from './fight.mjs';
 
 export function makeScene(app) {
@@ -39,6 +41,12 @@ export function makeScene(app) {
     }
     register(page) {
       if (this.registered.has(page) || !this.textures.exists(page)) return;
+      if (page === 'street-atlas') {
+        const decor = prepareDetails(this.textures, this.frames);
+        if (decor) this.registered.add(decor);
+      } else if (page.startsWith('street-') && this.frames[page]) {
+        preparePlane(this.textures, page, this.frames);
+      }
       const texture = this.textures.get(page);
       for (const [id, f] of Object.entries(this.frames))
         if (f.page === page) texture.add(id, 0, ...f.rect);
@@ -78,6 +86,7 @@ export function makeScene(app) {
           'street-4',
           'street-5',
           'street-events',
+          'granny-caricature',
           'street-atlas'
         );
       const pending = pages.map(
@@ -100,6 +109,7 @@ export function makeScene(app) {
         ...this.frames,
         ...this.cache.json.get('actors'),
         ...this.cache.json.get('street'),
+        ...balconyFrames,
         kirillScythe: {
           page: 'scythe',
           rect: [0, 0, 384, 576],
@@ -107,6 +117,7 @@ export function makeScene(app) {
           pivot: [0.91, 0.85],
         },
       };
+      for (const key of ['yard', 'facade', 'floor', 'rim']) preparePlane(this.textures, key);
       for (const value of Object.values(this.frames)) this.register(value.page);
       this.yard = this.add.image(480, 270, 'yard').setDisplaySize(960, 540).setDepth(-10);
       const layers = this.cache.json.get('layers');
@@ -144,7 +155,6 @@ export function makeScene(app) {
       this.shadow = this.add.graphics().setDepth(0);
       this.marks = this.add.graphics().setDepth(3);
       this.front = this.add.graphics().setDepth(19);
-      this.lastTime = performance.now();
       app.ready(this);
       // Warm the next atlas while the poster and phase one are already usable.
       for (const k of ['boss-ice', 'boss-split']) {
@@ -162,23 +172,20 @@ export function makeScene(app) {
         this.pictures.set(key, item);
       }
       if (item.frame.name !== id || item.texture.key !== f.page) item.setTexture(f.page, id);
+      if (item.depth !== depth) item.setDepth(depth);
       item
         .setVisible(true)
         .setOrigin(flip ? 1 - f.pivot[0] : f.pivot[0], f.pivot[1])
         .setDisplaySize(f.size[0] * scale, f.size[1] * scale)
         .setPosition(x, y)
-        .setDepth(depth)
         .setRotation(angle)
         .setAlpha(alpha)
         .setFlipX(flip);
       item.used = this.serial;
       return item;
     }
-    update() {
+    update(time, dt) {
       if (!this.frames || !app.scene) return;
-      const now = performance.now(),
-        dt = Math.max(0, now - this.lastTime);
-      this.lastTime = now;
       app.advance(dt);
       if (this.reduced !== app.simple) {
         this.reduced = app.simple;
@@ -188,7 +195,7 @@ export function makeScene(app) {
         this.facade.setVisible(!this.reduced);
         this.floor.setVisible(!this.reduced);
       }
-      this.draw(app.fight, app.view);
+      this.draw(app.view === 'fight' ? app.motion.sample(app.acc) : app.fight, app.view);
     }
     draw(s, view) {
       this.serial = (this.serial || 0) + 1;
@@ -209,19 +216,23 @@ export function makeScene(app) {
         [301, 177],
       ])
         gl.fillCircle(x, y, 7 + Math.sin(tick / 22) * 2);
-      gl.fillStyle(0xf4f5ff, 0.77);
-      const flakes = app.simple ? 15 : 36,
+      gl.fillStyle(0xf4f5ff, 0.55);
+      const snowTime = view === 'fight' ? tick - 1 + (app.acc * R.hz) / 1000 : tick,
+        flakes = app.simple ? 15 : 36,
         scrollX = s.road ? pan(s.road.camera) : 0;
       for (let i = 0; i < flakes; i++) {
         const x =
             (i * 173 +
-              tick * 0.38 +
-              Math.sin(tick / 53 + i) * 7 +
+              snowTime * 0.38 +
+              Math.sin(snowTime / 53 + i) * 7 +
               19200 -
               (s.road?.camera || 0) * 0.62) %
             960,
-          y = (i * 79 + tick * (0.38 + (i % 3) * 0.15)) % 527;
-        if (x + scrollX < 4920 || x + scrollX > 6560) gl.fillCircle(x, y, i % 4 === 0 ? 1.8 : 1);
+          y = (i * 79 + snowTime * (0.38 + (i % 3) * 0.15)) % 527;
+        if (x + scrollX < 4920 || x + scrollX > 6560) {
+          if (i % 4 === 0) gl.fillCircle(x, y, 1.8);
+          else gl.fillRect(x - 1, y - 1, 2, 2);
+        }
       }
       const shadow = (x, y, w) => {
         this.shadow.fillStyle(0x293449, 0.25);
@@ -329,7 +340,10 @@ export function makeScene(app) {
             'haz' + i,
             h.kind === 'egg' ? 'granny15' : 'granny16',
             h.x,
-            h.y,
+            // Join the hand to the fixed simulation arc during the first few frames.
+            h.kind === 'egg' && h.age < 8
+              ? h.y + (this.balcony.rail - 10 - (sill - 38)) * (1 - h.age / 8)
+              : h.y,
             12,
             1,
             h.kind === 'egg' ? h.age * 0.25 : 0
@@ -470,7 +484,6 @@ export function makeScene(app) {
         }
       }
       for (const im of this.pictures.values()) if (im.used !== this.serial) im.setVisible(false);
-      if (this.facade) this.facade.x = 480 + (idle ? 0 : (p.x - 184) * 0.0014);
       if (!app.settings.calm && s.impact === 10 && this.lastShake !== t) {
         this.lastShake = t;
         this.cameras.main.shake(100, 0.0025);
@@ -483,13 +496,26 @@ export function makeScene(app) {
       const indoor = 4920 - track;
       for (let i = 0; i < 6; i++) {
         const x = i * 1640 - track;
-        if (x > 960 || x < -1640) continue;
-        const y = i === 3 ? 0 : i === 5 ? 18 : i < 2 ? -38 : 0;
+        // A tree straddles the join and stays visible before the next panel enters.
+        if (i > 0 && x < 1170 && x > -210) this.sprite('seam' + i, 'tree', x, 431, -2, 2.1);
+        if (x > 960 || x < -1642) continue;
+        if (i === 5) {
+          if (this.panelWidth !== innerWidth || this.panelHeight !== innerHeight) {
+            this.panelWidth = innerWidth;
+            this.panelHeight = innerHeight;
+            this.balcony = upperBalcony(innerWidth, innerHeight);
+          }
+          this.sprite('pan5', 'street-5', x, this.balcony.top, -4)?.setDisplaySize(
+            1642,
+            this.balcony.panelHeight
+          );
+          continue;
+        }
+        const y = i < 2 ? -38 : 0;
         this.sprite('pan' + i, 'street-' + i, x, y, i === 3 ? -2.5 : -4)?.setDisplaySize(
           1642,
           i === 3 ? 540 : i < 2 ? 504 : 465
         );
-        if (i > 0 && x < 1150 && x > -190) this.sprite('seam' + i, 'tree', x, 431, -2, 2.1);
       }
       const first = Math.floor(offset / 960);
       for (let i = 0; i < 2; i++) {
@@ -528,8 +554,8 @@ export function makeScene(app) {
       if (offset > finishX - 1520 && r.blast > 113)
         this.sprite('exit', 'arch', finishX - offset, G + 4, 4, 0.85);
       if (!this.reduced) {
-        const x = offset * 1.17;
-        for (let i = Math.floor(x / 292); i * 292 < x + 990; i++) {
+        const x = offset * 1.08;
+        for (let i = Math.max(0, Math.floor((x - 10) / 292)); i * 292 < x + 970; i++) {
           const pos = i * 292 + 146 - x;
           if (pos < indoor || pos > indoor + 1640)
             this.sprite('bank' + (i % 6), 'drift', pos, 548, 21, 1.04);
@@ -554,38 +580,35 @@ export function makeScene(app) {
         }
         if (r.fire > 20) flame('door', pubX + 76, 373, r.fire, 1.07);
       }
-      if (!r.grannyAge) return;
-      const x = balconyX(r),
-        t = r.blast;
+      const x = balconyX(r);
+      if (x > 1050) return;
+      const { rail, size, center } = this.balcony;
+      const t = r.blast;
       if (!t) {
-        const a = r.grannyAge % 93;
-        const pose = r.ready
-          ? 2
-          : a <= 22
-            ? 1 + Math.floor(a / 6)
-            : a < 39
-              ? 5 + Math.floor((a - 23) / 4)
-              : 1;
-        this.sprite('granny', 'granny' + pose, x, sill, 2, 1.03);
-        if (!r.ready && a < 29) this.cry.setVisible(true).setPosition(x - 48, sill - 27);
+        const pose = grannyPose(r.grannyAge, r.ready);
+        // Stop the waist at the handrail painted on the original building.
+        const granny = this.sprite('granny', 'shout' + pose, x, rail + 6, 1, (size + 5) / 108);
+        if (granny) granny.setCrop(0, 0, granny.width, Math.floor(granny.height * (size - 1) / (size + 5)));
+        if (!r.ready && r.grannyAge && r.grannyAge % 93 < 29)
+          this.cry.setVisible(true).setPosition(x - 39, rail + 15);
         if (r.ready) {
-          this.front.lineStyle(3, 0xffdb55, 1);
-          this.front.strokeCircle(x, sill - 29, 42 + Math.sin(r.grannyAge * 0.3) * 4);
+          this.front.lineStyle(2, 0xffdb55, 1);
+          this.front.strokeCircle(x, center, size / 2 + Math.sin(r.grannyAge * 0.3) * 2);
         }
         return;
       }
       this.shadow.fillStyle(0x301e25, 0.96);
-      this.shadow.fillRoundedRect(x - 93, sill - 99, 184, 105, 6);
+      this.shadow.fillRoundedRect(x - 90, rail - size + 8, 180, size + 20, 6);
       for (let i = 0; i < 3; i++)
-        flame('flat' + i, x - 56 + i * 56, sill + 3, t + 9 * i, 0.85 + 0.17 * (i % 2));
+        flame('flat' + i, x - 56 + i * 56, rail + 14, t + 9 * i, 0.85 + 0.17 * (i % 2));
       if (t < 41)
-        this.sprite('blast', 'flames' + (9 + Math.floor((t - 1) / 5)), x, sill - 22, 9, 1.35);
+        this.sprite('blast', 'flames' + (9 + Math.floor((t - 1) / 5)), x, rail - 27, 9, 1.6);
       const a = Math.min(t / 73, 1);
       this.sprite(
         'tumble',
         'granny' + (a < 1 ? 9 + (Math.floor(t / 6) % 4) : 13 + (Math.floor(t / 15) % 2)),
         x - 230 * a,
-        sill + (G - sill) * a * a - 46 * Math.sin(Math.PI * a),
+        rail + (G - rail) * a * a - 14 * Math.sin(Math.PI * a),
         9,
         1.08
       );

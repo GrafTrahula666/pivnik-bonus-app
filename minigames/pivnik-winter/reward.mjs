@@ -1,3 +1,5 @@
+import { RULES } from './rules.mjs';
+
 // Sparse changes in movement plus one-tick actions. No frames, positions or scores.
 export function recordTick(proof, input) {
   const move = Math.round(input.move * 1000) / 1000 || 0;
@@ -66,7 +68,7 @@ export function winterReward(tell) {
       status.hidden = retry.hidden = true;
       submission = null;
       if (phase === -1 && session?.ticket) {
-        proof = { ticket: session.ticket, hero, mode, ticks: 0, last: 0, controls: [], restart: 0 };
+        proof = { ticket: session.ticket, version: RULES.version, hero, mode, ticks: 0, last: 0, controls: [], restart: 0 };
         checkpoint = null;
       } else if (fromCheckpoint && checkpoint && proof) {
         proof.controls.length = checkpoint.length;
