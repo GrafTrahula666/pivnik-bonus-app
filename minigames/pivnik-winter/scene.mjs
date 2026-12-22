@@ -9,7 +9,7 @@ import {
 import { upper, spikes, finishX, pan, balconyX, sill } from './street.mjs';
 import { bindings } from './bindings.mjs';
 import { closeGesture, heroFor } from './heroes.mjs';
-import { balconyFrames, facadeInset, lastPan, grannyPose } from './balcony.mjs';
+import { balconyFrames, upperBalcony, grannyPose } from './balcony.mjs';
 import { preparePlane, prepareDetails } from './scenery.mjs';
 import { divePoint } from './fight.mjs';
 
@@ -87,7 +87,6 @@ export function makeScene(app) {
           'street-5',
           'street-events',
           'granny-caricature',
-          'granny-balcony',
           'street-atlas'
         );
       const pending = pages.map(
@@ -341,7 +340,10 @@ export function makeScene(app) {
             'haz' + i,
             h.kind === 'egg' ? 'granny15' : 'granny16',
             h.x,
-            h.y,
+            // Join the hand to the fixed simulation arc during the first few frames.
+            h.kind === 'egg' && h.age < 8
+              ? h.y + (this.balcony.rail - 10 - (sill - 38)) * (1 - h.age / 8)
+              : h.y,
             12,
             1,
             h.kind === 'egg' ? h.age * 0.25 : 0
@@ -490,17 +492,29 @@ export function makeScene(app) {
     drawStreet(s) {
       const r = s.road,
         offset = r.camera,
-        track = Math.min(pan(offset), lastPan);
+        track = pan(offset);
       const indoor = 4920 - track;
       for (let i = 0; i < 6; i++) {
-        const x = i * 1640 - track - (i === 5 ? facadeInset : 0);
+        const x = i * 1640 - track;
         // A tree straddles the join and stays visible before the next panel enters.
         if (i > 0 && x < 1170 && x > -210) this.sprite('seam' + i, 'tree', x, 431, -2, 2.1);
         if (x > 960 || x < -1642) continue;
+        if (i === 5) {
+          if (this.panelWidth !== innerWidth || this.panelHeight !== innerHeight) {
+            this.panelWidth = innerWidth;
+            this.panelHeight = innerHeight;
+            this.balcony = upperBalcony(innerWidth, innerHeight);
+          }
+          this.sprite('pan5', 'street-5', x, this.balcony.top, -4)?.setDisplaySize(
+            1642,
+            this.balcony.panelHeight
+          );
+          continue;
+        }
         const y = i < 2 ? -38 : 0;
         this.sprite('pan' + i, 'street-' + i, x, y, i === 3 ? -2.5 : -4)?.setDisplaySize(
           1642,
-          i === 3 ? 540 : i === 5 ? 483 : i < 2 ? 504 : 465
+          i === 3 ? 540 : i < 2 ? 504 : 465
         );
       }
       const first = Math.floor(offset / 960);
@@ -566,31 +580,25 @@ export function makeScene(app) {
         }
         if (r.fire > 20) flame('door', pubX + 76, 373, r.fire, 1.07);
       }
-      // Keep the balcony attached to the facade when the camera reaches the last panel.
-      const x = balconyX(r) + (pan(r.camera) - track);
-      if (x > 1084) return;
-      // On wide phones the centered 960×540 playfield loses up to 90 px of sky.
-      // Keep her raised egg and face visible without moving the gameplay target.
-      const crop = Math.max(0, Math.min(90, 270 - (480 * innerHeight) / innerWidth) - 48),
-        rail = sill + 42 + crop * 0.3,
-        scale = 1 - (crop * 0.7) / 108,
-        t = r.blast;
+      const x = balconyX(r);
+      if (x > 1050) return;
+      const { rail, size, center } = this.balcony;
+      const t = r.blast;
       if (!t) {
-        const beat = r.grannyAge % 93;
         const pose = grannyPose(r.grannyAge, r.ready);
-        this.sprite('door-upstairs', 'balconyDoor', x, rail + 1, 0);
-        this.sprite('granny', 'shout' + pose, x, rail + 5, 1, scale);
-        this.sprite('rail-upstairs', 'balconyRail', x, rail - 1, 2);
-        if (!r.ready && r.grannyAge && beat < 29)
-          this.cry.setVisible(true).setPosition(x - 60, rail - 30);
+        // Stop the waist at the handrail painted on the original building.
+        const granny = this.sprite('granny', 'shout' + pose, x, rail + 6, 1, (size + 5) / 108);
+        if (granny) granny.setCrop(0, 0, granny.width, Math.floor(granny.height * (size - 1) / (size + 5)));
+        if (!r.ready && r.grannyAge && r.grannyAge % 93 < 29)
+          this.cry.setVisible(true).setPosition(x - 39, rail + 15);
         if (r.ready) {
-          this.front.lineStyle(3, 0xffdb55, 1);
-          this.front.strokeCircle(x, rail - 49 * scale, (51 + Math.sin(r.grannyAge * 0.3) * 3) * scale);
+          this.front.lineStyle(2, 0xffdb55, 1);
+          this.front.strokeCircle(x, center, size / 2 + Math.sin(r.grannyAge * 0.3) * 2);
         }
         return;
       }
       this.shadow.fillStyle(0x301e25, 0.96);
-      this.shadow.fillRoundedRect(x - 81, rail - 102, 162, 121, 6);
+      this.shadow.fillRoundedRect(x - 90, rail - size + 8, 180, size + 20, 6);
       for (let i = 0; i < 3; i++)
         flame('flat' + i, x - 56 + i * 56, rail + 14, t + 9 * i, 0.85 + 0.17 * (i % 2));
       if (t < 41)
