@@ -402,6 +402,7 @@ function hud() {
   ].join('|');
   if (hudKey === key) return;
   hudKey = key;
+  $('#field').classList.toggle('at-balcony', s.road?.zone === sections.length - 1);
   $('#health').textContent =
     '♥'.repeat(Math.max(0, p.hp)) +
     '♡'.repeat(Math.max(0, (s.mode === 'hardcore' ? 3 : 5) - p.hp));

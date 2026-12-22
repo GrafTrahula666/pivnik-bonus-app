@@ -9,6 +9,7 @@ import {
 import { upper, spikes, finishX, pan, balconyX, sill } from './street.mjs';
 import { bindings } from './bindings.mjs';
 import { closeGesture, heroFor } from './heroes.mjs';
+import { balconyFrames, facadeInset, lastPan, grannyPose } from './balcony.mjs';
 import { preparePlane, prepareDetails } from './scenery.mjs';
 import { divePoint } from './fight.mjs';
 
@@ -85,6 +86,8 @@ export function makeScene(app) {
           'street-4',
           'street-5',
           'street-events',
+          'granny-caricature',
+          'granny-balcony',
           'street-atlas'
         );
       const pending = pages.map(
@@ -107,6 +110,7 @@ export function makeScene(app) {
         ...this.frames,
         ...this.cache.json.get('actors'),
         ...this.cache.json.get('street'),
+        ...balconyFrames,
         kirillScythe: {
           page: 'scythe',
           rect: [0, 0, 384, 576],
@@ -486,17 +490,17 @@ export function makeScene(app) {
     drawStreet(s) {
       const r = s.road,
         offset = r.camera,
-        track = pan(offset);
+        track = Math.min(pan(offset), lastPan);
       const indoor = 4920 - track;
       for (let i = 0; i < 6; i++) {
-        const x = i * 1640 - track;
+        const x = i * 1640 - track - (i === 5 ? facadeInset : 0);
         // A tree straddles the join and stays visible before the next panel enters.
         if (i > 0 && x < 1170 && x > -210) this.sprite('seam' + i, 'tree', x, 431, -2, 2.1);
         if (x > 960 || x < -1642) continue;
-        const y = i === 3 ? 0 : i === 5 ? 18 : i < 2 ? -38 : 0;
+        const y = i < 2 ? -38 : 0;
         this.sprite('pan' + i, 'street-' + i, x, y, i === 3 ? -2.5 : -4)?.setDisplaySize(
           1642,
-          i === 3 ? 540 : i < 2 ? 504 : 465
+          i === 3 ? 540 : i === 5 ? 483 : i < 2 ? 504 : 465
         );
       }
       const first = Math.floor(offset / 960);
@@ -562,38 +566,41 @@ export function makeScene(app) {
         }
         if (r.fire > 20) flame('door', pubX + 76, 373, r.fire, 1.07);
       }
-      if (!r.grannyAge) return;
-      const x = balconyX(r),
+      // Keep the balcony attached to the facade when the camera reaches the last panel.
+      const x = balconyX(r) + (pan(r.camera) - track);
+      if (x > 1084) return;
+      // On wide phones the centered 960×540 playfield loses up to 90 px of sky.
+      // Keep her raised egg and face visible without moving the gameplay target.
+      const crop = Math.max(0, Math.min(90, 270 - (480 * innerHeight) / innerWidth) - 48),
+        rail = sill + 42 + crop * 0.3,
+        scale = 1 - (crop * 0.7) / 108,
         t = r.blast;
       if (!t) {
-        const a = r.grannyAge % 93;
-        const pose = r.ready
-          ? 2
-          : a <= 22
-            ? 1 + Math.floor(a / 6)
-            : a < 39
-              ? 5 + Math.floor((a - 23) / 4)
-              : 1;
-        this.sprite('granny', 'granny' + pose, x, sill, 2, 1.03);
-        if (!r.ready && a < 29) this.cry.setVisible(true).setPosition(x - 48, sill - 27);
+        const beat = r.grannyAge % 93;
+        const pose = grannyPose(r.grannyAge, r.ready);
+        this.sprite('door-upstairs', 'balconyDoor', x, rail + 1, 0);
+        this.sprite('granny', 'shout' + pose, x, rail + 5, 1, scale);
+        this.sprite('rail-upstairs', 'balconyRail', x, rail - 1, 2);
+        if (!r.ready && r.grannyAge && beat < 29)
+          this.cry.setVisible(true).setPosition(x - 60, rail - 30);
         if (r.ready) {
           this.front.lineStyle(3, 0xffdb55, 1);
-          this.front.strokeCircle(x, sill - 29, 42 + Math.sin(r.grannyAge * 0.3) * 4);
+          this.front.strokeCircle(x, rail - 49 * scale, (51 + Math.sin(r.grannyAge * 0.3) * 3) * scale);
         }
         return;
       }
       this.shadow.fillStyle(0x301e25, 0.96);
-      this.shadow.fillRoundedRect(x - 93, sill - 99, 184, 105, 6);
+      this.shadow.fillRoundedRect(x - 81, rail - 102, 162, 121, 6);
       for (let i = 0; i < 3; i++)
-        flame('flat' + i, x - 56 + i * 56, sill + 3, t + 9 * i, 0.85 + 0.17 * (i % 2));
+        flame('flat' + i, x - 56 + i * 56, rail + 14, t + 9 * i, 0.85 + 0.17 * (i % 2));
       if (t < 41)
-        this.sprite('blast', 'flames' + (9 + Math.floor((t - 1) / 5)), x, sill - 22, 9, 1.35);
+        this.sprite('blast', 'flames' + (9 + Math.floor((t - 1) / 5)), x, rail - 27, 9, 1.6);
       const a = Math.min(t / 73, 1);
       this.sprite(
         'tumble',
         'granny' + (a < 1 ? 9 + (Math.floor(t / 6) % 4) : 13 + (Math.floor(t / 15) % 2)),
         x - 230 * a,
-        sill + (G - sill) * a * a - 46 * Math.sin(Math.PI * a),
+        rail + (G - rail) * a * a - 14 * Math.sin(Math.PI * a),
         9,
         1.08
       );
