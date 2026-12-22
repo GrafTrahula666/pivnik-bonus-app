@@ -144,7 +144,6 @@ export function makeScene(app) {
       this.shadow = this.add.graphics().setDepth(0);
       this.marks = this.add.graphics().setDepth(3);
       this.front = this.add.graphics().setDepth(19);
-      this.lastTime = performance.now();
       app.ready(this);
       // Warm the next atlas while the poster and phase one are already usable.
       for (const k of ['boss-ice', 'boss-split']) {
@@ -162,23 +161,20 @@ export function makeScene(app) {
         this.pictures.set(key, item);
       }
       if (item.frame.name !== id || item.texture.key !== f.page) item.setTexture(f.page, id);
+      if (item.depth !== depth) item.setDepth(depth);
       item
         .setVisible(true)
         .setOrigin(flip ? 1 - f.pivot[0] : f.pivot[0], f.pivot[1])
         .setDisplaySize(f.size[0] * scale, f.size[1] * scale)
         .setPosition(x, y)
-        .setDepth(depth)
         .setRotation(angle)
         .setAlpha(alpha)
         .setFlipX(flip);
       item.used = this.serial;
       return item;
     }
-    update() {
+    update(time, dt) {
       if (!this.frames || !app.scene) return;
-      const now = performance.now(),
-        dt = Math.max(0, now - this.lastTime);
-      this.lastTime = now;
       app.advance(dt);
       if (this.reduced !== app.simple) {
         this.reduced = app.simple;
@@ -188,7 +184,7 @@ export function makeScene(app) {
         this.facade.setVisible(!this.reduced);
         this.floor.setVisible(!this.reduced);
       }
-      this.draw(app.fight, app.view);
+      this.draw(app.view === 'fight' ? app.motion.sample(app.acc) : app.fight, app.view);
     }
     draw(s, view) {
       this.serial = (this.serial || 0) + 1;
@@ -221,7 +217,10 @@ export function makeScene(app) {
               (s.road?.camera || 0) * 0.62) %
             960,
           y = (i * 79 + tick * (0.38 + (i % 3) * 0.15)) % 527;
-        if (x + scrollX < 4920 || x + scrollX > 6560) gl.fillCircle(x, y, i % 4 === 0 ? 1.8 : 1);
+        if (x + scrollX < 4920 || x + scrollX > 6560) {
+          if (i % 4 === 0) gl.fillCircle(x, y, 1.8);
+          else gl.fillRect(x - 1, y - 1, 2, 2);
+        }
       }
       const shadow = (x, y, w) => {
         this.shadow.fillStyle(0x293449, 0.25);
