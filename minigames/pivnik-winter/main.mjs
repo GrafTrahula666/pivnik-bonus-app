@@ -7,6 +7,7 @@ import { Controls } from './input.mjs';
 import { Sound } from './sound.mjs';
 import { makeScene } from './scene.mjs';
 import { heroes, heroFor } from './heroes.mjs';
+import { mountStandings } from '/assets/pivnik-winter/standings.js?v=1';
 
 const $ = (s) => document.querySelector(s),
   life = new AbortController(),
@@ -30,6 +31,26 @@ const embedded = parent !== window && new URLSearchParams(location.search).get('
 function tell(type, fields = {}) {
   if (parent !== window) parent.postMessage({ channel, v, type, ...fields }, location.origin);
 }
+const winners = $('#boss-winners');
+const refreshWinners = mountStandings(winners, {
+  countLabel: 'Победителей',
+  empty: 'Пока нет подтверждённых побед.',
+  fetchPage(offset) {
+    const { port1, port2 } = new MessageChannel();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        port1.close();
+        reject(new Error('Winners request timed out'));
+      }, 7000);
+      port1.onmessage = ({ data }) => {
+        clearTimeout(timer);
+        port1.close();
+        resolve(data);
+      };
+      parent.postMessage({ channel, v, type: 'winners', offset }, location.origin, [port2]);
+    });
+  }
+});
 const sound = new Sound();
 const reward = winterReward(tell);
 let selectedHero = 1;
@@ -228,7 +249,12 @@ listen(window, 'message', (e) => {
     return;
   }
   reward.message(m);
-  if (m.type === 'init') boot();
+  if (m.type === 'init') {
+    winners.hidden = m.winners !== true;
+    if (!winners.hidden) void refreshWinners();
+    boot();
+  }
+  if (m.type === 'claim-reply' && !m.error && !winners.hidden) void refreshWinners();
 });
 function apply() {
   const l = ['0', '12', '24'].includes(settings.lift) ? settings.lift : '0';

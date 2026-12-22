@@ -1,3 +1,5 @@
+@import url('../assets/pivnik-winter/standings.css?v=1');
+
 :root {
   color-scheme: dark;
   --cream: #fff0c9;
@@ -95,13 +97,26 @@ input:focus-visible {
   --ruby: #932b32;
   position: absolute;
   isolation: isolate;
-  overflow: hidden;
+  overflow: hidden auto;
+  overscroll-behavior-y: contain;
   background: #051426;
   color: var(--pearl);
   text-align: center;
   user-select: none;
   touch-action: manipulation;
 }
+.poster-stage {
+  position: relative;
+  isolation: isolate;
+  height: 100%;
+  overflow: hidden;
+}
+#boss-winners {
+  width: min(620px, calc(100% - max(16px, var(--safe-left)) - max(16px, var(--safe-right))));
+  margin: 0 auto max(16px, var(--safe-bottom));
+  user-select: text;
+}
+#boss-winners > p { color: #d7e3ef; margin: 0 0 8px; }
 .theatre,
 .flurries {
   position: absolute;

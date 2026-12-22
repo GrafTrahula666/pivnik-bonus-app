@@ -1925,7 +1925,7 @@ async function openLabGame(game) {
   }
   if (!chess) {
     if (winter) openWinterViewport(dialog);
-    mountLabGame(dialog, winter ? '/winter-fight/?lab=1&v=3' : '/run/?lab=1', title);
+    mountLabGame(dialog, winter ? '/winter-fight/?lab=1&v=4' : '/run/?lab=1', title);
     return;
   }
 
@@ -1989,7 +1989,17 @@ window.addEventListener('message', (event) => {
     if (m.type === 'close' && Object.keys(m).length === 3) { dialog.close(); return; }
     if (!winterFightAvailable()) { dialog.close(); return; }
     if (m.type === 'ready' && Object.keys(m).length === 3)
-      frame.contentWindow.postMessage({ channel: 'pivnik-winter', v: 1, type: 'init', rewards: !IS_VK }, location.origin);
+      frame.contentWindow.postMessage({ channel: 'pivnik-winter', v: 1, type: 'init', rewards: !IS_VK, winners: true }, location.origin);
+    if (m.type === 'winners' && Number.isSafeInteger(m.offset) && m.offset >= 0 && event.ports.length === 1) {
+      const [port] = event.ports;
+      const viewerId = state.profile.id;
+      void api(`/api/winter/winners?offset=${m.offset}`, { retries: 0, timeoutMs: 5000 })
+        .then((data) => {
+          if (frame.isConnected && state.profile?.id === viewerId) port.postMessage(data);
+        }, () => port.postMessage({ error: true }))
+        .finally(() => port.close());
+      return;
+    }
     if (!IS_VK && (m.type === 'enroll' || (m.type === 'claim' && m.proof?.ticket)))
       void submitWinter(frame, m);
     if (m.type === 'swipes' && typeof m.active === 'boolean' && Object.keys(m).length === 4)
@@ -2893,10 +2903,11 @@ function startVisitProgress() {
   if (IS_VK || visitProgressMount || !state.profile?.termsAccepted) return;
   visitProgressMount = Promise.resolve(window.__PIVNIK_HOME_READY__)
     .catch(() => {})
-    .then(() => import('/assets/pivnik-winter/winter.js?v=8'))
+    .then(() => import('/assets/pivnik-winter/winter.js?v=9'))
     .then(({ mountVisitProgress }) => mountVisitProgress({
       renderFrame: (code) => avatarInlineHtml({ ...state.profile, profileFrame: code }, "winter-fitting"),
       fetchProgress: () => api('/api/me/visits', { retries: 0 }),
+      fetchLeaderboard: (offset) => api(`/api/visits/leaderboard?offset=${offset}`, { retries: 0 }),
       onUpdated: () => {
         void refreshMe().catch(() => {});
         void showHistory().catch(() => {});

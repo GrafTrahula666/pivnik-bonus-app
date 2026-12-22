@@ -116,8 +116,11 @@ profile and accepted terms. The gateway proxies the public static files to
 the Express mount at `/winter-fight/`. VK Hosting copies the same game assets.
 The game starts in a same-origin `?lab=1` iframe after a parent handshake.
 Only the parent manages Telegram vertical swipes. Closing the game returns
-to the calling screen. There is no result, rewards or wallet API. Chapters
-II and III are marked as coming soon.
+to the calling screen. Telegram awards 50 bonuses for a verified first win.
+The poster scrolls down to the winners list, which reads the chapter I grants
+through the authenticated parent and `GET /api/winter/winners`. A player with
+hidden profile stats appears anonymously. Chapters II and III are marked as
+coming soon.
 
 PANTHEON opens the current League and achievement catalog. The earlier
 `feat/league-season-champions-20261003` archive is exposed by the same
@@ -149,6 +152,11 @@ Europe/Moscow. Migration 027 adds only the visit and physical pickup ledgers.
 Processing starts with purchases dated December 14, 2026 or later. Historic
 purchase rows are not backfilled. Repeated purchases on the same local date
 do not count twice. Ordinary returns keep the original visit.
+
+Below the visit rewards, `GET /api/visits/leaderboard` pages through active
+participants by recorded visit count. The client uses the existing reward
+thresholds for each player's milestone. Both winter lists require accepted
+rules and honor the profile's name and statistics visibility settings.
 
 The Lab shop and the client shop modal share the frame catalog and owned collection. The existing bonus purchase endpoint applies a new frame immediately. Owned frames use the existing profile settings endpoint.
 
