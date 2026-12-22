@@ -854,6 +854,12 @@ h2 {
     left: max(18vw, 100px, var(--host-left, 0px));
     right: max(18vw, 100px, var(--host-right, 0px));
   }
+  /* Keep the pause button clear of the upper balcony and its aiming cue. */
+  .tg-fullscreen #field.at-balcony #pause {
+    margin-right: 11vw;
+    width: clamp(40px, 6.4vw, 48px);
+    height: clamp(40px, 6.4vw, 48px);
+  }
   .tg-fullscreen #callout.combo {
     top: max(56px, var(--host-top, 0px));
   }
