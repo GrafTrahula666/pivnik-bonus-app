@@ -12,7 +12,10 @@ const secret = Buffer.from('local-winter-test');
 
 test('only a complete street and three boss phases qualify, including a retry at the checkpoint', async () => {
   assert.equal(await replayWinter(win), true);
-  assert.equal(await replayWinter(retry), true);
+  assert.equal(await replayWinter(retry), true); // Pre-update checkpoint without a version.
+  assert.equal(await replayWinter({ ...win, version: 3 }), false);
+  assert.equal(await replayWinter({ ...retry, version: 4 }), false);
+  assert.equal(await replayWinter({ ...win, version: 5 }), false);
   assert.equal(await replayWinter({ ...win, ticks: win.ticks - 1 }), false);
   assert.equal(await replayWinter({ ...retry, restart: 1 }), false);
   assert.equal(await replayWinter({ ...win, controls: [] }), false);

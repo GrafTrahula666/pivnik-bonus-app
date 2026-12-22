@@ -333,8 +333,13 @@ export function streetStep(s, insert, damage) {
     s.events.push('phase');
     return;
   }
-  for (const x of spikes)
-    if (Math.abs(x - road.dist) < 43 && p.y > G - 35) damage(s, 'Ледяные шипы');
+  for (const x of spikes) {
+    const dx = Math.abs(x - road.dist);
+    // The central spike is tall, the outer shards slope down towards the snow.
+    if (dx >= 43) continue;
+    const height = s.version === 3 ? 35 : 35 - Math.max(0, dx - 16) * 0.85;
+    if (G - p.y < height) damage(s, 'Ледяные шипы');
+  }
   spawn(s, insert);
   for (const m of s.mobs) {
     if (!m.active) continue;

@@ -1,3 +1,4 @@
+import { FramePacer, Motion, tickMs } from './motion.mjs';
 import { winterReward } from './reward.mjs';
 import { startStreet, sections, finishX } from './street.mjs';
 import { createFight, step } from './fight.mjs';
@@ -101,8 +102,7 @@ let gateTimer = 0,
   rotate = false,
   pendingPhase = null,
   selectedPhase = 0,
-  checkpoint = null,
-  currentRate = 0;
+  checkpoint = null;
 function screen(view) {
   app.view = view;
   $('#rotate').hidden = !rotate || view === 'poster' || view === 'gate';
@@ -142,7 +142,6 @@ function ready(scene) {
     pause();
   });
   orient();
-  setRate();
 }
 function pickRenderer() {
   const canvas = document.createElement('canvas');
@@ -182,7 +181,15 @@ function boot() {
   vendor.onerror = () => failed('Движок не загрузился. Повторите вход.');
   vendor.onload = () => {
     if (disposed) return;
-    app.game = new Phaser.Game({
+    const pacer = new FramePacer();
+    class WinterGame extends Phaser.Game {
+      step(time, dt) {
+        const rate = settings.fps === 'auto' ? 0 : Number(settings.fps);
+        const elapsed = pacer.advance(time, dt, app.view === 'fight' ? rate : 30);
+        if (elapsed !== null || this.pendingDestroy) super.step(time, elapsed ?? dt);
+      }
+    }
+    app.game = new WinterGame({
       ...pickRenderer(),
       parent: 'picture',
       width: 960,
@@ -193,7 +200,7 @@ function boot() {
       input: { keyboard: false, mouse: false, touch: false, gamepad: false },
       scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
       render: { antialias: true, roundPixels: false, powerPreference: 'low-power' },
-      fps: { target: 60, limit: 60, smoothStep: false },
+      fps: { target: 60, smoothStep: false },
       scene: [makeScene(app)],
     });
   };
@@ -237,16 +244,7 @@ function apply() {
   tell('swipes', {
     active: settings.swipes && ['fight', 'countdown'].includes(app.view) && !rotate,
   });
-  setRate();
-}
-function setRate() {
-  if (!app.scene) return;
-  const loop = app.scene.game.loop,
-    rate = settings.fps === '30' || (settings.fps === 'auto' && app.slow > 3300) ? 30 : 60;
-  if (currentRate === rate) return;
-  currentRate = rate;
-  loop.fpsLimit = rate;
-  loop._limitRate = 1000 / rate - 0.65;
+  if (settings.fps !== 'auto') app.simple = false;
 }
 async function start(phase = -1, retry = false) {
   if (!app.scene || $('#start').disabled) return;
@@ -293,6 +291,7 @@ async function start(phase = -1, retry = false) {
   const seed = reward.start(phase, !!checkpoint, selectedHero, app.mode);
   app.fight = createFight(app.mode, seed ?? Math.floor(Math.random() * 4294967295), phase, selectedHero);
   if (phase === -1) startStreet(app.fight);
+  app.motion = new Motion(app.fight);
   $('.vital span').textContent = heroFor(selectedHero).name;
   app.acc = 0;
   app.endTime = 0;
@@ -316,6 +315,7 @@ function pause() {
 function resume() {
   if (rotate || app.view !== 'intermission') return;
   app.controls.reset();
+  app.motion.capture();
   app.remaining = 1300;
   app.acc = 0;
   screen('countdown');
@@ -438,15 +438,15 @@ function advance(dt) {
     return;
   }
   if (app.view !== 'fight') return;
-  if (app.fight.tick > 200 && settings.fps === 'auto' && currentRate === 60) {
-    app.slow = Math.max(0, app.slow + (dt > 24 ? Math.min(dt, 60) : -dt * 0.65));
-    if (app.slow > 1500) app.simple = true;
-    setRate();
+  if (app.fight.tick > 60 && settings.fps === 'auto' && !app.simple) {
+    app.slow = Math.max(0, app.slow + (dt > 22 ? Math.min(dt, 60) : -dt * 0.65));
+    if (app.slow > 850) app.simple = true;
   }
   app.acc += Math.min(110, dt);
-  while (app.acc + 1e-6 >= 1000 / 60 && app.fight.status === 'fight') {
+  while (app.acc + 1e-6 >= tickMs && app.fight.status === 'fight') {
+    if (app.acc + 1e-6 < tickMs * 2) app.motion.capture();
     step(app.fight, reward.tick(app.controls.sample()));
-    app.acc -= 1000 / 60;
+    app.acc -= tickMs;
     const s = app.fight,
       slot = app.mode === 'hardcore' ? 1 : 0;
     if (!s.road && s.stats.roadTicks && selectedPhase === -1) {
