@@ -9,6 +9,7 @@ import {
 import { upper, spikes, finishX, pan, balconyX, sill } from './street.mjs';
 import { bindings } from './bindings.mjs';
 import { closeGesture, heroFor } from './heroes.mjs';
+import { preparePlane, prepareDetails } from './scenery.mjs';
 import { divePoint } from './fight.mjs';
 
 export function makeScene(app) {
@@ -39,6 +40,12 @@ export function makeScene(app) {
     }
     register(page) {
       if (this.registered.has(page) || !this.textures.exists(page)) return;
+      if (page === 'street-atlas') {
+        const decor = prepareDetails(this.textures, this.frames);
+        if (decor) this.registered.add(decor);
+      } else if (page.startsWith('street-') && this.frames[page]) {
+        preparePlane(this.textures, page, this.frames);
+      }
       const texture = this.textures.get(page);
       for (const [id, f] of Object.entries(this.frames))
         if (f.page === page) texture.add(id, 0, ...f.rect);
@@ -107,6 +114,7 @@ export function makeScene(app) {
           pivot: [0.91, 0.85],
         },
       };
+      for (const key of ['yard', 'facade', 'floor', 'rim']) preparePlane(this.textures, key);
       for (const value of Object.values(this.frames)) this.register(value.page);
       this.yard = this.add.image(480, 270, 'yard').setDisplaySize(960, 540).setDepth(-10);
       const layers = this.cache.json.get('layers');
@@ -205,18 +213,19 @@ export function makeScene(app) {
         [301, 177],
       ])
         gl.fillCircle(x, y, 7 + Math.sin(tick / 22) * 2);
-      gl.fillStyle(0xf4f5ff, 0.77);
-      const flakes = app.simple ? 15 : 36,
+      gl.fillStyle(0xf4f5ff, 0.55);
+      const snowTime = view === 'fight' ? tick - 1 + (app.acc * R.hz) / 1000 : tick,
+        flakes = app.simple ? 15 : 36,
         scrollX = s.road ? pan(s.road.camera) : 0;
       for (let i = 0; i < flakes; i++) {
         const x =
             (i * 173 +
-              tick * 0.38 +
-              Math.sin(tick / 53 + i) * 7 +
+              snowTime * 0.38 +
+              Math.sin(snowTime / 53 + i) * 7 +
               19200 -
               (s.road?.camera || 0) * 0.62) %
             960,
-          y = (i * 79 + tick * (0.38 + (i % 3) * 0.15)) % 527;
+          y = (i * 79 + snowTime * (0.38 + (i % 3) * 0.15)) % 527;
         if (x + scrollX < 4920 || x + scrollX > 6560) {
           if (i % 4 === 0) gl.fillCircle(x, y, 1.8);
           else gl.fillRect(x - 1, y - 1, 2, 2);
@@ -469,7 +478,6 @@ export function makeScene(app) {
         }
       }
       for (const im of this.pictures.values()) if (im.used !== this.serial) im.setVisible(false);
-      if (this.facade) this.facade.x = 480 + (idle ? 0 : (p.x - 184) * 0.0014);
       if (!app.settings.calm && s.impact === 10 && this.lastShake !== t) {
         this.lastShake = t;
         this.cameras.main.shake(100, 0.0025);
@@ -482,13 +490,14 @@ export function makeScene(app) {
       const indoor = 4920 - track;
       for (let i = 0; i < 6; i++) {
         const x = i * 1640 - track;
-        if (x > 960 || x < -1640) continue;
+        // A tree straddles the join and stays visible before the next panel enters.
+        if (i > 0 && x < 1170 && x > -210) this.sprite('seam' + i, 'tree', x, 431, -2, 2.1);
+        if (x > 960 || x < -1642) continue;
         const y = i === 3 ? 0 : i === 5 ? 18 : i < 2 ? -38 : 0;
         this.sprite('pan' + i, 'street-' + i, x, y, i === 3 ? -2.5 : -4)?.setDisplaySize(
           1642,
           i === 3 ? 540 : i < 2 ? 504 : 465
         );
-        if (i > 0 && x < 1150 && x > -190) this.sprite('seam' + i, 'tree', x, 431, -2, 2.1);
       }
       const first = Math.floor(offset / 960);
       for (let i = 0; i < 2; i++) {
@@ -527,8 +536,8 @@ export function makeScene(app) {
       if (offset > finishX - 1520 && r.blast > 113)
         this.sprite('exit', 'arch', finishX - offset, G + 4, 4, 0.85);
       if (!this.reduced) {
-        const x = offset * 1.17;
-        for (let i = Math.floor(x / 292); i * 292 < x + 990; i++) {
+        const x = offset * 1.08;
+        for (let i = Math.max(0, Math.floor((x - 10) / 292)); i * 292 < x + 970; i++) {
           const pos = i * 292 + 146 - x;
           if (pos < indoor || pos > indoor + 1640)
             this.sprite('bank' + (i % 6), 'drift', pos, 548, 21, 1.04);
