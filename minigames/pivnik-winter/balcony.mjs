@@ -1,22 +1,14 @@
-// The last panorama is wider than the play area. Register the middle of
-// the pub sign (source x=1084) with the existing replay/aim anchor (1052).
-export const facadeInset = Math.round((1084 * 1642) / 1536) - 1052;
-export const lastPan = 8880 - facadeInset;
+// The upper iron railing in street-5.webp spans x=896..1072 at y=63.
+// Keep the original panel aligned to balconyX even when CSS crops the sky.
+export function upperBalcony(width, height) {
+  const top = Math.max(0, Math.min(90, 270 - (480 * height) / width));
+  const panelHeight = 483 - top;
+  const rail = top + (63 * panelHeight) / 512;
+  const size = rail - top;
+  return { top, panelHeight, rail, size, center: rail - size * 0.44 };
+}
 
-export const balconyFrames = {
-  balconyDoor: {
-    page: 'granny-balcony',
-    rect: [0, 0, 384, 171],
-    pivot: [0.5, 1],
-    size: [246, 118],
-  },
-  balconyRail: {
-    page: 'granny-balcony',
-    rect: [0, 169, 384, 87],
-    pivot: [0.5, 0],
-    size: [246, 60],
-  },
-};
+export const balconyFrames = {};
 
 const cells = [
   [3, 3, 216, 210],
