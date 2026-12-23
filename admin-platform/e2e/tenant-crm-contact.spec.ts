@@ -14,7 +14,7 @@ test('owner-only manual CRM contact form: real desktop/mobile UI, uncertain retr
   const name='CRM Контакт '+info.project.name
   await page.getByLabel('Название заведения',{exact:true}).fill(name)
   await page.getByLabel('Адрес',{exact:true}).fill('Тестовый адрес, без реального заведения')
-  await page.getByLabel('Email владельца',{exact:true}).fill('owner@fixture.invalid')
+  await page.locator('#sv-onboarding-details').getByLabel('Email владельца',{exact:true}).fill('owner@fixture.invalid')
   const draftPost=page.waitForResponse(r=>r.url().endsWith('/api/admin/onboarding/drafts')&&r.request().method()==='POST')
   await page.getByRole('button',{name:'Сохранить черновик',exact:true}).click()
   const draft=await (await draftPost).json() as {id:string}
@@ -176,7 +176,7 @@ test('real cross-tab Web Lock queues creation and rechecks a foreign pending key
   const name='CRM Web Lock '+info.project.name
   await page.getByLabel('Название заведения',{exact:true}).fill(name)
   await page.getByLabel('Адрес',{exact:true}).fill('Синтетический адрес')
-  await page.getByLabel('Email владельца',{exact:true}).fill('owner@fixture.invalid')
+  await page.locator('#sv-onboarding-details').getByLabel('Email владельца',{exact:true}).fill('owner@fixture.invalid')
   const draftResponse=page.waitForResponse(r=>r.url().endsWith('/api/admin/onboarding/drafts')&&r.request().method()==='POST')
   await page.getByRole('button',{name:'Сохранить черновик',exact:true}).click()
   const draft=await (await draftResponse).json() as {id:string}
