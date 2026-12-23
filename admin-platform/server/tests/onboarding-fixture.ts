@@ -7,6 +7,28 @@ export async function onboardingFixture() {
   return seedOnboardingFixture(new PGlite())
 }
 
+export async function platformContactsFixture(db:PGlite) {
+  await db.exec(`
+    CREATE TABLE users(id BIGINT PRIMARY KEY,role TEXT,merged_into_user_id BIGINT,deleted_at TIMESTAMPTZ,
+      first_name TEXT,last_name TEXT,username TEXT,photo_url TEXT,phone_e164 TEXT,created_at TIMESTAMPTZ DEFAULT NOW());
+    CREATE TABLE bar_customers(bar_id BIGINT,user_id BIGINT,status TEXT);
+    CREATE TABLE user_identities(user_id BIGINT,provider TEXT,provider_user_id TEXT,provider_username TEXT,profile_url TEXT);
+    CREATE TABLE beer_loyalty(user_id BIGINT,paid_ml_total BIGINT,gift_ml_balance INT);
+    ALTER TABLE wallets ADD COLUMN user_id BIGINT;
+    ALTER TABLE transactions ADD COLUMN client_id BIGINT,ADD COLUMN mode TEXT,ADD COLUMN status TEXT,
+      ADD COLUMN completed_at TIMESTAMPTZ,ADD COLUMN created_at TIMESTAMPTZ,ADD COLUMN check_amount_cents BIGINT,
+      ADD COLUMN cash_paid_cents BIGINT,ADD COLUMN bonus_spent INT,ADD COLUMN bonus_earned INT,
+      ADD COLUMN reason TEXT,ADD COLUMN reward_code TEXT;
+    INSERT INTO bars VALUES(2,'other-bar','Другая точка','Тестовый адрес');
+    UPDATE venues SET legacy_bar_id=2 WHERE code='neighbor';
+    INSERT INTO users(id,role,first_name,phone_e164) VALUES
+      (101,'client','Гость тестовый','+70000000001'),(102,'client','Другой гость',NULL),(103,'client','Архив',NULL);
+    INSERT INTO bar_customers VALUES(1,101,'active'),(2,101,'active'),(2,102,'active'),(1,103,'archived');
+    INSERT INTO user_identities VALUES(101,'telegram','101','fixture_guest',NULL),(101,'vk','201',NULL,NULL),
+      (102,'telegram','102','fixture_other',NULL);
+  `)
+}
+
 // The same schema/seed runs against PGlite locally and isolated native pg in
 // the opt-in CRM transport check. It never selects a production connection.
 export async function seedOnboardingFixture<T extends {
@@ -19,6 +41,7 @@ export async function seedOnboardingFixture<T extends {
     await db.exec(await fs.readFile(new URL('../../admin-migrations/'+file,import.meta.url),'utf8'))
   }
   const passwordHash=hashPassword(fixturePassword)
+  await db.exec(await fs.readFile(new URL('../../admin-migrations/027_venue_contracts.sql',import.meta.url),'utf8'))
   for(const [id,name,role] of [[1,'root','SUPER_ADMIN'],[2,'other-root','SUPER_ADMIN'],[11,'owner','VENUE_ADMIN'],[12,'trusted','VENUE_ADMIN']] as const) {
     await db.query(`INSERT INTO admin_accounts(id,email,display_name,role,password_hash) VALUES($1,$2,$3,$4,$5)`,[id,name+'@fixture.invalid',name,role,passwordHash])
   }

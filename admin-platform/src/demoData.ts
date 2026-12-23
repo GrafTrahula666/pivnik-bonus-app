@@ -56,16 +56,17 @@ export const customers: Customer[] = venues.flatMap((venue, venueIndex) =>
   }),
 )
 
-export function makeSeries(seed = 0) {
-  return Array.from({ length: 90 }, (_, index) => {
+export function makeSeries(seed = 0, length = 90) {
+  return Array.from({ length }, (_, index) => {
+    const date = new Date(Date.UTC(2026, 7, 31 - length + index))
     const wave = Math.sin((index + seed) / 5) * 15000
-    const trend = index * 620
+    const trend = Math.round(index * 620 * 90 / length)
     const revenue = Math.round(
       98000 + wave + trend + ((index * 7919 + seed * 313) % 22000),
     )
     const visits = Math.round(revenue / (1480 + ((index + seed) % 5) * 45))
     return {
-      day: `${String((index % 30) + 1).padStart(2, '0')}.${String(6 + Math.floor(index / 30)).padStart(2, '0')}`,
+      day: date.toISOString().slice(5, 10).split('-').reverse().join('.'),
       revenue,
       previous: Math.round(revenue * (0.82 + ((index % 7) * 0.018))),
       visits,

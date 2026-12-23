@@ -486,13 +486,14 @@ export async function getManagedBranding(scope:VenueScope){
 }
 export async function saveBranding(admin:AdminPrincipal,scope:VenueScope,raw:unknown){
   requireWrites();const b=(raw||{}) as Record<string,unknown>, branding=(b.branding&&typeof b.branding==='object'?b.branding:{}) as Record<string,unknown>
-  const allowed=['logo','cover','primaryAccent','secondaryAccent','theme','background'] as const
+  const allowed=['logo','cover','primaryAccent','secondaryAccent','theme','background','legalName','taxId','rules'] as const
   const clean:Record<string,unknown>={}
   for(const k of allowed)if(branding[k]!==undefined){
     const rawValue=branding[k]
     if(k==='logo'||k==='cover') clean[k]=imageSource(rawValue,k)
     else {
       const v=String(rawValue??'').slice(0,1000)
+      if(k==='taxId'&&v&&!/^(?:\d{10}|\d{12})$/.test(v))throw new HttpError(400,'INVALID_TAX_ID','ИНН должен содержать 10 или 12 цифр.')
       if((k==='primaryAccent'||k==='secondaryAccent')&&!/^#[0-9A-Fa-f]{6}$/.test(v))throw new HttpError(400,'INVALID_COLOR',`${k}: нужен #RRGGBB.`)
       clean[k]=v
     }

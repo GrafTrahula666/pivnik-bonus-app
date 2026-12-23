@@ -1,4 +1,5 @@
 import { pool, readPool } from './db.js'
+import { config } from './config.js'
 import type { VenueScope } from './types.js'
 
 function boundedLimit(value:unknown,fallback=100,minimum=1,maximum=200):number{
@@ -65,10 +66,33 @@ export async function getAdminPlatformSummary(){
      WHERE c.active=TRUE
      ORDER BY c.name,v.name`,
   )
+  const owners=await pool.query(`WITH assigned AS (
+      SELECT aca.admin_id,v.id AS venue_id FROM admin_company_access aca
+      JOIN venues v ON v.company_id=aca.company_id
+      WHERE aca.access_kind='owner'
+      ${config.enableVenueAccess ? `AND NOT EXISTS (SELECT 1 FROM admin_venue_invitations i WHERE i.admin_id=aca.admin_id)
+        AND (NOT EXISTS (SELECT 1 FROM admin_venue_contracts s WHERE s.venue_id=v.id)
+          OR EXISTS (SELECT 1 FROM admin_active_venue_contracts s WHERE s.venue_id=v.id))
+      UNION ALL
+      SELECT i.admin_id,s.venue_id FROM admin_venue_invitations i
+        JOIN admin_active_venue_contracts s ON s.id=i.contract_id
+        WHERE i.accepted_at IS NOT NULL AND i.revoked_at IS NULL` : ''}
+    )
+    SELECT a.id::text, a.display_name AS "displayName", a.email,
+      ${config.enableVenueAccess ? 'contact.phone,contact.telegram,contact.vk,' : ''}
+      array_agg(v.id::text ORDER BY c.name,v.name) AS "venueIds"
+    FROM assigned JOIN admin_accounts a ON a.id=assigned.admin_id
+    JOIN venues v ON v.id=assigned.venue_id AND v.active
+    JOIN companies c ON c.id=v.company_id AND c.active
+    ${config.enableVenueAccess ? 'LEFT JOIN admin_venue_owner_contacts contact ON contact.admin_id=a.id' : ''}
+    WHERE a.active AND a.role='VENUE_ADMIN' AND a.id::text<>$1
+    GROUP BY a.id ${config.enableVenueAccess ? ',contact.admin_id' : ''}
+    ORDER BY a.display_name,a.id`,[config.readonlyDirectorId])
   const barIds=[...new Set(metadata.rows.map(row=>row.legacy_bar_id).filter((id):id is string=>Boolean(id)))]
   const counts=new Map<string,number>()
+  let totalGuests=0
   if(barIds.length){
-    const production=await readPool.query<{bar_id:string;customers:string}>(
+    const production=await readPool.query<{bar_id:string|null;customers:string}>(
       `SELECT bc.bar_id::text AS bar_id,COUNT(DISTINCT u.id)::bigint::text AS customers
        FROM bar_customers bc
        JOIN users u ON u.id=bc.user_id
@@ -77,12 +101,16 @@ export async function getAdminPlatformSummary(){
          AND u.merged_into_user_id IS NULL
          AND u.deleted_at IS NULL
          AND u.role='client'
-       GROUP BY bc.bar_id`,
+       GROUP BY GROUPING SETS ((bc.bar_id),())`,
       [barIds],
     )
-    for(const row of production.rows) counts.set(row.bar_id,Number(row.customers||0))
+    for(const row of production.rows){
+      if(row.bar_id===null)totalGuests=Number(row.customers)
+      else counts.set(row.bar_id,Number(row.customers))
+    }
   }
   return {
+    owners:owners.rows,totalGuests,
     companies:metadata.rows.map(row=>({...row,customers:row.legacy_bar_id?counts.get(row.legacy_bar_id)||0:0})),
     metrics:{
       dau:unavailable(noActivity),

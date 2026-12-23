@@ -92,11 +92,11 @@ export function Kpi({
         </span>
       </div>
       <div className="kpi-value">{value}</div>
-      <div className={cn('delta', down && 'negative')}>
+      {delta && <div className={cn('delta', down && 'negative')}>
         {down ? <TrendingDown /> : <TrendingUp />}
         {delta}
         <span>к периоду</span>
-      </div>
+      </div>}
       <div className="spark">
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart data={data}>

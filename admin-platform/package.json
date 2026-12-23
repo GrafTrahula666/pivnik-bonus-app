@@ -14,6 +14,7 @@
     "lint": "eslint .",
     "start": "node dist-server/index.js",
     "db:migrate": "tsx server/migrate.ts",
+    "db:migrate:venue-access": "node dist-server/migrate.js --venue-access-only",
     "admin:bootstrap": "tsx server/bootstrap-admin.ts",
     "seed:test-tenant": "tsx server/seed-test-tenant.ts",
     "staging:deploy": "node scripts/run-staging-deploy.mjs",

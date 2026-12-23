@@ -26,6 +26,7 @@ interface AccountRow extends QueryResultRow {
   role: 'SUPER_ADMIN' | 'VENUE_ADMIN'
   password_hash: string
   active: boolean
+  venue_owner: boolean
 }
 
 interface SessionRow extends QueryResultRow {
@@ -35,14 +36,21 @@ interface SessionRow extends QueryResultRow {
   role: 'SUPER_ADMIN' | 'VENUE_ADMIN'
   active: boolean
   expires_at: string
+  venue_owner: boolean
 }
 
-function principalFrom(row: Pick<AccountRow, 'id' | 'email' | 'display_name' | 'role'>): AdminPrincipal {
+// A contract account stays venue-scoped even after revocation or expiry.
+const venueOwnerSql = () => config.enableVenueAccess
+  ? 'EXISTS (SELECT 1 FROM admin_venue_invitations i WHERE i.admin_id=a.id)'
+  : 'FALSE'
+
+function principalFrom(row: AccountRow): AdminPrincipal {
   return {
     id: String(row.id),
     email: row.email,
     displayName: row.display_name,
     role: row.role,
+    ...(row.venue_owner ? { venueOwner: true } : {}),
   }
 }
 
@@ -62,8 +70,8 @@ export async function login(
   enforceRateLimit(`admin-login:${ip}:${email}`, 6, 15 * 60 * 1000)
 
   const result = await pool.query<AccountRow>(
-    `SELECT id::text, email, display_name, role, password_hash, active
-     FROM admin_accounts
+    `SELECT id::text, email, display_name, role, password_hash, active, ${venueOwnerSql()} AS venue_owner
+     FROM admin_accounts a
      WHERE LOWER(email) = $1
      LIMIT 1`,
     [email],
@@ -127,6 +135,7 @@ export async function loadSession(
        a.display_name,
        a.role,
        a.active,
+       ${venueOwnerSql()} AS venue_owner,
        s.expires_at::text
      FROM admin_sessions s
      JOIN admin_accounts a ON a.id = s.admin_id
@@ -151,6 +160,7 @@ export async function loadSession(
       email: row.email,
       displayName: row.display_name,
       role: row.role,
+      ...(row.venue_owner ? { venueOwner: true } : {}),
     },
     rawToken,
     csrfToken: csrfTokenFor(rawToken),

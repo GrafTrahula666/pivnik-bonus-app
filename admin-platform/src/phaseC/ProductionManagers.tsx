@@ -227,6 +227,9 @@ export function BrandingManager({venue,session}:{venue:ApiVenue;session:AdminSes
     <div className="brand-layout"><section className="card editor-card brand-form"><CardTitle title="Идентика"/>
       <div className="setting-row"><div><b>Фирменный стиль включён</b><span>Управляет оформлением клиентского интерфейса</span></div><Toggle value={draft.brandingEnabled===true} onChange={v=>setDraft({...draft,brandingEnabled:v})}/></div>
       <Field label="Название заведения" value={draft.venue.name} onChange={v=>setDraft({...draft,venue:{...draft.venue,name:v}})}/><Field label="Адрес" value={draft.venue.address||''} onChange={v=>setDraft({...draft,venue:{...draft.venue,address:v||null}})}/>
+      <Field label="ИП или организация" value={String(draft.branding.legalName||'')} onChange={v=>setDraft({...draft,branding:{...draft.branding,legalName:v}})}/>
+      <Field label="ИНН" value={String(draft.branding.taxId||'')} onChange={v=>setDraft({...draft,branding:{...draft.branding,taxId:v}})}/>
+      <label className="field"><span>Правила заведения</span><textarea maxLength={1000} value={String(draft.branding.rules||'')} onChange={e=>setDraft({...draft,branding:{...draft.branding,rules:e.target.value}})}/></label>
       <Field label="Ссылка на логотип" value={String(draft.branding.logo||'')} onChange={v=>setDraft({...draft,branding:{...draft.branding,logo:v}})}/><Field label="Ссылка на обложку" value={String(draft.branding.cover||'')} onChange={v=>setDraft({...draft,branding:{...draft.branding,cover:v}})}/>
       <div className="form-grid two">
         <label className="field upload-field"><span>Загрузить логотип</span><input type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>{const file=e.target.files?.[0];if(file)void imageFileToDataUrl(file).then(v=>setDraft({...draft,branding:{...draft.branding,logo:v}})).catch(()=>undefined)}}/></label>

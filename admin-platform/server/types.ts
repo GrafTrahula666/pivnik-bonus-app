@@ -8,6 +8,7 @@ export interface AdminPrincipal {
   email: string
   displayName: string
   role: AdminRole
+  venueOwner?: boolean
 }
 export interface VenueScope {
   id: string

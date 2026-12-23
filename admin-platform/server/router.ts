@@ -18,7 +18,8 @@ import {
 } from './data.js'
 import { recordAudit } from './audit.js'
 import { getAdminAudit, getAdminPlatformSummary } from './admin-metadata-read.js'
-import { enforceOrigin, enforceRateLimit, readJsonBody, requestIp, securityHeaders } from './security.js'
+import { enforceOrigin, enforceRateLimit, readJsonBody, requestIp, securityHeaders, sha256 } from './security.js'
+import { acceptVenueAccess, changeVenueAccess, issueVenueAccess, listVenueAccess, previewVenueAccess } from './venue-access.js'
 import {
   isReadonlyDirector,
   listAuthorizedVenues,
@@ -114,7 +115,12 @@ export const sessionCapabilities=()=>({
   beerInventory:config.enableBeerInventory,
 })
 async function capabilitiesFor(admin:import('./types.js').AdminPrincipal){
-  const capabilities=sessionCapabilities()
+  const capabilities={...sessionCapabilities(),venueAccess:admin.role==='SUPER_ADMIN'&&config.enableVenueAccess&&config.enableWrites}
+  if(admin.venueOwner)return {
+    writes:capabilities.writes,productionBonusWrites:capabilities.productionBonusWrites,
+    productionAchievementWrites:capabilities.productionAchievementWrites,
+    productionEntitlementWrites:capabilities.productionEntitlementWrites,demo:false,
+  }
   if(isReadonlyDirector(admin))return {
     writes:false, productionBonusWrites:false, productionAchievementWrites:false,
     productionEntitlementWrites:false, demo:false, limitedDirector:true,
@@ -137,6 +143,7 @@ export async function handleApi(req:IncomingMessage,res:ServerResponse,url:URL):
         pool.query<{now:string}>('SELECT NOW()::text AS now'),
         readPool.query<{default_transaction_read_only:string}>('SHOW default_transaction_read_only'),
         pool.query<{exists:boolean}>(`SELECT to_regclass('public.admin_accounts') IS NOT NULL AS exists`),
+        config.enableVenueAccess && pool.query(`SELECT 1 FROM admin_active_venue_contracts, admin_venue_invitations, admin_venue_owner_contacts LIMIT 0`),
       ])
       const healthy=Boolean(schema.rows[0]?.exists)
       json(res,healthy?200:503,{
@@ -172,7 +179,7 @@ export async function handleApi(req:IncomingMessage,res:ServerResponse,url:URL):
       json(res,200,{admin:session.admin,csrfToken:session.csrfToken,capabilities:await capabilitiesFor(session.admin)})
     }catch(error){
       if(error instanceof HttpError&&error.statusCode===401)json(res,200,{authenticated:false,demo:config.demoEnabled,
-        invitations:config.enableWrites&&config.enableOnboardingDrafts&&config.enableOnboardingInvitations})
+        invitations:config.enableWrites&&(config.enableVenueAccess||(config.enableOnboardingDrafts&&config.enableOnboardingInvitations))})
       else throw error
     }
     return true
@@ -180,7 +187,9 @@ export async function handleApi(req:IncomingMessage,res:ServerResponse,url:URL):
 
   if(isMethod(req,'POST')&&url.pathname==='/api/admin/onboarding/invitations/preview'){
     enforceRateLimit(`invitation-preview:${requestIp(req)}`,30,60_000)
-    json(res,200,await previewOnboardingInvitation(await readJsonBody(req,1024)));return true
+    const body=await readJsonBody(req,1024)
+    json(res,200,typeof body?.token==='string'&&body.token.startsWith('SVO-')
+      ?await previewVenueAccess(body):await previewOnboardingInvitation(body));return true
   }
   if(isMethod(req,'POST')&&url.pathname==='/api/admin/onboarding/invitations/accept'){
     enforceRateLimit(`invitation-accept:${requestIp(req)}`,10,60_000)
@@ -191,7 +200,10 @@ export async function handleApi(req:IncomingMessage,res:ServerResponse,url:URL):
     }
     if(existing)requireCsrf(req,existing.rawToken)
     const body=await readJsonBody<{token?:unknown;email?:unknown;displayName?:unknown;password?:unknown}>(req,4*1024)
-    const accepted=await acceptOnboardingInvitation(existing?.admin||null,body)
+    const venueLink=typeof body?.token==='string'&&body.token.startsWith('SVO-')
+    if(existing&&Boolean(existing.admin.venueOwner)!==venueLink)throw new HttpError(403,'VENUE_ACCOUNT_SEPARATE','Выйдите из текущей учётной записи, чтобы принять приглашение.')
+    if(venueLink)enforceRateLimit('venue-accept:'+sha256(String(body.token)),8,60*60_000)
+    const accepted=venueLink?await acceptVenueAccess(existing?.admin||null,body):await acceptOnboardingInvitation(existing?.admin||null,body)
     if(!existing){
       // New-account password was chosen by this recipient; never reset an existing account.
       const authenticated=await login(req,res,accepted.admin.email,body.password)
@@ -200,6 +212,9 @@ export async function handleApi(req:IncomingMessage,res:ServerResponse,url:URL):
     json(res,200,{...accepted,csrfToken:existing.csrfToken,capabilities:await capabilitiesFor(existing.admin)});return true
   }
   const session=await loadSession(req)
+  if(session.admin.venueOwner&&!/^\/api\/admin\/(venues(\/|$)|auth\/(logout|password)$)/.test(url.pathname)){
+    throw new HttpError(403,'VENUE_ONLY','Доступна только CRM вашего заведения.')
+  }
   const readonlyDirector=isReadonlyDirector(session.admin)
   if(readonlyDirector) {
     const venueRead=isMethod(req,'GET')&&(url.pathname==='/api/admin/venues'||url.pathname.startsWith('/api/admin/venues/'))
@@ -208,6 +223,17 @@ export async function handleApi(req:IncomingMessage,res:ServerResponse,url:URL):
     const marketing=Boolean(m && m[1]===config.readonlyDirectorVenueId
       && scopedDirectorCanMarket(String(req.method||'GET').toUpperCase(),m[2]!,m[3]||'',m[4]||''))
     if(!venueRead&&!ownSession&&!marketing)throw new HttpError(403,'DIRECTOR_READ_ONLY','Эта операция недоступна директору «Пивника».')
+  }
+  const access=/^\/api\/admin\/venue-access(?:\/([^/]+)\/(renew|revoke|revoke-invitation))?$/.exec(url.pathname)
+  if(access){
+    requireSuperAdmin(session.admin)
+    if(isMethod(req,'GET')&&!access[1]){json(res,200,await listVenueAccess(session.admin));return true}
+    if(!isMethod(req,'POST'))throw new HttpError(405,'METHOD_NOT_ALLOWED','Метод недоступен.')
+    requireCsrf(req,session.rawToken)
+    enforceRateLimit('venue-access:'+session.admin.id,30,60_000)
+    const body=await readJsonBody(req,2048)
+    json(res,200,access[1]?await changeVenueAccess(session.admin,access[1],access[2]!,body):await issueVenueAccess(session.admin,body))
+    return true
   }
   const invitation=/^\/api\/admin\/onboarding\/invitations(?:\/([^/]+)\/(revoke|link))?$/.exec(url.pathname)
   if(invitation){
@@ -503,6 +529,10 @@ export async function handleApi(req:IncomingMessage,res:ServerResponse,url:URL):
       requireCsrf(req,session.rawToken)
     }
     await requireVenueAccess(session.admin,scope,String(req.method||'GET').toUpperCase(),resource,child,grandchild)
+    if(config.enableVenueAccess&&session.admin.role==='SUPER_ADMIN'&&resource==='clients'&&isMethod(req,'GET')){
+      await recordAudit({admin:session.admin,scope,action:'venue.clients_read',entityType:'client',
+        entityId:/^\d+$/.test(child)?child:null})
+    }
 
     if(resource==='beer-inventory'&&!child&&!grandchild){
       if(isMethod(req,'GET')){
@@ -620,7 +650,7 @@ export async function handleApi(req:IncomingMessage,res:ServerResponse,url:URL):
     if(resource==='dashboard'&&child==='operations'){json(res,200,await getVenueDashboard(scope,parseOperationsPeriod(url),{hourly:true}));return true}
     if(resource==='dashboard'&&!child){json(res,200,await getVenueDashboard(scope,parsePeriod(url)));return true}
     if(resource==='clients'&&child==='segments'){json(res,200,await getClientSegments(scope));return true}
-    if(resource==='clients'&&child){json(res,200,await getClientDetail(scope,child));return true}
+    if(resource==='clients'&&child){json(res,200,await getClientDetail(scope,child,session.admin.role==='SUPER_ADMIN'));return true}
     if(resource==='clients'){json(res,200,await getClients(scope,url));return true}
     if(resource==='operations'){json(res,200,await getOperations(scope,url));return true}
     if(resource==='achievements'){json(res,200,await getAchievementAnalytics(scope));return true}

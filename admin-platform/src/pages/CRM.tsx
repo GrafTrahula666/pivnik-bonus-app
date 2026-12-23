@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import {
-  Coins, Filter, MoreHorizontal, Pencil, Plus, Search, Trophy, X,
+  Coins, Filter, MoreHorizontal, MoveHorizontal, Pencil, Plus, Search, Trophy, X,
 } from 'lucide-react'
 import { customers, venues } from '../demoData'
 import { scopedCustomers, type Customer, type Session } from '../domain'
@@ -49,30 +49,33 @@ export function ClientsPage({
         <label className="search">
           <Search size={16} />
           <input
+            aria-label="Поиск клиентов по имени"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Поиск по имени…"
           />
         </label>
-        <div className="toolbar-filters">
-          <select value={status} onChange={(event) => setStatus(event.target.value)}>
+        <div className="toolbar-filters customer-filters">
+          <select aria-label="Статус клиента" value={status} onChange={(event) => setStatus(event.target.value)}>
             <option>Все</option>
             <option>Активен</option>
             <option>Новый</option>
             <option>Спит</option>
           </select>
           <select
+            aria-label="Сортировка клиентов"
             value={sort}
             onChange={(event) => setSort(event.target.value as 'spend' | 'visits')}
           >
             <option value="spend">По выручке</option>
             <option value="visits">По визитам</option>
           </select>
-          <button className="btn secondary" onClick={() => setStatus(status === 'Все' ? 'Активен' : 'Все')}><Filter size={15} />Фильтры</button>
+          <button className="btn secondary" aria-pressed={status === 'Активен'} onClick={() => setStatus(status === 'Активен' ? 'Все' : 'Активен')}><Filter size={15} />Только активные</button>
         </div>
       </div>
 
       <div className="table-card card">
+        <div className="table-swipe"><MoveHorizontal size={16}/>Листайте таблицу вбок</div>
         <div className="table-scroll">
           <table>
             <thead>
@@ -84,7 +87,7 @@ export function ClientsPage({
             </thead>
             <tbody>
               {list.map((customer) => (
-                <tr key={customer.id} onClick={() => setSelected(customer)}>
+                <tr key={customer.id} tabIndex={0} onKeyDown={event => { if (event.key === 'Enter') setSelected(customer) }} onClick={() => setSelected(customer)}>
                   <td>
                     <div className="person">
                       <div className="avatar">{customer.initials}</div>

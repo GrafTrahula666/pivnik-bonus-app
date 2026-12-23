@@ -1,7 +1,7 @@
 import { useEffect,useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  Coins,Database,Gift,Megaphone,MoreHorizontal,Search,ShieldCheck,
+  Coins,Gift,Megaphone,MoreHorizontal,MoveHorizontal,Search,ShieldCheck,
   SlidersHorizontal,Trophy,X,
 } from 'lucide-react'
 import type { AdminSession,ApiVenue } from '../api'
@@ -33,10 +33,22 @@ const SEGMENTS:Array<[Segment,string,string]>=[
 const segmentLabel=(s?:Segment)=>SEGMENTS.find(([k])=>k===s)?.[1]||'—'
 interface ListResponse {total:number;rows:Client[]}
 interface DetailResponse extends Client {
+  phone?:string
   maxCheck:number|null;firstActivityAt:string|null;paidMlTotal:number;giftMlBalance:number;
-  identities:Array<{provider:string;provider_user_id:string;provider_username:string|null}>
+  identities:Array<{provider:string;provider_user_id:string;provider_username:string|null;profile_url?:string|null}>
   timeline:Array<{id:string;mode:string;status:string;occurred_at:string;checkAmount:number;cashPaid:number;bonusEarned:number;bonusSpent:number;reason?:string|null}>
   achievements:Array<Record<string,unknown>>;wheelHistory:Array<Record<string,unknown>>;shopPurchases:Array<Record<string,unknown>>
+}
+function ContactProfile({identity}:{identity:DetailResponse['identities'][number]}){
+  const {provider,provider_user_id:id,provider_username,profile_url}=identity
+  const name=provider_username?.replace(/^@/,'')
+  const vk=provider==='vk'
+  const profile=vk?/^https:\/\/vk\.com\/([a-z0-9_][a-z0-9_.-]{2,63})\/?$/i:/^https:\/\/t\.me\/([a-z0-9_]{4,32})\/?$/i
+  const handle=vk&&/^\d+$/.test(id)?'id'+id:name||profile_url?.match(profile)?.[1]
+  const url=(vk?'https://vk.com/':'https://t.me/')+handle
+  return <div><PlatformTag value={vk?'VK':'TG'}/>
+    {handle&&profile.test(url)?<a href={url} target="_blank" rel="noreferrer">{name?'@'+name:handle}</a>:<b>{name||'ID '+id}</b>}
+    <span>{id}</span></div>
 }
 interface AchievementConfigResponse {items:Array<{code:string;title:string}>}
 const CLIENT_PAGE_SIZE=100
@@ -68,13 +80,13 @@ export function ProductionCRM({venue,session,onBroadcast}:{venue:ApiVenue;sessio
   const {data,error,loading,reload}=useClientPage(path)
   const segments=useResource<{segments:Record<Segment,number>}>(`/api/admin/venues/${venue.id}/clients/segments`)
   return <div className="page">
-    <PageHead eyebrow="БАЗА КЛИЕНТОВ" title="Клиенты" sub={data?`${rub.format(data.total)} клиентов в выбранном заведении`:'Загрузка клиентской базы'}
-      actions={<><LivePill/>{venue.accessKind!=='trusted'&&<WriteGatePill enabled={session.capabilities.productionBonusWrites} label="БОНУСЫ"/>}</>}/>
+    <PageHead eyebrow="БАЗА КЛИЕНТОВ" title="Клиенты" sub={error?'Не удалось загрузить список клиентов':data?`${rub.format(data.total)} клиентов в выбранном заведении`:'Загрузка клиентской базы'}
+      actions={<>{data&&!error&&!loading&&<LivePill/>}{venue.accessKind!=='trusted'&&<WriteGatePill enabled={session.capabilities.productionBonusWrites} label="БОНУСЫ"/>}</>}/>
     <div className="toolbar card">
-      <label className="search"><Search size={16}/><input value={query} onChange={e=>{setQuery(e.target.value);setOffset(0)}} placeholder="Имя, @ник или ID клиента…"/></label>
+      <label className="search"><Search size={16}/><input aria-label="Поиск клиентов" value={query} onChange={e=>{setQuery(e.target.value);setOffset(0)}} placeholder="Имя, @ник или ID клиента…"/></label>
       <div className="toolbar-filters"><select aria-label="Сортировка клиентов" value={sort} onChange={e=>changeSort(e.target.value,e.target.value==='name'?'asc':'desc')}>
         <option value="lastActivity">Последняя активность</option><option value="spend">Сумма покупок</option><option value="balance">Баланс</option><option value="operations">Операции</option><option value="averageCheck">Средний чек</option><option value="name">Имя клиента</option><option value="created">Регистрация</option><option value="segment">Сегмент</option><option value="channel">Канал</option><option value="status">Статус</option>
-      </select><div className="live-source-pill"><span/><Database/>АКТУАЛЬНЫЕ ДАННЫЕ</div></div>
+      </select></div>
     </div>
     {segments.data&&<div className="segment-row">
       <button className={segment===''?'segment-chip active':'segment-chip'} onClick={()=>{setSegment('');setOffset(0)}}><b>Все</b><span>{rub.format(Object.values(segments.data.segments).reduce((a,b)=>a+b,0))}</span></button>
@@ -83,9 +95,11 @@ export function ProductionCRM({venue,session,onBroadcast}:{venue:ApiVenue;sessio
     {segment&&<div className="segment-note"><SourceNote>{SEGMENTS.find(([k])=>k===segment)?.[2]}.</SourceNote>{onBroadcast&&segment!=='active'&&<button className="btn secondary" onClick={()=>onBroadcast(segment)}><Megaphone/>Написать этим гостям</button>}</div>}
     {error&&<ErrorCard error={error} onRetry={reload}/>}
     {loading&&!data&&<LoadingCard/>}
-    {data&&<div className={loading?'table-card card loading-dim':'table-card card'}><div className="table-scroll"><table>
+    {data&&<div className={loading?'table-card card loading-dim':'table-card card'}>
+      <div className="table-swipe"><MoveHorizontal size={16}/>Листайте таблицу вбок</div>
+      <div className="table-scroll"><table>
       <thead><tr><SortTh label="Клиент" column="name" sort={sort} direction={direction} onSort={changeSort} initialDirection="asc"/><SortTh label="Баланс" column="balance" sort={sort} direction={direction} onSort={changeSort}/><th>Кэшбэк</th><th>Уровень</th><SortTh label="Операции" column="operations" sort={sort} direction={direction} onSort={changeSort}/><SortTh label="Сумма покупок" column="spend" sort={sort} direction={direction} onSort={changeSort}/><SortTh label="Средний чек" column="averageCheck" sort={sort} direction={direction} onSort={changeSort}/><SortTh label="Последняя активность" column="lastActivity" sort={sort} direction={direction} onSort={changeSort}/><SortTh label="Сегмент" column="segment" sort={sort} direction={direction} onSort={changeSort} initialDirection="asc"/><SortTh label="Канал" column="channel" sort={sort} direction={direction} onSort={changeSort} initialDirection="asc"/><SortTh label="Статус" column="status" sort={sort} direction={direction} onSort={changeSort} initialDirection="asc"/><th/></tr></thead>
-      <tbody>{data.rows.map(c=><tr key={c.id} onClick={()=>setSelected(c.id)}>
+      <tbody>{data.rows.map(c=><tr key={c.id} tabIndex={0} onKeyDown={event=>{if(event.key==='Enter')setSelected(c.id)}} onClick={()=>setSelected(c.id)}>
         <td><div className="person"><div className="avatar">{c.name.split(' ').map(x=>x[0]).slice(0,2).join('')}</div><div><b>{c.name||'Без имени'}</b><span>{c.username?`@${c.username}`:`ID ${c.id}`}</span></div></div></td>
         <td><strong>{rub.format(c.balance)}</strong></td><td>{c.cashbackPercent}%</td><td><LevelBadge level={c.level}/></td>
         <td>{rub.format(c.operationCount)}</td><td>₽ {rub.format(Math.round(c.lifetimeSpend))}</td><td>{c.averageCheck===null?'Нет данных':`₽ ${rub.format(Math.round(c.averageCheck))}`}</td>
@@ -140,7 +154,10 @@ function CustomerDrawer({venue,session,userId,onClose,onChanged}:{venue:ApiVenue
         </div>
         <SourceNote>Баланс показывает фактическое количество бонусов клиента. Персональные подарки сохраняются на счёте, но не искажают бизнес-KPI обзора.</SourceNote>
         <h3 className="section-title">Каналы и профили</h3>
-        <div className="identity-list">{client.identities.map(i=><div key={`${i.provider}:${i.provider_user_id}`}><PlatformTag value={i.provider==='vk'?'VK':'TG'}/><b>{i.provider_username?`@${i.provider_username}`:i.provider_user_id}</b><span>{i.provider_user_id}</span></div>)}</div>
+        <div className="identity-list">
+          {client.identities.map(i=><ContactProfile key={`${i.provider}:${i.provider_user_id}`} identity={i}/>)}
+          {client.phone&&/^\+?[\d ().-]{7,24}$/.test(client.phone)&&<div><b>Телефон</b><a href={'tel:'+client.phone.replace(/[ ().-]/g,'')}>{client.phone}</a></div>}
+        </div>
         {linked&&venue.accessKind!=='trusted'&&<GuestRewardsPanel venue={venue} session={session} userId={userId} onChanged={refresh}/>}
         <h3 className="section-title">Лояльность</h3>
         <div className="progress-card"><div><LevelBadge level={client.level}/><b>{client.cashbackPercent}% кэшбэк</b></div><span>{linked?'Уровень и процент начисления считаются приложением по сумме покупок.':'Индивидуальные условия клиента сохраняются отдельно от общих настроек заведения.'}</span></div>
