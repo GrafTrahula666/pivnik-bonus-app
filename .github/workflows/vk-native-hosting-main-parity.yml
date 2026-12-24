@@ -202,3 +202,93 @@ jobs:
           name: dragon-review
           path: artifacts/dragon-review/
           if-no-files-found: warn
+
+  compare-vk-rejected-archive:
+    # Investigation for PR #515 only; never upload or publish anything.
+    if: github.event_name == 'pull_request' && github.head_ref == 'fix/vk-winter-static'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      PIVNIK_VK_API_BASE: https://139.100.238.159.nip.io
+    steps:
+      - name: Checkout candidate
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: candidate
+          persist-credentials: false
+      - name: Checkout last verified VK release
+        uses: actions/checkout@v4
+        with:
+          ref: eba6ef75f74a7295b458506f8b05c6be15ebd2a9
+          path: previous
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build both exact static bundles
+        shell: bash
+        run: |
+          set -euo pipefail
+          for checkout in previous candidate; do
+            (
+              cd "$checkout"
+              git rev-parse HEAD
+              npm ci
+              npm run materialize
+              node scripts/build-vk-hosting.mjs
+            )
+          done
+      - name: Pack offline with the same ZIP library as vk-miniapps-deploy 1.0.2
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/vk-archive-tool"
+          npm install --prefix "$RUNNER_TEMP/vk-archive-tool" --no-audit --no-fund --ignore-scripts --save-exact zip-a-folder@0.0.12
+          node - "$RUNNER_TEMP" <<'NODE'
+          const path = require('node:path');
+          const temp = process.argv[2];
+          const { zip } = require(path.join(temp, 'vk-archive-tool/node_modules/zip-a-folder'));
+          (async () => {
+            for (const checkout of ['previous', 'candidate']) {
+              await zip(path.resolve(checkout, 'vk-hosting-build'), path.join(temp, checkout + '.zip'));
+            }
+          })().catch(error => { console.error(error); process.exitCode = 1; });
+          NODE
+          for checkout in previous candidate; do
+            unzip -tq "$RUNNER_TEMP/$checkout.zip"
+          done
+      - name: Compare exact ZIP entries, sizes and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import hashlib, json, pathlib, sys, zipfile
+          root = pathlib.Path(sys.argv[1])
+          def inventory(label):
+              archive = root / (label + '.zip')
+              with zipfile.ZipFile(archive) as z:
+                  files = [entry for entry in z.infolist() if not entry.is_dir()]
+                  names = [entry.filename for entry in files]
+                  assert len(names) == len(set(names)), 'duplicate archive entries'
+                  assert 'index.html' in names, 'root entry missing'
+                  entries = {}
+                  for entry in files:
+                      name = entry.filename
+                      assert not name.startswith('/') and '..' not in pathlib.PurePosixPath(name).parts, 'unsafe archive path'
+                      entries[name] = {
+                          'bytes': entry.file_size,
+                          'compressed': entry.compress_size,
+                          'sha256': hashlib.sha256(z.read(entry)).hexdigest()
+                      }
+                  print(json.dumps({'archive': label, 'zipBytes': archive.stat().st_size,
+                      'fileCount': len(entries), 'uncompressedBytes': sum(v['bytes'] for v in entries.values())}))
+                  return entries
+          before, after = inventory('previous'), inventory('candidate')
+          delta = [{'path': name, 'before': before.get(name), 'after': after.get(name)}
+                   for name in sorted(before.keys() | after.keys()) if before.get(name) != after.get(name)]
+          print(json.dumps({'changedEntries': delta}, indent=2))
+          PY
