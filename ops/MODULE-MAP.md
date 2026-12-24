@@ -1764,6 +1764,11 @@ Treat this as the regression contract for any refactor:
 - **Staff cancellation quota / unlimited-bonus / suspicious-transaction alert
   thresholds** are enforced in `server.js`'s staff-transaction handlers, not
   the client.
+- **Cancellation response (draft #185 → #187):** the canonical Express owner
+  route reports `cancellation_committed` only after a confirmed COMMIT; a
+  response/profile failure must not roll back a committed transaction. Both
+  cancellation POST routes remain proxied by `universal-server.js`. No change
+  to monetary rules, request keys or staff limits. Not a release approval.
 - **VK client bundle never leaks a Railway or Vercel browser origin**, and
   never bundles the Telegram WebApp script
   (`test/vk-native-hosting-main-parity.test.js`, `scripts/build-vk-hosting.mjs`).
