@@ -1,3 +1,5 @@
+import { FramePacer, Motion, tickMs } from './motion.mjs';
+import { winterReward } from './reward.mjs';
 import { startStreet, sections, finishX } from './street.mjs';
 import { createFight, step } from './fight.mjs';
 import { RULES as R } from './rules.mjs';
@@ -5,6 +7,7 @@ import { Controls } from './input.mjs';
 import { Sound } from './sound.mjs';
 import { makeScene } from './scene.mjs';
 import { heroes, heroFor } from './heroes.mjs';
+import { mountStandings } from '/assets/pivnik-winter/standings.js?v=1';
 
 const $ = (s) => document.querySelector(s),
   life = new AbortController(),
@@ -28,7 +31,28 @@ const embedded = parent !== window && new URLSearchParams(location.search).get('
 function tell(type, fields = {}) {
   if (parent !== window) parent.postMessage({ channel, v, type, ...fields }, location.origin);
 }
+const winners = $('#boss-winners');
+const refreshWinners = mountStandings(winners, {
+  countLabel: 'Победителей',
+  empty: 'Пока нет подтверждённых побед.',
+  fetchPage(offset) {
+    const { port1, port2 } = new MessageChannel();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        port1.close();
+        reject(new Error('Winners request timed out'));
+      }, 7000);
+      port1.onmessage = ({ data }) => {
+        clearTimeout(timer);
+        port1.close();
+        resolve(data);
+      };
+      parent.postMessage({ channel, v, type: 'winners', offset }, location.origin, [port2]);
+    });
+  }
+});
 const sound = new Sound();
+const reward = winterReward(tell);
 let selectedHero = 1;
 try {
   const savedHero = Number(localStorage.getItem('winter-hero-v1'));
@@ -99,8 +123,7 @@ let gateTimer = 0,
   rotate = false,
   pendingPhase = null,
   selectedPhase = 0,
-  checkpoint = null,
-  currentRate = 0;
+  checkpoint = null;
 function screen(view) {
   app.view = view;
   $('#rotate').hidden = !rotate || view === 'poster' || view === 'gate';
@@ -140,7 +163,6 @@ function ready(scene) {
     pause();
   });
   orient();
-  setRate();
 }
 function pickRenderer() {
   const canvas = document.createElement('canvas');
@@ -180,7 +202,15 @@ function boot() {
   vendor.onerror = () => failed('Движок не загрузился. Повторите вход.');
   vendor.onload = () => {
     if (disposed) return;
-    app.game = new Phaser.Game({
+    const pacer = new FramePacer();
+    class WinterGame extends Phaser.Game {
+      step(time, dt) {
+        const rate = settings.fps === 'auto' ? 0 : Number(settings.fps);
+        const elapsed = pacer.advance(time, dt, app.view === 'fight' ? rate : 30);
+        if (elapsed !== null || this.pendingDestroy) super.step(time, elapsed ?? dt);
+      }
+    }
+    app.game = new WinterGame({
       ...pickRenderer(),
       parent: 'picture',
       width: 960,
@@ -191,7 +221,7 @@ function boot() {
       input: { keyboard: false, mouse: false, touch: false, gamepad: false },
       scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
       render: { antialias: true, roundPixels: false, powerPreference: 'low-power' },
-      fps: { target: 60, limit: 60, smoothStep: false },
+      fps: { target: 60, smoothStep: false },
       scene: [makeScene(app)],
     });
   };
@@ -209,7 +239,22 @@ listen(window, 'message', (e) => {
     typeof m.type !== 'string'
   )
     return;
-  if (m.type === 'init' && Object.keys(m).length === 3) boot();
+  if (m.type === 'viewport' && Array.isArray(m.insets)) {
+    const root = document.documentElement;
+    root.classList.toggle('tg-fullscreen', m.fullscreen === true);
+    for (const [i, side] of ['top', 'right', 'bottom', 'left'].entries()) {
+      const px = Number(m.insets[i]);
+      if (Number.isFinite(px)) root.style.setProperty('--host-' + side, Math.min(120, Math.max(0, px)) + 'px');
+    }
+    return;
+  }
+  reward.message(m);
+  if (m.type === 'init') {
+    winners.hidden = m.winners !== true;
+    if (!winners.hidden) void refreshWinners();
+    boot();
+  }
+  if (m.type === 'claim-reply' && !m.error && !winners.hidden) void refreshWinners();
 });
 function apply() {
   const l = ['0', '12', '24'].includes(settings.lift) ? settings.lift : '0';
@@ -225,19 +270,10 @@ function apply() {
   tell('swipes', {
     active: settings.swipes && ['fight', 'countdown'].includes(app.view) && !rotate,
   });
-  setRate();
-}
-function setRate() {
-  if (!app.scene) return;
-  const loop = app.scene.game.loop,
-    rate = settings.fps === '30' || (settings.fps === 'auto' && app.slow > 3300) ? 30 : 60;
-  if (currentRate === rate) return;
-  currentRate = rate;
-  loop.fpsLimit = rate;
-  loop._limitRate = 1000 / rate - 0.65;
+  if (settings.fps !== 'auto') app.simple = false;
 }
 async function start(phase = -1, retry = false) {
-  if (!app.scene) return;
+  if (!app.scene || $('#start').disabled) return;
   if (rotate) {
     pendingPhase = phase;
     $('#rotate').hidden = false;
@@ -251,6 +287,20 @@ async function start(phase = -1, retry = false) {
   sound.unlock();
   // Start playback on the actual gesture while the selected artwork loads.
   sound.music(phase === -1 ? 'street' : phase === 2 ? 'flying-hat' : 'courtyard', true);
+  if (phase === -1) {
+    $('#start').disabled = true;
+    screen('gate');
+    $('#gate-info').textContent = 'Готовим забег…';
+    const ok = await reward.prepare();
+    $('#start').disabled = false;
+    if (disposed || app.error) return;
+    if (!ok) {
+      sound.pause();
+      screen('poster');
+      $('#mode-help').textContent = 'Нет связи · Нажмите «В путь» ещё раз';
+      return;
+    }
+  }
   if (!app.scene.hasActor(selectedHero) || (phase === -1 && !app.scene.hasRoute())) {
     screen('gate');
     $('#gate-info').textContent = 'На арену выходит ' + heroFor(selectedHero).name;
@@ -264,8 +314,10 @@ async function start(phase = -1, retry = false) {
   }
   app.slow = 0;
   app.simple = false;
-  app.fight = createFight(app.mode, Math.floor(Math.random() * 4294967295), phase, selectedHero);
+  const seed = reward.start(phase, !!checkpoint, selectedHero, app.mode);
+  app.fight = createFight(app.mode, seed ?? Math.floor(Math.random() * 4294967295), phase, selectedHero);
   if (phase === -1) startStreet(app.fight);
+  app.motion = new Motion(app.fight);
   $('.vital span').textContent = heroFor(selectedHero).name;
   app.acc = 0;
   app.endTime = 0;
@@ -289,6 +341,7 @@ function pause() {
 function resume() {
   if (rotate || app.view !== 'intermission') return;
   app.controls.reset();
+  app.motion.capture();
   app.remaining = 1300;
   app.acc = 0;
   screen('countdown');
@@ -321,6 +374,7 @@ function finish() {
     String(Math.floor(s.tick / 60) % 60).padStart(2, '0') +
     '.';
   if (win && checkpoint) {
+    reward.win();
     const total = s.tick + (s.stats.roadTicks ? 0 : checkpoint.ticks);
     $('#result-text').textContent =
       'Снеговик повержен · ' +
@@ -374,6 +428,7 @@ function hud() {
   ].join('|');
   if (hudKey === key) return;
   hudKey = key;
+  $('#field').classList.toggle('at-balcony', s.road?.zone === sections.length - 1);
   $('#health').textContent =
     '♥'.repeat(Math.max(0, p.hp)) +
     '♡'.repeat(Math.max(0, (s.mode === 'hardcore' ? 3 : 5) - p.hp));
@@ -410,20 +465,21 @@ function advance(dt) {
     return;
   }
   if (app.view !== 'fight') return;
-  if (app.fight.tick > 200 && settings.fps === 'auto' && currentRate === 60) {
-    app.slow = Math.max(0, app.slow + (dt > 24 ? Math.min(dt, 60) : -dt * 0.65));
-    if (app.slow > 1500) app.simple = true;
-    setRate();
+  if (app.fight.tick > 60 && settings.fps === 'auto' && !app.simple) {
+    app.slow = Math.max(0, app.slow + (dt > 22 ? Math.min(dt, 60) : -dt * 0.65));
+    if (app.slow > 850) app.simple = true;
   }
   app.acc += Math.min(110, dt);
-  while (app.acc + 1e-6 >= 1000 / 60 && app.fight.status === 'fight') {
-    step(app.fight, app.controls.sample());
-    app.acc -= 1000 / 60;
+  while (app.acc + 1e-6 >= tickMs && app.fight.status === 'fight') {
+    if (app.acc + 1e-6 < tickMs * 2) app.motion.capture();
+    step(app.fight, reward.tick(app.controls.sample()));
+    app.acc -= tickMs;
     const s = app.fight,
       slot = app.mode === 'hardcore' ? 1 : 0;
     if (!s.road && s.stats.roadTicks && selectedPhase === -1) {
       selectedPhase = 0;
       checkpoint = { ticks: s.stats.roadTicks, kills: s.stats.kills };
+      reward.reachedBoss();
     }
     app.seen[slot] = Math.max(app.seen[slot], s.phase);
     for (const e of s.events) {

@@ -1856,6 +1856,43 @@ function backFromLabSection() {
   else switchScreen('client');
 }
 
+// Fullscreen belongs to this game only. Preserve an existing fullscreen session.
+let closeWinterViewport = null;
+function openWinterViewport(dialog) {
+  const bridge = tg;
+  if (IS_VK || !bridge || !['android', 'android_x', 'ios'].includes(bridge.platform)) return;
+  const events = ['fullscreenChanged', 'safeAreaChanged', 'contentSafeAreaChanged', 'viewportChanged'];
+  const update = () => {
+    const frame = dialog.querySelector('iframe');
+    if (!dialog.open || !frame?.contentWindow) return;
+    const inset = (side) => (bridge.safeAreaInset?.[side] || 0) + (bridge.isFullscreen ? bridge.contentSafeAreaInset?.[side] || 0 : 0);
+    frame.contentWindow.postMessage({
+      channel: 'pivnik-winter', v: 1, type: 'viewport', fullscreen: !!bridge.isFullscreen,
+      insets: [inset('top'), inset('right'), inset('bottom'), inset('left')]
+    }, location.origin);
+  };
+  let requested = false;
+  try {
+    bridge.expand?.();
+    if (bridge.isVersionAtLeast?.('8.0')) {
+      for (const name of events) bridge.onEvent?.(name, update);
+      if (!bridge.isFullscreen && bridge.requestFullscreen) {
+        bridge.requestFullscreen();
+        requested = true;
+      }
+    }
+  } catch { /* Older clients still use the expanded viewport. */ }
+  dialog.addEventListener('load', update, true);
+  closeWinterViewport = () => {
+    dialog.removeEventListener('load', update, true);
+    for (const name of events) bridge.offEvent?.(name, update);
+    if (requested) {
+      try { bridge.exitFullscreen?.(); } catch { /* Host already closed it. */ }
+    }
+    closeWinterViewport = null;
+  };
+}
+
 function mountLabGame(dialog, url, title, onLoad) {
   const frame = document.createElement('iframe');
   frame.title = title;
@@ -1887,7 +1924,8 @@ async function openLabGame(game) {
     if (!IS_VK) tg?.BackButton?.show();
   }
   if (!chess) {
-    mountLabGame(dialog, winter ? '/winter-fight/?lab=1' : '/run/?lab=1', title);
+    if (winter) openWinterViewport(dialog);
+    mountLabGame(dialog, winter ? '/winter-fight/?lab=1&v=4' : '/run/?lab=1', title);
     return;
   }
 
@@ -1915,6 +1953,32 @@ async function openLabGame(game) {
   }
 }
 
+async function submitWinter(frame, m) {
+  const userId = state.profile.id;
+  const claim = m.type === 'claim';
+  const reply = (data) => {
+    if (frame.isConnected && state.profile?.id === userId) {
+      frame.contentWindow.postMessage({ channel: 'pivnik-winter', v: 1, type: m.type + '-reply', ...data }, location.origin);
+    }
+  };
+  try {
+    const data = await api(claim ? '/api/winter/claim' : '/api/winter/start', {
+      method: 'POST', body: JSON.stringify(claim ? m.proof : {}), retries: 1, timeoutMs: claim ? 12000 : 4500
+    });
+    if (claim && typeof data.granted === 'boolean' && Number.isSafeInteger(data.balance)) {
+      if (state.profile?.id === userId) {
+        state.profile.balance = data.balance;
+        renderProfile();
+      }
+      reply({ granted: data.granted });
+    } else if (!claim && (data.claimed || (data.ticket && Number.isInteger(data.seed)))) {
+      reply({ ticket: data.ticket, seed: data.seed, claimed: !!data.claimed });
+    } else reply({ error: true });
+  } catch (error) {
+    reply({ error: true, refused: error.status === 422 });
+  }
+}
+
 window.addEventListener('message', (event) => {
   const dialog = $('#labGameDialog');
   const frame = $('iframe', dialog);
@@ -1925,7 +1989,19 @@ window.addEventListener('message', (event) => {
     if (m.type === 'close' && Object.keys(m).length === 3) { dialog.close(); return; }
     if (!winterFightAvailable()) { dialog.close(); return; }
     if (m.type === 'ready' && Object.keys(m).length === 3)
-      frame.contentWindow.postMessage({ channel: 'pivnik-winter', v: 1, type: 'init' }, location.origin);
+      frame.contentWindow.postMessage({ channel: 'pivnik-winter', v: 1, type: 'init', rewards: !IS_VK, winners: true }, location.origin);
+    if (m.type === 'winners' && Number.isSafeInteger(m.offset) && m.offset >= 0 && event.ports.length === 1) {
+      const [port] = event.ports;
+      const viewerId = state.profile.id;
+      void api(`/api/winter/winners?offset=${m.offset}`, { retries: 0, timeoutMs: 5000 })
+        .then((data) => {
+          if (frame.isConnected && state.profile?.id === viewerId) port.postMessage(data);
+        }, () => port.postMessage({ error: true }))
+        .finally(() => port.close());
+      return;
+    }
+    if (!IS_VK && (m.type === 'enroll' || (m.type === 'claim' && m.proof?.ticket)))
+      void submitWinter(frame, m);
     if (m.type === 'swipes' && typeof m.active === 'boolean' && Object.keys(m).length === 4)
       setWinterSwipeGuard(m.active);
     return;
@@ -2827,10 +2903,11 @@ function startVisitProgress() {
   if (IS_VK || visitProgressMount || !state.profile?.termsAccepted) return;
   visitProgressMount = Promise.resolve(window.__PIVNIK_HOME_READY__)
     .catch(() => {})
-    .then(() => import('/assets/pivnik-winter/winter.js?v=8'))
+    .then(() => import('/assets/pivnik-winter/winter.js?v=9'))
     .then(({ mountVisitProgress }) => mountVisitProgress({
       renderFrame: (code) => avatarInlineHtml({ ...state.profile, profileFrame: code }, "winter-fitting"),
       fetchProgress: () => api('/api/me/visits', { retries: 0 }),
+      fetchLeaderboard: (offset) => api(`/api/visits/leaderboard?offset=${offset}`, { retries: 0 }),
       onUpdated: () => {
         void refreshMe().catch(() => {});
         void showHistory().catch(() => {});
@@ -4286,6 +4363,7 @@ $('#labWinterFight')?.addEventListener('click', () => void openLabGame('winter')
 $('#labChessLink')?.addEventListener('click', () => void openLabGame('chess'));
 $('#labGameDialog')?.addEventListener('close', (event) => {
   if (!event.currentTarget.open) {
+    closeWinterViewport?.();
     setWinterSwipeGuard(false);
     if (winterFromHome) {
       winterFromHome = false;

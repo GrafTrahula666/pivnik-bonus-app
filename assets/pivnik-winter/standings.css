@@ -1,0 +1,32 @@
+.winter-board {
+  padding: 16px;
+  border: 1px solid var(--winter-line, #ecd29b45);
+  border-radius: 16px;
+  background: var(--winter-surface, #0c192a);
+  color: var(--winter-ink, #fff5d5);
+  font: 15px/1.4 system-ui, sans-serif;
+  text-align: left;
+}
+.winter-board h2 { font: 750 1.25rem/1.2 system-ui, sans-serif; margin: 0 0 8px; }
+.winter-board .winter-board-status { color: var(--winter-soft, #d7e3ef); margin: 0; }
+.winter-board-list { list-style: none; margin: 0; padding: 0; }
+.winter-board-list li {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 0;
+  margin-top: 6px;
+  border-top: 1px solid var(--winter-line, #ecd29b45);
+}
+.winter-board-list li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.winter-board-list small { display: block; color: var(--winter-soft, #d7e3ef); }
+.winter-board-rank { min-width: 3ch; color: var(--winter-gold, #ffd77c); font-variant-numeric: tabular-nums; }
+.winter-board .winter-board-more {
+  margin-top: 8px;
+  padding: 8px 14px;
+  min-height: 44px;
+  border: 1px solid var(--winter-line, #ecd29b45);
+  border-radius: 10px;
+  background: #19273e;
+  color: inherit;
+}

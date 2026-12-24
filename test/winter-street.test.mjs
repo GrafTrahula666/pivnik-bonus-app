@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createFight, step, bossTarget } from '../minigames/pivnik-winter/fight.mjs';
 import { ground } from '../minigames/pivnik-winter/rules.mjs';
+import { balconyFrames, grannyPose, upperBalcony } from '../minigames/pivnik-winter/balcony.mjs';
 import {
   startStreet,
   span,
@@ -82,6 +83,35 @@ test('The egg warns first, damages a stationary player on either lane and can be
     play(dodge, 55, { move: 1 });
     assert.equal(dodge.stats.damage, 0);
   }
+});
+test('Granny sits at the top railing in the original street panorama on tall and wide screens', () => {
+  const s = atBalcony();
+  const railingCenter = 8200 + (984 * 1642) / 1536 - pan(s.road.camera);
+  assert.ok(Math.abs(railingCenter - balconyX(s.road)) < 1);
+  for (const [width, height] of [[960, 540], [956, 440], [844, 390], [960, 360]]) {
+    const { top, panelHeight, rail, size, center } = upperBalcony(width, height);
+    assert.ok(rail - size >= 270 - (480 * height) / width - 0.001);
+    assert.ok(Math.abs((rail - top) / panelHeight - 63 / 512) < 1e-6);
+    const shot = atBalcony();
+    shot.road.remaining[1] = 0;
+    step(shot);
+    step(shot, { fire: { x: balconyX(shot.road), y: center } });
+    play(shot, 65);
+    assert.ok(shot.road.blast > 0);
+  }
+});
+
+test('Granny releases the egg on the throwing pose', () => {
+  const s = atBalcony();
+  play(s, 32);
+  assert.equal(grannyPose(s.road.grannyAge, false), 6);
+  assert.ok(!s.hazards.some((h) => h.active && h.kind === 'egg'));
+  step(s);
+  assert.equal(grannyPose(s.road.grannyAge, false), 7);
+  assert.ok(s.hazards.some((h) => h.active && h.kind === 'egg'));
+  assert.equal(grannyPose(s.road.grannyAge, true), 8);
+  for (let age = 0; age < 93; age++)
+    assert.ok(balconyFrames['shout' + grannyPose(age, false)]);
 });
 test('The balcony requires the final kill, then a fresh aimed manual hit in hardcore', () => {
   const s = atBalcony(),

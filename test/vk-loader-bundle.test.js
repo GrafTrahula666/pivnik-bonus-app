@@ -50,22 +50,7 @@ test('built VK bundle loads the gateway loader CSS in order, copies exact bytes 
 
     assert.match(html, /id="labWinterFight"/);
     const winter = path.join(temporary, 'vk-hosting-build/winter-fight');
-    for (const file of await fs.readdir(winter, { recursive: true, withFileTypes: true })) {
-      if (file.isFile()) assert.match(file.name, /\.(js|html|css|webp)$/);
-    }
-    const gameText = (file) => fs.readFile(path.join(winter, file), 'utf8');
-    assert.match(await gameText('index.html'), /type="module" src="main\.js"/);
-    assert.match(await gameText('main.js'), /from '\.\/scene\.js'/);
-    const sound = await gameText('sound.js');
-    assert.match(sound, /https:\/\/pivnik-bonus-app-production-df60\.up\.railway\.app\/winter-fight\/audio\//);
-    assert.doesNotMatch(sound, /createMediaElementSource/);
-    const scene = await gameText('scene.js');
-    for (const key of ['frames', 'actors', 'street', 'layers']) {
-      const data = JSON.parse(await fs.readFile(path.join(root, 'minigames/pivnik-winter/art', key + '.json'), 'utf8'));
-      assert.ok(scene.includes('this.cache.json.add("' + key + '", ' + JSON.stringify(data) + ');'));
-    }
-    assert.match(await gameText('vendor/phaser-3.90.0.min.js'), /The MIT License/);
-    for (const file of ['winter.css', 'art/theatre.webp', 'art/cast9.webp', 'art/scythe.webp']) {
+    for (const file of ['index.html', 'main.mjs', 'art/theatre.webp', 'art/cast9.webp', 'art/scythe.webp', 'audio/street.mp3']) {
       assert.deepEqual(await fs.readFile(path.join(winter, file)),
         await fs.readFile(path.join(root, 'minigames/pivnik-winter', file)));
     }

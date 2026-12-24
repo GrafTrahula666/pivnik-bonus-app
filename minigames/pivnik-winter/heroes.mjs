@@ -13,7 +13,7 @@ export const heroes = [
     superPower: 3,
   },
   {
-    name: 'Спортсменка',
+    name: 'Аня',
     action: 'Парные искры',
     special: 'Финишная прямая',
     art: 'magic1',
@@ -25,7 +25,7 @@ export const heroes = [
     superPower: 13,
   },
   {
-    name: 'Репортёр',
+    name: 'Марина',
     action: 'Звуковой импульс',
     special: 'Прямой эфир',
     art: 'magic2',
@@ -37,7 +37,7 @@ export const heroes = [
     superPower: 3.4,
   },
   {
-    name: 'Рокерша',
+    name: 'Христина',
     action: 'Веер звука',
     special: 'На бис',
     art: 'magic3',
@@ -49,7 +49,7 @@ export const heroes = [
     superPower: 5.7,
   },
   {
-    name: 'Скейтер',
+    name: 'Сёма',
     action: 'Диск и удар доской',
     special: 'Кикфлип',
     art: 'magic4',
@@ -63,7 +63,7 @@ export const heroes = [
     superPower: 4.5,
   },
   {
-    name: 'Пивовар',
+    name: 'Влад',
     action: 'Пенная дуга',
     special: 'Срыв крана',
     art: 'magic5',
@@ -76,7 +76,7 @@ export const heroes = [
     superPower: 1.55,
   },
   {
-    name: 'Монахиня',
+    name: 'Даша',
     action: 'Импульс и двойка',
     special: 'Последний гонг',
     art: 'magic6',
@@ -90,7 +90,7 @@ export const heroes = [
     superPower: 13,
   },
   {
-    name: 'Громила',
+    name: 'Виталик',
     action: 'Глыба и апперкот',
     special: 'Разлом',
     art: 'magic7',
@@ -104,7 +104,7 @@ export const heroes = [
     superPower: 4.4,
   },
   {
-    name: 'Монах',
+    name: 'Дима',
     action: 'Энергетические чётки',
     special: 'Тихая буря',
     art: 'magic8',

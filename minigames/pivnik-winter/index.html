@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
     <title>Новогодний переполох · Пивник</title>
-    <link rel="stylesheet" href="winter.css" />
+    <link rel="stylesheet" href="winter.css?v=5" />
   </head>
   <body>
     <main id="stage" aria-label="Новогодний переполох">
@@ -29,36 +29,42 @@
         <button id="jump" data-role="jump" aria-label="Прыжок">↑</button>
         <button id="super" data-role="super" aria-label="Чёрная орбита"><span>✦</span></button>
       </section>
-      <section class="screen" id="poster" hidden>
-        <div class="theatre" aria-hidden="true">
-          <div class="flurries"></div>
-          <div class="solo"><div id="performer"></div></div>
+      <section class="screen" id="poster" tabindex="0" aria-label="Афиша и победители" hidden>
+        <div class="poster-stage">
+          <div class="theatre" aria-hidden="true">
+            <div class="flurries"></div>
+            <div class="solo"><div id="performer"></div></div>
+          </div>
+          <button class="leave" data-exit aria-label="Выйти из игры">×</button>
+          <section class="bill">
+            <h1>Новогодний<br /><em>переполох</em></h1>
+            <ol class="chapters" aria-label="Главы">
+              <li><b>I</b>Безумный снеговик</li>
+              <li><b>II</b>Дед Мороз <small>Скоро</small></li>
+              <li><b>III</b>Ёлка <small>Скоро</small></li>
+            </ol>
+          </section>
+          <section class="billing">
+            <div aria-live="polite">
+              <p class="role" id="hero-index"></p>
+              <h2 id="actor-name"></h2>
+              <p id="weapon"></p>
+              <p id="special"></p>
+            </div>
+            <div class="tabs" role="group" aria-label="Режим боя">
+              <button data-mode="normal" aria-pressed="true">Обычный</button>
+              <button data-mode="hardcore" aria-pressed="false">Хардкор</button>
+            </div>
+            <p id="mode-help">Автоогонь · Стик ↑↓ меняет ярус</p>
+            <button id="start">В путь <span id="prize-hint">➜</span></button>
+            <button id="arena">Тренировка с боссом</button>
+          </section>
+          <div id="roster" role="group" aria-label="Выбор героя"></div>
         </div>
-        <button class="leave" data-exit aria-label="Выйти из игры">×</button>
-        <section class="bill">
-          <h1>Новогодний<br /><em>переполох</em></h1>
-          <ol class="chapters" aria-label="Главы">
-            <li><b>I</b>Безумный снеговик</li>
-            <li><b>II</b>Дед Мороз <small>Скоро</small></li>
-            <li><b>III</b>Ёлка <small>Скоро</small></li>
-          </ol>
+        <section class="winter-board" id="boss-winners" aria-labelledby="boss-winners-title" hidden>
+          <h2 id="boss-winners-title">Кто победил Безумного снеговика</h2>
+          <p>Подтверждённые прохождения главы I в Telegram.</p>
         </section>
-        <section class="billing">
-          <div aria-live="polite">
-            <p class="role" id="hero-index"></p>
-            <h2 id="actor-name"></h2>
-            <p id="weapon"></p>
-            <p id="special"></p>
-          </div>
-          <div class="tabs" role="group" aria-label="Режим боя">
-            <button data-mode="normal" aria-pressed="true">Обычный</button>
-            <button data-mode="hardcore" aria-pressed="false">Хардкор</button>
-          </div>
-          <p id="mode-help">Автоогонь · Стик ↑↓ меняет ярус</p>
-          <button id="start">В путь <span>➜</span></button>
-          <button id="arena">Тренировка с боссом</button>
-        </section>
-        <div id="roster" role="group" aria-label="Выбор героя"></div>
       </section>
       <section class="sheet" id="intermission" hidden>
         <div class="paper">
@@ -99,6 +105,8 @@
           <p class="eyebrow">Кирилл · Заснеженный двор</p>
           <h2 id="outcome"></h2>
           <p id="result-text"></p>
+          <p id="prize" role="status" hidden></p>
+          <button class="practice" id="claim-again" hidden>Повторить проверку</button>
           <p id="sequel" hidden>Глава II · Дед Мороз — скоро</p>
           <div class="actions">
             <button class="primary" id="retry">Ещё раз →</button
@@ -130,6 +138,6 @@
         </div>
       </section>
     </main>
-    <script type="module" src="main.mjs"></script>
+    <script type="module" src="main.mjs?v=4"></script>
   </body>
 </html>
