@@ -2637,31 +2637,45 @@ app.post('/api/staff/transactions/:id/cancel', authRequired, requireRole('staff'
   const requestKey = normalizeRequestKey(req.body?.requestKey);
   if (reason.length < 3) return res.status(400).json({ error: 'Укажите причину отмены.' });
   if (!requestKey) return res.status(400).json({ error: 'Некорректный requestKey отмены.' });
-  const actingStaff = await resolveActingStaff(req);
-  if (!actingStaff) return res.status(401).json({ error: 'Сессия сотрудника истекла. Введите PIN снова.' });
-  // V21 · owner unlimited cancellation
-  const ownerUnlimitedCancel = actingStaff.role === 'admin';
-  const replay = await pool.query(
-    'SELECT * FROM transactions WHERE cancel_request_key = $1',
-    [requestKey]
-  );
-  if (replay.rowCount) {
-    if (
-      String(replay.rows[0].id) !== String(req.params.id)
-      || String(replay.rows[0].cancelled_by || '') !== String(actingStaff.id)
-      || String(replay.rows[0].cancel_reason || '') !== reason
-    ) {
-      return res.status(409).json({ error: 'requestKey отмены уже использован для другой операции.' });
-    }
-    return res.json({
-      ok: true,
-      transaction: transactionResponse(replay.rows[0]),
-      client: await getProfile(replay.rows[0].client_id),
-      quota: ownerUnlimitedCancel ? unlimitedCancellationQuota() : await getCancellationQuota(actingStaff.id)
-    });
-  }
-  const client = await pool.connect();
+  let client;
   try {
+    const actingStaff = await resolveActingStaff(req);
+    if (!actingStaff) return res.status(401).json({ error: 'Сессия сотрудника истекла. Введите PIN снова.' });
+    // V21 · owner unlimited cancellation
+    const ownerUnlimitedCancel = actingStaff.role === 'admin';
+    const respondWithCancellation = async (tx, notify = false) => {
+      try {
+        const profile = await getProfile(tx.client_id);
+        if (notify) await sendTelegramMessage(profile.telegramId, `Операция в баре «Пивник» отменена.
+Причина: ${reason}
+Текущий баланс: ${profile.balance} бонусов.`);
+        const quota = ownerUnlimitedCancel ? unlimitedCancellationQuota() : await getCancellationQuota(actingStaff.id);
+        return res.json({ ok: true, transaction: transactionResponse(tx), client: profile, quota });
+      } catch (error) {
+        console.error('Staff cancellation response failed after saved reversal:', error?.code || 'internal_error');
+        return res.status(503).json({
+          error: 'Операция уже отменена. Не удалось обновить данные клиента или лимит отмен. Обновите список операций.',
+          code: 'cancellation_committed',
+          cancelled: true,
+          transaction: transactionResponse(tx)
+        });
+      }
+    };
+    const replay = await pool.query(
+      'SELECT * FROM transactions WHERE cancel_request_key = $1',
+      [requestKey]
+    );
+    if (replay.rowCount) {
+      if (
+        String(replay.rows[0].id) !== String(req.params.id)
+        || String(replay.rows[0].cancelled_by || '') !== String(actingStaff.id)
+        || String(replay.rows[0].cancel_reason || '') !== reason
+      ) {
+        return res.status(409).json({ error: 'requestKey отмены уже использован для другой операции.' });
+      }
+      return respondWithCancellation(replay.rows[0]);
+    }
+    client = await pool.connect();
     await client.query('BEGIN');
     await client.query(
       'SELECT pg_advisory_xact_lock(hashtext($1))',
@@ -2687,17 +2701,15 @@ app.post('/api/staff/transactions/:id/cancel', authRequired, requireRole('staff'
       ownerUnlimitedCancel ? {} : { staffId: actingStaff.id, notBefore: quota.countFrom }
     );
     await client.query('COMMIT');
-    const profile = await getProfile(tx.client_id);
-    if (!tx.__idempotentReplay) await sendTelegramMessage(profile.telegramId, `Операция в баре «Пивник» отменена.
-Причина: ${reason}
-Текущий баланс: ${profile.balance} бонусов.`);
-    res.json({ ok: true, transaction: transactionResponse(tx), client: profile, quota: ownerUnlimitedCancel ? unlimitedCancellationQuota() : await getCancellationQuota(actingStaff.id) });
+    return await respondWithCancellation(tx, !tx.__idempotentReplay);
   } catch (error) {
-    try { await client.query('ROLLBACK'); } catch {}
+    if (client) {
+      try { await client.query('ROLLBACK'); } catch {}
+    }
     if (error.statusCode) return res.status(error.statusCode).json({ error: error.message });
     next(error);
   } finally {
-    client.release();
+    client?.release();
   }
 });
 
@@ -3777,8 +3789,10 @@ app.post('/api/admin/transactions/:id/cancel', authRequired, requireRole('admin'
   const requestKey = normalizeRequestKey(req.body?.requestKey);
   if (reason.length < 3) return res.status(400).json({ error: 'Укажите причину отмены.' });
   if (!requestKey) return res.status(400).json({ error: 'Некорректный requestKey отмены.' });
-  const client = await pool.connect();
+  let committedTransaction = null;
+  let client;
   try {
+    client = await pool.connect();
     await client.query('BEGIN');
     const tx = await cancelCompletedTransaction(
       client,
@@ -3788,17 +3802,29 @@ app.post('/api/admin/transactions/:id/cancel', authRequired, requireRole('admin'
       requestKey
     );
     await client.query('COMMIT');
+    committedTransaction = tx;
     const profile = await getProfile(tx.client_id);
     if (!tx.__idempotentReplay) await sendTelegramMessage(profile.telegramId, `Операция в баре «Пивник» отменена владельцем.
 Причина: ${reason}
 Текущий баланс: ${profile.balance} бонусов.`);
     res.json({ ok: true, transaction: transactionResponse(tx), client: profile });
   } catch (error) {
-    try { await client.query('ROLLBACK'); } catch {}
+    if (committedTransaction) {
+      console.error('Cancellation response failed after commit:', error?.code || 'internal_error');
+      return res.status(503).json({
+        error: 'Операция уже отменена. Не удалось обновить данные клиента. Обновите список операций.',
+        code: 'cancellation_committed',
+        cancelled: true,
+        transaction: transactionResponse(committedTransaction)
+      });
+    }
+    if (client) {
+      try { await client.query('ROLLBACK'); } catch {}
+    }
     if (error.statusCode) return res.status(error.statusCode).json({ error: error.message });
     next(error);
   } finally {
-    client.release();
+    client?.release();
   }
 });
 
