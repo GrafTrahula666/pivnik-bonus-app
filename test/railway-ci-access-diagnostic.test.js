@@ -8,7 +8,7 @@ const production = {
   services: { telegram: 'telegram-service', vk: 'vk-service' }
 };
 const secret = 'not-a-real-token-sensitive-fixture';
-const result = (payload, status = 200) => ({ ok: status < 400, status, json: async () => payload });
+const result = (payload, status = 200) => new Response(JSON.stringify(payload), { status });
 const authorized = () => result({ data: { variables: { SESSION_SECRET: 'private-value-not-for-logs' } } });
 const denied = () => result({ errors: [{ message: 'Not Authorized', extensions: { code: 'INTERNAL_SERVER_ERROR' } }] });
 
@@ -35,13 +35,18 @@ test('reads both authorized production services; never returns secret values', a
   assert.ok(!JSON.stringify(output).includes('private-value-not-for-logs'));
 });
 
-test('recognizes the wrong header when a correctly scoped project token is detected', async () => {
+test('verifies actual reads on both services with a correctly scoped project token', async () => {
   const { fetchImpl, requests } = recorder([
     denied(),
-    result({ data: { projectToken: { projectId: 'expected-project', environmentId: 'expected-environment' } } })
+    result({ data: { projectToken: { projectId: 'expected-project', environmentId: 'expected-environment' } } }),
+    authorized(), authorized()
   ]);
   const output = await diagnoseRailwayCiAccess({ token: secret, fetchImpl, production });
-  assert.deepEqual(output, { status: 'project_token_wrong_header', stage: 'telegram', mutations: 0 });
+  assert.deepEqual(output, { status: 'variable_read_authorized', checkedServices: ['telegram', 'vk'], mutations: 0 });
+  assert.equal(requests.length, 4);
+  assert.deepEqual(requests.slice(2).map(x => JSON.parse(x.body).variables.serviceId), ['telegram-service', 'vk-service']);
+  assert.ok(requests.slice(1).every(x => x.headers['Project-Access-Token'] === secret));
+  assert.ok(requests.every(x => x.redirect === 'error' && !/mutation/i.test(JSON.parse(x.body).query)));
   assert.equal(requests[1].headers['Project-Access-Token'], secret);
   assert.ok(!('Authorization' in requests[1].headers));
 });
@@ -175,4 +180,116 @@ test('operator diagnosis is manual, main-only and read-only before discovery', a
   assert.match(workflow, /run: node scripts\/railway-ci-access-diagnostic\.mjs --check/);
   assert.match(workflow, /run: node scripts\/railway-discover\.mjs/);
   assert.doesNotMatch(workflow, /railway-deploy-and-verify-production|variableCollectionUpsert/);
+});
+
+test('project token scope is insufficient without both successful variable reads', async () => {
+  const scope = () => result({ data: { projectToken: { projectId: 'expected-project', environmentId: 'expected-environment' } } });
+  for (const [responses, stage, count] of [
+    [[denied(), scope(), denied()], 'telegram', 3],
+    [[denied(), scope(), authorized(), denied()], 'vk', 4]
+  ]) {
+    const {fetchImpl, requests} = recorder(responses);
+    assert.deepEqual(await diagnoseRailwayCiAccess({token: secret, fetchImpl, production}),
+      {status: 'project_token_read_denied', stage, mutations: 0});
+    assert.equal(requests.length, count);
+  }
+});
+
+test('rejects malformed GraphQL error envelopes even with plausible variable data', async () => {
+  for (const errors of [null, {}, 'bad', [{message: 'Not Authorized'}, {message: 'private'}]]) {
+    const {fetchImpl, requests} = recorder([result({data: {variables: {}}, errors})]);
+    const output = await diagnoseRailwayCiAccess({token: secret, fetchImpl, production});
+    assert.equal(output.status, 'api_response_unexpected');
+    assert.equal(requests.length, 1);
+  }
+});
+
+test('operator diagnostic uses only dedicated read credential; legacy token never substitutes', async () => {
+  const {readFile} = await import('node:fs/promises');
+  const {spawnSync} = await import('node:child_process');
+  const {fileURLToPath} = await import('node:url');
+  const script = fileURLToPath(new URL('../scripts/railway-ci-access-diagnostic.mjs', import.meta.url));
+  const child = spawnSync(process.execPath, [script, '--check'], {
+    env: {...process.env, RAILWAY_PRODUCTION_READ_TOKEN: '', RAILWAY_API_TOKEN: secret},
+    encoding: 'utf8', timeout: 5000
+  });
+  assert.equal(child.status, 2);
+  assert.deepEqual(JSON.parse(child.stdout), {status:'missing_ci_token', mutations:0});
+  assert.equal(child.stderr, '');
+  const workflow = await readFile(new URL('../.github/workflows/railway-operator.yml', import.meta.url), 'utf8');
+  const diagnose = workflow.split('- name: Diagnose CI Railway token scope without printing secrets')[1].split('- name: Discover')[0];
+  assert.match(diagnose, /RAILWAY_PRODUCTION_READ_TOKEN: \$\{\{ secrets\.RAILWAY_OPERATOR_READ_TOKEN \}\}/);
+  assert.doesNotMatch(diagnose, /RAILWAY_API_TOKEN|RAILWAY_TOKEN/);
+});
+
+test('operator modes execute only the two dependency-free Node entrypoints', async () => {
+  const {readFile} = await import('node:fs/promises');
+  const workflow = await readFile(new URL('../.github/workflows/railway-operator.yml', import.meta.url), 'utf8');
+  const actions = [...workflow.matchAll(/^\s+uses:\s*(\S+)\s*$/gm)].map(match => match[1]);
+  assert.deepEqual(actions, ['actions/checkout@v4', 'actions/setup-node@v4', 'actions/checkout@v4', 'actions/setup-node@v4']);
+  const commands = [...workflow.matchAll(/^\s+run:\s*([^\r\n]+)$/gm)].map(match => match[1].trim());
+  assert.deepEqual(commands, [
+    'exit 1',
+    'node scripts/railway-ci-access-diagnostic.mjs --check',
+    'node scripts/railway-discover.mjs'
+  ]);
+  assert.doesNotMatch(workflow, /^\s+cache(?:-dependency-path)?:/m);
+});
+
+test('live operator credential is confined to the protected-main diagnostic job', async () => {
+  const {readFile} = await import('node:fs/promises');
+  const workflow = await readFile(new URL('../.github/workflows/railway-operator.yml', import.meta.url), 'utf8');
+  const [reject, diagnose, discover] = ['reject-untrusted-diagnose', 'diagnose', 'discover'].map(name =>
+    workflow.split(new RegExp('^  ' + name + ':\\s*$', 'm'))[1].split(/^  [a-z-]+:\s*$/m)[0]);
+  assert.match(reject, /if: inputs\.mode == 'diagnose' && \(github\.event_name != 'workflow_dispatch' \|\| github\.ref != 'refs\/heads\/main' \|\| !github\.ref_protected\)/);
+  assert.match(reject, /run: exit 1/);
+  assert.doesNotMatch(reject, /secrets\.|environment:|uses:/);
+  assert.match(diagnose, /if: github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main' && github\.ref_protected && inputs\.mode == 'diagnose'/);
+  assert.match(diagnose, /^    environment: railway-ci-read-diagnostic$/m);
+  assert.match(diagnose, /ref: \$\{\{ github\.sha \}\}/);
+  assert.match(diagnose, /persist-credentials: false/);
+  assert.match(diagnose, /RAILWAY_PRODUCTION_READ_TOKEN: \$\{\{ secrets\.RAILWAY_OPERATOR_READ_TOKEN \}\}/);
+  assert.doesNotMatch(diagnose, /secrets\.RAILWAY_(?:API_TOKEN|TOKEN|PRODUCTION_READ_TOKEN)\b/);
+  assert.doesNotMatch(discover, /environment:|RAILWAY_OPERATOR_READ_TOKEN|RAILWAY_PRODUCTION_READ_TOKEN/);
+  assert.equal((workflow.match(/secrets\.RAILWAY_OPERATOR_READ_TOKEN\b/g) || []).length, 1);
+  assert.equal((workflow.match(/^    environment:/gm) || []).length, 1);
+});
+
+
+test('rejects ambiguous or oversized raw diagnostic JSON without secret reflection or alternate probes', async () => {
+  const scope = '{"data":{"projectToken":{"projectId":"expected-project","environmentId":"expected-environment"}}}';
+  for (const [responses, stage, count] of [
+    [[new Response('{"errors":[{"message":"Not Authorized"}],"errors":[],"data":{"variables":{}}}'), authorized()], 'telegram', 1],
+    [[new Response('{"data":null,"d\\u0061ta":{"variables":{}}}'), authorized()], 'telegram', 1],
+    [[denied(), new Response(scope.replace('"projectId":"expected-project"', '"projectId":"foreign","projectId":"expected-project"')), authorized(), authorized()], 'telegram', 2],
+    [[authorized(), new Response(Buffer.concat([Buffer.from('{"data":{"variables":{"x":"'), Buffer.from([0xff]), Buffer.from('"}}}')]))], 'vk', 2],
+    [[new Response('{"data":{"variables":{"x":"' + 'a'.repeat(8 * 1024 * 1024) + '"}}}'), authorized()], 'telegram', 1],
+    [[new Response('{')], 'telegram', 1],
+  ]) {
+    const { fetchImpl, requests } = recorder(responses);
+    const output = await diagnoseRailwayCiAccess({ token: secret, fetchImpl, production });
+    assert.deepEqual(output, { status: 'transport_unavailable', stage, mutations: 0 });
+    assert.equal(requests.length, count);
+    assert.ok(!JSON.stringify(output).includes(secret));
+    assert.ok(!JSON.stringify(output).includes('private-value-not-for-logs'));
+    assert.ok(requests.every(x => !/mutation/i.test(JSON.parse(x.body).query)));
+  }
+});
+
+test('requires completed HTTP 200 reads rather than arbitrary successful 2xx responses', async () => {
+  const scope = status => result({ data: { projectToken: { projectId: production.projectId, environmentId: production.environmentId } } }, status);
+  for (const [responses, stage, count] of [
+    ...[201, 202, 206, 207].map(status => [[result({ data: { variables: {} } }, status), authorized()], 'telegram', 1]),
+    [[authorized(), result({ data: { variables: {} } }, 206)], 'vk', 2],
+    [[denied(), scope(202), authorized(), authorized()], 'telegram', 2],
+    [[denied(), scope(200), result({ data: { variables: {} } }, 206), authorized()], 'telegram', 3],
+    [[result({ errors: [{ message: 'Not Authorized' }] }, 202), scope(200), authorized(), authorized()], 'telegram', 1],
+  ]) {
+    const { fetchImpl, requests } = recorder(responses);
+    const output = await diagnoseRailwayCiAccess({ token: secret, fetchImpl, production });
+    assert.deepEqual(output, { status: 'api_response_unexpected', stage, mutations: 0 });
+    assert.equal(requests.length, count);
+    assert.ok(!JSON.stringify(output).includes(secret));
+    assert.ok(!JSON.stringify(output).includes('private-value-not-for-logs'));
+  }
 });

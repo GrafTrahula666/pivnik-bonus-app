@@ -1,0 +1,524 @@
+name: VK CLI multipart bytes fixture
+on:
+  pull_request:
+    paths:
+      - 'scripts/test-vk-cli-multipart.py'
+      - '.github/fixtures/vk-cli/**'
+      - '.github/workflows/vk-cli-multipart-fixture.yml'
+      - 'scripts/create-vk-production-bundle.py'
+      - 'vk-hosting-config.json'
+      - '.github/workflows/vk-native-hosting-production.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact PR head without credentials
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - name: Test fixture byte comparison and negative cases
+        run: python3 scripts/test-vk-cli-multipart.py --self-test
+      - name: Install committed npm lock twice and verify CLI dependency tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          probe="$RUNNER_TEMP/vk-cli-probe"
+          mkdir "$probe"
+          fixture="$GITHUB_WORKSPACE/.github/fixtures/vk-cli"
+          cp "$fixture/package.json" "$fixture/package-lock.json" "$probe/"
+          cd "$probe"
+          node --version
+          npm --version
+          npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+          npm ls --all --json > "$RUNNER_TEMP/vk-cli-tree.first.json"
+          cmp package-lock.json "$fixture/package-lock.json"
+          cmp package.json "$fixture/package.json"
+          npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+          npm ls --all --json > "$RUNNER_TEMP/vk-cli-tree.second.json"
+          cmp package-lock.json "$fixture/package-lock.json"
+          cmp package.json "$fixture/package.json"
+          cmp "$RUNNER_TEMP/vk-cli-tree.first.json" "$RUNNER_TEMP/vk-cli-tree.second.json"
+          sha256sum package.json package-lock.json
+          echo 'PASS: same lock bytes and npm dependency tree after two npm ci installs'
+      - name: Capture actual multipart with network namespace restricted to loopback
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- bash -c 'set -euo pipefail; ip link set lo up; exec runuser -u "$1" -- python3 "$2" --cli "$3" "$4"' _ \
+            "$(id -un)" "$GITHUB_WORKSPACE/scripts/test-vk-cli-multipart.py" \
+            "$RUNNER_TEMP/vk-cli-probe/node_modules/@vkontakte/vk-miniapps-deploy/bin/vk-miniapps-deploy" "$(command -v node)"
+      - name: Preserve committed fixture lock for independent review
+        uses: actions/upload-artifact@v4
+        with:
+          name: vk-cli-fixture-lock-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/vk-cli-probe/package.json
+            ${{ runner.temp }}/vk-cli-probe/package-lock.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Audit locked VK CLI dependencies (all severities)
+        id: vk_cli_audit
+        shell: bash
+        env:
+          AUDIT_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/vk-cli-probe"
+          evidence="$RUNNER_TEMP/vk-cli-audit"
+          mkdir "$evidence"
+          test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = "$AUDIT_SHA"
+          cmp package-lock.json "$GITHUB_WORKSPACE/.github/fixtures/vk-cli/package-lock.json"
+          {
+            printf 'head_sha=%s\nrun_id=%s\nrun_attempt=%s\n' "$AUDIT_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            node --version
+            npm --version
+            sha256sum package-lock.json
+          } > "$evidence/context.txt"
+          rc=0
+          npm audit --json --audit-level=low --registry=https://registry.npmjs.org > "$evidence/audit.json" || rc=$?
+          printf 'audit_exit_code=%s\n' "$rc" >> "$evidence/context.txt"
+          cat "$evidence/context.txt"
+          # Preserve the report even when findings or registry errors fail the check.
+          if [ "$rc" -ne 0 ]; then
+            exit "$rc"
+          fi
+          node -e 'const r = require(process.argv[1]); if (r.error || r.metadata?.vulnerabilities?.total !== 0) process.exit(1); console.log("PASS: npm audit reports zero vulnerabilities");' "$evidence/audit.json"
+      - name: Preserve VK CLI audit result even on failure
+        if: always() && steps.vk_cli_audit.outcome != 'skipped' && steps.vk_cli_audit.outcome != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: vk-cli-audit-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/vk-cli-audit/
+          if-no-files-found: error
+          retention-days: 7
+
+  production-install:
+    # Execute the actual production install step, not a second hand-written copy.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact PR head without credentials
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - name: Execute production CLI installation and audit without credentials
+        shell: bash
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = "$EXPECTED_HEAD"
+          proof="$RUNNER_TEMP/production-cli-proof"
+          mkdir -m 700 "$proof"
+          python3 - "$proof" <<'PY'
+          import hashlib
+          import os
+          import pathlib
+          import subprocess
+          import sys
+
+          proof = pathlib.Path(sys.argv[1])
+          workspace = pathlib.Path(os.environ["GITHUB_WORKSPACE"])
+          source = (workspace / ".github/workflows/vk-native-hosting-production.yml").read_text()
+          marker = "      - name: Install and audit locked VK publishing CLI\n        shell: bash\n        run: |\n"
+          following = "      - name: Run focused VK regressions\n"
+          if source.count(marker) != 1 or source.count(following) != 1:
+              raise SystemExit("Missing or ambiguous production install step")
+          rest = source.split(marker, 1)[1]
+          if following not in rest:
+              raise SystemExit("Unexpected production install step boundary")
+          raw = rest.split(following, 1)[0].splitlines()
+          if not raw or any(line.strip() and not line.startswith("          ") for line in raw):
+              raise SystemExit("Unexpected production install step indentation")
+          script = "\n".join(line[10:] for line in raw).rstrip() + "\n"
+          if not script.startswith("set -euo pipefail\n"):
+              raise SystemExit("Production install step lost fail-closed shell options")
+          script_path = proof / "production-install.sh"
+          script_path.write_text(script)
+          home = proof / "home"
+          home.mkdir(mode=0o700)
+          # Deliberately do not inherit GitHub, VK or npm credentials.
+          clean_env = {
+              "PATH": os.environ["PATH"], "HOME": str(home), "CI": "true",
+              "GITHUB_WORKSPACE": str(workspace), "RUNNER_TEMP": str(proof),
+          }
+          context = (
+              f"head_sha={os.environ['EXPECTED_HEAD']}\n"
+              f"run_id={os.environ['GITHUB_RUN_ID']}\n"
+              f"run_attempt={os.environ['GITHUB_RUN_ATTEMPT']}\n"
+              f"shell_sha256={hashlib.sha256(script.encode()).hexdigest()}\n"
+          )
+          (proof / "context.txt").write_text(context)
+          print(context, flush=True)
+          subprocess.run(["bash", "--noprofile", "--norc", "-n", str(script_path)],
+                         env=clean_env, check=True)
+          subprocess.run(["bash", "--noprofile", "--norc", str(script_path)],
+                         env=clean_env, cwd=workspace, check=True)
+          PY
+          cmp "$proof/vk-cli-probe/package.json" "$GITHUB_WORKSPACE/.github/fixtures/vk-cli/package.json"
+          cmp "$proof/vk-cli-probe/package-lock.json" "$GITHUB_WORKSPACE/.github/fixtures/vk-cli/package-lock.json"
+          echo 'PASS: executed the exact production install shell and verified committed lock bytes'
+      - name: Capture actual production-installed CLI multipart on loopback only
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- bash -c 'set -euo pipefail; ip link set lo up; exec runuser -u "$1" -- python3 "$2" --cli "$3" "$4"' _ \
+            "$(id -un)" "$GITHUB_WORKSPACE/scripts/test-vk-cli-multipart.py" \
+            "$RUNNER_TEMP/production-cli-proof/vk-cli-probe/node_modules/@vkontakte/vk-miniapps-deploy/bin/vk-miniapps-deploy" "$(command -v node)"
+      - name: Preserve exact production install evidence (not release approval)
+        uses: actions/upload-artifact@v4
+        with:
+          name: vk-cli-production-install-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/production-cli-proof/context.txt
+            ${{ runner.temp }}/production-cli-proof/production-install.sh
+            ${{ runner.temp }}/production-cli-proof/vk-cli-production-tree.json
+            ${{ runner.temp }}/production-cli-proof/vk-cli-production-audit.json
+            ${{ runner.temp }}/production-cli-proof/vk-cli-probe/package.json
+            ${{ runner.temp }}/production-cli-proof/vk-cli-probe/package-lock.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Exercise exact production publish shell with isolated sentinels
+        shell: bash
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = "$EXPECTED_HEAD"
+          proof="$RUNNER_TEMP/production-cli-proof"
+          sudo unshare --net -- runuser -u "$(id -un)" -- python3 - "$GITHUB_WORKSPACE" "$proof" "$EXPECTED_HEAD" <<'PY'
+          import hashlib
+          import json
+          import pathlib
+          import shutil
+          import subprocess
+          import sys
+          import tempfile
+
+          workspace, proof = map(pathlib.Path, sys.argv[1:3])
+          head = sys.argv[3]
+          source = (workspace / ".github/workflows/vk-native-hosting-production.yml").read_text()
+          start = "      - name: Deploy to VK Mini Apps production Hosting\n"
+          end = "      - name: Wait for VK Hosting propagation and verify production\n"
+          if source.count(start) != 1 or source.count(end) != 1:
+              raise SystemExit("Missing or ambiguous publish step")
+          block = source.split(start, 1)[1].split(end, 1)[0]
+          marker = "        shell: bash\n        run: |\n"
+          if block.count(marker) != 1:
+              raise SystemExit("Unexpected publish shell boundary")
+          raw = block.split(marker, 1)[1].splitlines()
+          if not raw or any(line.strip() and not line.startswith("          ") for line in raw):
+              raise SystemExit("Unexpected publish shell indentation")
+          script = "\n".join(line[10:] for line in raw).rstrip() + "\n"
+          if not script.startswith("set -euo pipefail\n"):
+              raise SystemExit("Publish shell must fail closed")
+          shell = proof / "production-publish.sh"
+          shell.write_text(script)
+          subprocess.run(["/bin/bash", "-n", str(shell)], check=True)
+          fixture = workspace / ".github/fixtures/vk-cli"
+          # Both git and node are sentinels; cmp, Bash and the committed file bytes are real.
+          stub = '''#!/usr/bin/python3
+          import os, pathlib, sys
+          root = pathlib.Path(os.environ["RUNNER_TEMP"])
+          mode = os.environ["CASE"]
+          sha = os.environ["RELEASE_SHA"]
+          args = sys.argv[1:]
+          if pathlib.Path(sys.argv[0]).name == "git":
+              if args == ["ls-remote", "--heads", "origin", "main"]:
+                  count = root / "remote-count"
+                  n = int(count.read_text()) + 1 if count.exists() else 1
+                  count.write_text(str(n))
+                  stale = mode == "stale-initial" or (mode == "stale-final" and n == 2)
+                  print(("b"*40 if stale else sha) + "\\trefs/heads/main")
+              elif args == ["rev-parse", "HEAD"]:
+                  print("b"*40 if mode == "stale-checkout" else sha)
+              else:
+                  sys.exit(97)
+          elif args == ["scripts/vk-production-handoff.mjs", "verify"]:
+              (root / "handoff-called").touch()
+              sys.exit(9 if mode == "handoff-failure" else 0)
+          elif args == [str(root / "vk-cli-probe/node_modules/@vkontakte/vk-miniapps-deploy/bin/vk-miniapps-deploy")]:
+              (root / "cli-called").touch()
+              if os.environ.get("MINI_APPS_ACCESS_TOKEN") != "synthetic-only":
+                  sys.exit(98)
+              if mode == "cli-failure":
+                  # A partial URL in a failing CLI log must never become a workflow output.
+                  print("iframe_secure_url: https://fixture.invalid/index.html")
+                  sys.exit(8)
+              if mode != "missing-urls":
+                  print("iframe_secure_url: https://fixture.invalid/index.html")
+          else:
+              sys.exit(99)
+          '''
+          cases = [
+              "valid", "manifest-changed", "lock-changed", "lock-missing",
+              "stale-initial", "stale-checkout", "stale-final", "token-missing",
+              "handoff-failure", "cli-failure", "missing-urls",
+          ]
+          results = []
+          with tempfile.TemporaryDirectory(prefix="publish-sentinel-", dir=proof) as td:
+              for mode in cases:
+                  root = pathlib.Path(td) / mode
+                  root.mkdir()
+                  probe = root / "vk-cli-probe"
+                  probe.mkdir()
+                  bin_dir = root / "bin"
+                  bin_dir.mkdir()
+                  home = root / "home"
+                  home.mkdir()
+                  for name in ("git", "node"):
+                      exe = bin_dir / name
+                      exe.write_text(stub)
+                      exe.chmod(0o700)
+                  for name in ("package.json", "package-lock.json"):
+                      shutil.copyfile(fixture / name, probe / name)
+                  if mode == "manifest-changed":
+                      with (probe / "package.json").open("ab") as f:
+                          f.write(b" ")
+                  if mode == "lock-changed":
+                      with (probe / "package-lock.json").open("ab") as f:
+                          f.write(b" ")
+                  if mode == "lock-missing":
+                      (probe / "package-lock.json").unlink()
+                  output = root / "output"
+                  env = {
+                      "PATH": str(bin_dir) + ":/usr/bin:/bin",
+                      "HOME": str(home), "CASE": mode, "RELEASE_SHA": head,
+                      "RUNNER_TEMP": str(root), "GITHUB_WORKSPACE": str(workspace),
+                      "GITHUB_OUTPUT": str(output), "MINI_APPS_ACCESS_TOKEN":
+                          "" if mode == "token-missing" else "synthetic-only",
+                  }
+                  result = subprocess.run(["/bin/bash", "--noprofile", "--norc", str(shell)],
+                                          env=env, cwd=workspace, capture_output=True, text=True, timeout=15)
+                  called = (root / "cli-called").exists()
+                  handoff = (root / "handoff-called").exists()
+                  expected_cli = mode in ("valid", "cli-failure", "missing-urls")
+                  expected_handoff = mode not in ("stale-initial", "stale-checkout", "token-missing")
+                  assert (result.returncode == 0) == (mode == "valid"), (mode, result.returncode, result.stderr)
+                  assert called == expected_cli, (mode, "unexpected CLI sentinel", called)
+                  assert handoff == expected_handoff, (mode, "unexpected handoff sentinel", handoff)
+                  if mode == "valid":
+                      assert output.read_text() == "web_url=https://fixture.invalid/index.html\nmobile_url=\nmvk_url=\n"
+                  if mode != "valid":
+                      assert not output.exists(), (mode, "unexpected publication output")
+                  results.append({"case": mode, "exit": result.returncode, "cli_called": called, "handoff_called": handoff,
+                                  "output_written": output.exists()})
+                  print("PASS:", mode, "exit", result.returncode, "CLI sentinel", called, flush=True)
+          (proof / "production-publish-results.json").write_text(json.dumps({
+              "head_sha": head, "shell_sha256": hashlib.sha256(script.encode()).hexdigest(),
+              "cases": results, "transport": "none; isolated sentinels only",
+          }, indent=2) + "\n")
+          PY
+      - name: Preserve production publish shell sentinel evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: vk-cli-production-publish-sentinels-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/production-cli-proof/production-publish.sh
+            ${{ runner.temp }}/production-cli-proof/production-publish-results.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Exercise exact VK propagation shell with isolated HTTP responses
+        shell: bash
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = "$EXPECTED_HEAD"
+          proof="$RUNNER_TEMP/production-cli-proof"
+          sudo unshare --net -- runuser -u "$(id -un)" -- python3 - "$GITHUB_WORKSPACE" "$proof" "$EXPECTED_HEAD" <<'PY'
+          import hashlib
+          import json
+          import pathlib
+          import subprocess
+          import sys
+          import tempfile
+
+          workspace, proof = map(pathlib.Path, sys.argv[1:3])
+          head = sys.argv[3]
+          source = (workspace / ".github/workflows/vk-native-hosting-production.yml").read_text()
+          marker = "      - name: Wait for VK Hosting propagation and verify production\n"
+          boundary = "        shell: bash\n        run: |\n"
+          if source.count(marker) != 1:
+              raise SystemExit("Missing or ambiguous propagation step")
+          block = source.split(marker, 1)[1]
+          if block.count(boundary) != 1:
+              raise SystemExit("Unexpected propagation shell boundary")
+          raw = block.split(boundary, 1)[1].splitlines()
+          if not raw or any(line.strip() and not line.startswith("          ") for line in raw):
+              raise SystemExit("Unexpected propagation shell indentation")
+          script = "\n".join(line[10:] for line in raw).rstrip() + "\n"
+          assert script.startswith("set -euo pipefail\n")
+          shell = proof / "production-propagation.sh"
+          shell.write_text(script)
+          subprocess.run(["/bin/bash", "-n", str(shell)], check=True)
+          target = "https://prod-app54694987-fixture.pages-ac.vk-apps.ru/index.html"
+          origin = target.removesuffix("/index.html")
+          stub = '''#!/usr/bin/python3
+          import os, pathlib, sys
+          root = pathlib.Path(os.environ["RUNNER_TEMP"])
+          mode = os.environ["CASE"]
+          target = os.environ["FIXTURE_TARGET"]
+          origin = target.removesuffix("/index.html")
+          args = sys.argv[1:]
+          if pathlib.Path(sys.argv[0]).name == "sleep":
+              assert args == ["5"], args
+              (root / "slept").touch()
+              sys.exit(0)
+          url = args[-1]
+          headers = pathlib.Path(args[args.index("--dump-header")+1])
+          out = pathlib.Path(args[args.index("--output")+1])
+          with (root / "requests").open("a") as log:
+              log.write(url + "\\n")
+          if url == "https://139.100.238.159.nip.io/api/me":
+              assert args[args.index("--request")+1] == "OPTIONS"
+              assert "Origin: " + origin in args
+              headers.write_text("access-control-allow-origin: " +
+                  ("https://wrong.invalid" if mode == "cors-origin" else origin) + "\\r\\n")
+              out.write_bytes(b"")
+              print("403" if mode == "cors-status" else "204", end="")
+          elif url.startswith(origin + "/"):
+              assert "--location" not in args and "-L" not in args, args
+              assert args[:1] == ["--disable"] and "--globoff" in args, args
+              assert args[args.index("--proto")+1] == "=https", args
+              assert args[args.index("--write-out")+1] == "%{http_code}\\\\n%{redirect_url}", args
+              redirects = {
+                  ("relative-index", target): target + "?v=1",
+                  ("relative-asset", origin + "/app.js"): origin + "/app.js?v=1",
+                  ("foreign-index", target): "https://foreign.invalid/index.html",
+                  ("foreign-asset", origin + "/app.js"): "https://foreign.invalid/app.js",
+                  ("foreign-second-hop", target): target + "?v=1",
+                  ("foreign-second-hop", target + "?v=1"): "https://foreign.invalid/index.html",
+                  ("downgrade", target): target.replace("https:", "http:", 1),
+                  ("redirect-loop", target): target,
+                  ("missing-location", target): "",
+              }
+              if (mode, url) in redirects:
+                  print("302\\n" + redirects[(mode, url)], end="")
+                  sys.exit(0)
+          if url.split("?", 1)[0] == target:
+              if mode == "retry" and not (root / "first").exists():
+                  (root / "first").touch()
+                  print("503", end="")
+                  sys.exit(0)
+              headers.write_text("content-type: " +
+                  ("text/plain" if mode == "content-type" else "text/html; charset=utf-8") + "\\r\\n")
+              data = (root / "vk-hosting-build/index.html").read_bytes()
+              out.write_bytes(data + b"stale" if mode == "stale-index" else data)
+              print("200", end="")
+          elif url.startswith(origin + "/"):
+              asset = url.split("?", 1)[0].removeprefix(origin + "/")
+              assert asset in ("app.js", "vk-platform.js", "vendor/vk-bridge.js", "styles.css"), asset
+              if mode == "asset-http" and asset == "app.js":
+                  sys.exit(22)
+              headers.write_text("content-type: application/octet-stream\\r\\n")
+              data = (root / "vk-hosting-build" / asset).read_bytes()
+              out.write_bytes(data + b"stale" if mode == "stale-asset" and asset == "app.js" else data)
+              print("200", end="")
+          elif url != "https://139.100.238.159.nip.io/api/me":
+              sys.exit(97)
+          '''
+          # Real bash/grep/cmp/awk; curl and sleep are sentinels. No live network.
+          cases = [
+              ("valid", True, 6), ("retry", True, 7), ("web-fallback", True, 6),
+              ("no-urls", False, 0), ("foreign-url", False, 0),
+              ("content-type", False, 1), ("stale-index", False, 1),
+              ("stale-asset", False, 2), ("html-asset", False, 2),
+              ("asset-http", False, 2), ("cors-status", False, 6),
+              ("cors-origin", False, 6),
+              ("railway-marker", False, 1), ("telegram-marker", False, 1),
+              ("missing-api-marker", False, 1), ("empty-asset", False, 2),
+              ("relative-index", True, 7), ("relative-asset", True, 7),
+              ("foreign-index", False, 1), ("foreign-asset", False, 2),
+              ("foreign-second-hop", False, 2), ("downgrade", False, 1),
+              ("redirect-loop", False, 6), ("missing-location", False, 1),
+          ]
+          results = []
+          with tempfile.TemporaryDirectory(prefix="propagation-", dir=proof) as td:
+              for mode, ok, expected_requests in cases:
+                  root = pathlib.Path(td) / mode
+                  root.mkdir()
+                  bundle = root / "vk-hosting-build"
+                  (bundle / "vendor").mkdir(parents=True)
+                  # The HTTP sentinel echoes these local bytes unchanged for the new cases.
+                  # A byte match is necessary, but must not override content policy.
+                  index = '<html>https://139.100.238.159.nip.io</html>'
+                  if mode == "railway-marker":
+                      index += '<script src="https://fixture.up.railway.app/app.js"></script>'
+                  elif mode == "telegram-marker":
+                      index += '<script src="https://telegram.org/js/telegram-web-app.js"></script>'
+                  elif mode == "missing-api-marker":
+                      index = '<html>https://fixture.invalid</html>'
+                  (bundle / "index.html").write_text(index)
+                  for asset in ("app.js", "vk-platform.js", "vendor/vk-bridge.js", "styles.css"):
+                      content = "fixture " + asset
+                      if asset == "app.js" and mode == "html-asset":
+                          content = "<html>wrong asset</html>"
+                      elif asset == "app.js" and mode == "empty-asset":
+                          content = ""
+                      (bundle / asset).write_text(content)
+                  bin_dir = root / "bin"
+                  bin_dir.mkdir()
+                  home = root / "home"
+                  home.mkdir()
+                  for name in ("curl", "sleep"):
+                      exe = bin_dir / name
+                      exe.write_text(stub)
+                      exe.chmod(0o700)
+                  env = {
+                      "PATH": str(bin_dir) + ":/usr/bin:/bin", "HOME": str(home),
+                      "CASE": mode, "RUNNER_TEMP": str(root), "FIXTURE_TARGET": target,
+                      "MOBILE_URL": "" if mode in ("no-urls", "web-fallback") else
+                          ("https://foreign.invalid/index.html" if mode == "foreign-url" else target),
+                      "WEB_URL": target if mode == "web-fallback" else "", "MVK_URL": "",
+                  }
+                  result = subprocess.run(["/bin/bash", "--noprofile", "--norc", str(shell)],
+                                          env=env, cwd=root, capture_output=True, text=True, timeout=20)
+                  requests = (root / "requests").read_text().splitlines() if (root / "requests").exists() else []
+                  assert (result.returncode == 0) == ok, (mode, result.returncode, result.stdout, result.stderr)
+                  assert len(requests) == expected_requests, (mode, requests)
+                  assert all(url.startswith(origin + "/") or url == "https://139.100.238.159.nip.io/api/me" for url in requests), (mode, requests)
+                  if mode in ("foreign-index", "foreign-asset", "foreign-second-hop", "downgrade", "missing-location", "redirect-loop"):
+                      assert result.returncode == 2 and "VK redirect" in result.stderr, (mode, result.stderr)
+                  if mode in ("railway-marker", "telegram-marker", "missing-api-marker"):
+                      assert requests == [target], (mode, requests)
+                      assert (root / "vk-production-smoke/index.html").read_bytes() == (bundle / "index.html").read_bytes(), mode
+                  if mode in ("railway-marker", "telegram-marker"):
+                      assert "Forbidden content in VK bundle or response" in result.stderr, (mode, result.stderr)
+                  if mode == "empty-asset":
+                      assert requests == [target, origin + "/app.js"], (mode, requests)
+                      assert (root / "vk-production-smoke/app.js").read_bytes() == (bundle / "app.js").read_bytes() == b"", mode
+                  assert ("VK production deployment verified: " + target in result.stdout) == ok, (mode, result.stdout)
+                  assert (root / "slept").exists() == (mode == "retry"), mode
+                  results.append({"case": mode, "exit": result.returncode, "requests": requests})
+                  print("PASS:", mode, "exit", result.returncode, "HTTP sentinel calls", len(requests), flush=True)
+          (proof / "production-propagation-results.json").write_text(json.dumps({
+              "head_sha": head, "shell_sha256": hashlib.sha256(script.encode()).hexdigest(),
+              "cases": results, "transport": "none; isolated HTTP sentinels only",
+          }, indent=2) + "\n")
+          PY
+      - name: Preserve production propagation shell sentinel evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: vk-cli-production-propagation-sentinels-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/production-cli-proof/production-propagation.sh
+            ${{ runner.temp }}/production-cli-proof/production-propagation-results.json
+          if-no-files-found: error
+          retention-days: 7
