@@ -38,7 +38,8 @@ test('RED COSMOS client shop is exactly four permanent frame products with artwo
   assert.match(server, /shop_purchases/);
   assert.match(server, /profile-frame-premium-smiling-fuck/);
   assert.match(client, /RED_COSMOS_SHOP_FRAMES/);
-  assert.match(client, /✓ Куплено/);
+  assert.match(client, /data-frame-apply/);
+  assert.match(client, /'На аватаре' : 'Применить'/);
   assert.match(client, /data-shop-buy/);
   for (const asset of [
     'assets/shop/frame-beer-mugs.svg',

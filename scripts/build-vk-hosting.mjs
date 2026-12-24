@@ -186,6 +186,7 @@ for (const directory of ['assets', 'vendor']) await copyIfExists(directory);
 // Keep the existing Run navigation usable in the static VK bundle as well.
 // The standalone game already supports anonymous play; no session/leaderboard policy changes.
 await fs.cp(path.join(root, 'minigames/pivnik-run'), path.join(outDir, 'run'), { recursive: true });
+await fs.cp(path.join(root, 'minigames/pivnik-winter'), path.join(outDir, 'winter-fight'), { recursive: true });
 const runIndex = path.join(outDir, 'run/index.html');
 await fs.writeFile(runIndex, (await fs.readFile(runIndex, 'utf8'))
   .replace(/<script src="https:\/\/telegram\.org\/js\/telegram-web-app\.js"><\/script>/i, ''));

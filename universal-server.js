@@ -39,6 +39,8 @@ import {
   verifySession as verifyCoreSession
 } from './platform-core.js';
 import { resolvePersonalQrRecord } from './qr-resolver.js';
+import { beginWinter, claimWinter } from './winter-reward.js';
+import { getWinterStandings } from './winter-standings.js';
 import { issueRunTicket, readRunTicket, plausibleScore, normalizeRunChar, submitRunScore, runBoard } from './run-leaderboard.js';
 import {
   WHEEL_PRIZES,
@@ -1775,7 +1777,7 @@ async function authenticateTelegram(body) {
   return data;
 }
 
-async function grantReward(db, userId, code, amount, source, reason, mode = 'adjustment') {
+export async function grantReward(db, userId, code, amount, source, reason, mode = 'adjustment') {
   // A zero welcome bonus (switched off in Business) is not recorded as a grant.
   if (!(Number(amount) > 0)) return { granted: false, amount: 0 };
   const grant = await db.query(
@@ -3502,6 +3504,30 @@ export const server = http.createServer(async (req, res) => {
         return sendJson(res, 428, { error: 'Сначала примите правила программы.' });
       }
       return sendJson(res, 200, await getUnifiedMonthlyLeaderboard(user.id));
+    }
+
+    if (req.method === 'GET' && ['/api/visits/leaderboard', '/api/winter/winners'].includes(url.pathname)) {
+      const user = await requireGatewayUser(req);
+      if (!user.termsAccepted) return sendJson(res, 428, { error: 'Сначала примите правила программы.' });
+      const offset = Number(url.searchParams.get('offset') ?? 0);
+      if (!Number.isSafeInteger(offset) || offset < 0) {
+        return sendJson(res, 400, { error: 'Некорректная страница списка.' });
+      }
+      enforceRateLimit(`winter-standings:${user.id}`, 60, 60000);
+      return sendJson(res, 200, await getWinterStandings(pool, {
+        visits: url.pathname === '/api/visits/leaderboard', offset, viewerId: user.id, displayName: leaderboardName
+      }));
+    }
+
+    if (req.method === 'POST' && ['/api/winter/start', '/api/winter/claim'].includes(url.pathname)) {
+      const user = await requireGatewayUser(req);
+      if (user.platform !== 'telegram') return sendJson(res, 403, { error: 'Откройте игру в Telegram.' });
+      if (!user.termsAccepted) return sendJson(res, 428, { error: 'Сначала примите правила программы.' });
+      const start = url.pathname.endsWith('/start');
+      enforceRateLimit('winter:' + user.id + ':' + start, start ? 30 : 6, 60000);
+      if (start) return sendJson(res, 200, await beginWinter(pool, sessionSecret, user.id));
+      const body = parseJsonBody(await readRequestBody(req));
+      return sendJson(res, 200, await claimWinter(pool, sessionSecret, user.id, body, grantReward));
     }
 
     if (url.pathname === '/api/run/start' || url.pathname === '/api/run/score' || url.pathname === '/api/run/leaderboard') {

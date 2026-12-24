@@ -12,17 +12,18 @@ const { documentSecurityHeaders, renderAppIndex } = await import('../universal-s
 const root = process.cwd();
 const output = path.join(root, 'artifacts/pivnik-lab-browser-smoke');
 await fs.mkdir(output, { recursive: true });
-const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
+const mime = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.m4a': 'audio/mp4', '.css': 'text/css', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
 const tgIndex = await renderAppIndex('telegram');
+let servingPlatform;
 const server = createServer(async (req, res) => {
   try {
     const u = new URL(req.url, 'http://localhost');
-    const isVk = u.searchParams.get('bundle') === 'vk' || req.headers.referer?.includes('bundle=vk');
+    const isVk = servingPlatform === 'vk';
     const base = isVk ? path.join(root, 'vk-hosting-build') : root;
     let name = decodeURIComponent(u.pathname).replace(/^\/+/, '') || 'index.html';
-    if (name === 'run/') name += 'index.html';
-    const file = path.resolve(base, isVk ? name : name.replace(/^run\//, 'minigames/pivnik-run/'));
-    assert(file.startsWith(base + '/'));
+    if (name === 'run/' || name === 'winter-fight/') name += 'index.html';
+    const file = path.resolve(base, isVk ? name : name.replace(/^run\//, 'minigames/pivnik-run/').replace(/^winter-fight\//, 'minigames/pivnik-winter/'));
+    assert(file.startsWith(base + path.sep));
     const data = name === 'index.html' && !isVk ? tgIndex : await fs.readFile(file);
     res.writeHead(200, { ...(name === 'index.html' && !isVk ? documentSecurityHeaders('telegram') : {}), 'content-type': mime[path.extname(name)] || 'application/octet-stream', 'cache-control': 'no-store' });
     res.end(data);
@@ -36,6 +37,7 @@ const diagnostics = [];
 let activePage;
 try {
   for (const platform of ['telegram', 'vk']) {
+    servingPlatform = platform;
     for (const width of [320, 390, 430, 1280]) {
       const name = `${platform}-${width}`;
       // The normal visual smoke uses reduced motion. Add actual moving-liquid
@@ -79,6 +81,7 @@ try {
       let leagueMode = 'full';
       let chessAvailable = false;
       let inquirySaved = false;
+      let visitCount = 2;
       const leader = { rank: 1, name: 'Лидер QA', spend: 1234, showAvatar: false };
       const wheelStatus = { freeAvailable: true, nextFreeAt: null };
       const spin = { kind: 'free', prize: { code: 'bonus-20' }, createdAt: '2026-11-01T10:00:00Z' };
@@ -89,7 +92,7 @@ try {
       page.on('console', msg => {
         if (msg.type() === 'error') diagnostics.push(msg.text());
       });
-      const profile = { id: '4242', provider: platform, firstName: 'Lab', lastName: 'QA', role: 'user', balance: 321, termsAccepted: true, onboardingComplete: true, avatarSource: 'preset_male', profileFrame: 'none', totalLiters: 12.5, beerProgressLiters: 3, beerGiftLiters: 0, status: { name: 'Путник', bonusPercent: 5 }, privacy: {} };
+      const profile = { id: '4242', provider: platform, firstName: 'Lab', lastName: 'QA', role: 'user', balance: 321, termsAccepted: true, onboardingComplete: true, avatarSource: 'preset_male', profileFrame: 'none', totalLiters: 12.5, beerProgressLiters: 3, beerGiftLiters: 0, status: { name: 'Путник', bonusPercent: 5 }, privacy: {}, availableFrames: [{ code: 'visit-frost', title: 'Новогодняя шапочка' }] };
       const payload = { token: 'fixture-session', profile, statuses: [], design: null };
       await page.addInitScript(() => {
         window.fixtureTelegramSwipesEnabled = true;
@@ -97,6 +100,9 @@ try {
           initData: 'fixture-init',
           ready() {}, expand() {}, setHeaderColor() {}, setBackgroundColor() {}, setBottomBarColor() {},
           isVersionAtLeast() { return true; },
+          platform: 'android', isFullscreen: false,
+          requestFullscreen() { this.isFullscreen = true; },
+          exitFullscreen() { this.isFullscreen = false; },
           get isVerticalSwipesEnabled() { return window.fixtureTelegramSwipesEnabled; },
           disableVerticalSwipes() { window.fixtureTelegramSwipesEnabled = false; },
           enableVerticalSwipes() { window.fixtureTelegramSwipesEnabled = true; },
@@ -113,7 +119,10 @@ try {
           calls.push({ path: url.pathname, method: request.method(), body: request.postData(), auth: request.headers().authorization });
           let body = {};
           if (['/api/auth', '/api/bootstrap', '/api/me'].includes(url.pathname)) body = payload;
-          if (url.pathname === '/api/me/visits') body = { visits: 2, markedToday: true, delivered: [] };
+          if (url.pathname === '/api/me/visits') body = { visits: visitCount, markedToday: true, delivered: [] };
+          if (url.pathname === '/api/visits/leaderboard') {
+            body = { total: 2, nextOffset: null, entries: [{ rank: 1, name: 'Гость QA', visits: 12 }, { rank: 2, name: 'Вы', visits: 2 }] };
+          }
           if (url.pathname === '/api/me/qr') body = { shortCode: 'QA4242', image: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>' };
           let status = 200;
           if (url.pathname === '/api/achievements') body = { achievements: [earned, locked], profileAchievements: [earned] };
@@ -124,6 +133,12 @@ try {
           }
           if (url.pathname === '/api/leaderboard/seasons') body = { seasons: [{ month: 'октябрь 2026 г.', leaders: [leader] }] };
           if (url.pathname === '/api/run/leaderboard') body = { leaders: [], me: null, total: 0 };
+          if (url.pathname === '/api/winter/start') body = { ticket: 'fixture-winter-ticket', seed: 12071 };
+          if (url.pathname === '/api/winter/winners') {
+            body = url.searchParams.get('offset') === '1'
+              ? { total: 2, nextOffset: null, entries: [{ name: 'Скрытый гость' }] }
+              : { total: 2, nextOffset: 1, entries: [{ name: 'Победитель QA' }] };
+          }
           if (url.pathname === '/api/run/start') body = { ticket: 'fixture-run-ticket' };
           if (url.pathname === '/api/wheel/status') body = wheelStatus;
           if (url.pathname === '/api/wheel/history') body = { spins: [spin] };
@@ -131,6 +146,19 @@ try {
           if (url.pathname === '/api/lab/chess') {
             status = chessAvailable ? 200 : 503;
             body = chessAvailable ? { url: 'https://ruslanych-ai-production.up.railway.app/' } : { error: 'Недоступно' };
+          }
+          if (url.pathname === '/api/shop/catalog') body = { items: [
+            { code: 'frame-lights', title: 'Огоньки', priceType: 'bonus', bonusPrice: 100, active: true }
+          ] };
+          if (url.pathname === '/api/me/profile' && request.method() === 'PUT') {
+            profile.profileFrame = request.postDataJSON().profileFrame;
+            body = { profile };
+          }
+          if (url.pathname === '/api/shop/buy') {
+            profile.availableFrames.push({ code: 'lights', title: 'Огоньки' });
+            profile.profileFrame = 'lights';
+            profile.balance -= 100;
+            body = { profile };
           }
           if (url.pathname === '/api/shop/inquiries') body = inquirySaved ? { ok: true, inquiry: { id: '72' } } : { ok: true, inquiry: { id: 'preview' } };
           return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -325,6 +353,7 @@ try {
       await waitForTelegramSwipes(true);
       assert.equal(await page.locator('.lab-projector:visible').count(), 5);
       await page.locator('#labGuide').click();
+      await textIs('#labWelcome .lab-guide-list', 'Новогодний переполох');
       await page.locator('#labWelcomeContinue').click();
       await page.locator('#labPlayground').click();
       await page.locator('#labWheel').click();
@@ -345,7 +374,18 @@ try {
       }
       await page.locator('#wheelBackButton').click();
       await open('labPlaygroundDialog');
+      assert.equal(await page.locator('#labWinterFight').isVisible(), true);
       if (width === 390) {
+        await page.locator('#labWinterFight').click();
+        const winter = page.frameLocator('#labGameDialog iframe');
+        const winners = winter.locator('#boss-winners');
+        await winners.getByText('Победитель QA', { exact: true }).waitFor();
+        await winners.getByRole('button', { name: 'Показать ещё' }).click();
+        await winners.getByText('Скрытый гость', { exact: true }).waitFor();
+        assert(await winter.locator('#poster').evaluate(el => el.scrollTop > 0));
+        assert(calls.some(c => c.path === '/api/winter/winners' && c.auth === 'Bearer fixture-session'));
+        await winter.locator('#poster:visible [data-exit]').click();
+        await page.locator('#labGameDialog iframe').waitFor({ state: 'detached' });
         await page.locator('#labChessLink').click();
         await textIs('#labGameStatus', 'Шахматы временно недоступны');
         await close('labGameDialog');
@@ -410,7 +450,20 @@ try {
       await page.locator('#achievementsModal.open').waitFor({ state: 'hidden' });
 
       await page.locator('#labShop').click();
-      await textIs('#labShopDialog', 'Мы в скором времени добавим ассортимент');
+      const frameStore = page.locator('#labShopDialog');
+      const buy = frameStore.getByRole('button', { name: /Купить.*100 Б/ });
+      await buy.waitFor();
+      if (width === 390) {
+        await frameStore.getByRole('button', { name: 'Мои рамки' }).click();
+        await frameStore.getByRole('button', { name: 'Применить' }).click();
+        await frameStore.getByRole('button', { name: 'На аватаре' }).waitFor();
+        assert.equal(profile.profileFrame, 'visit-frost');
+        await frameStore.getByRole('button', { name: 'За бонусы' }).click();
+        page.once('dialog', dialog => dialog.accept());
+        await buy.click();
+        await frameStore.getByRole('button', { name: 'На аватаре' }).waitFor();
+        assert.equal(profile.profileFrame, 'lights');
+      }
       await page.goBack();
       await page.locator('#labShopDialog[open]').waitFor({ state: 'hidden' });
       await screen('spaceverse-lab');
@@ -457,14 +510,56 @@ try {
         await page.goto(`${origin}/?winter=1`);
         await page.getByRole('button', { name: /Путь Пивника.*2 из 3/ }).click();
         await page.getByText('Ещё 1 визит', { exact: true }).waitFor();
+        const visitBoard = page.locator('.winter-visit-board');
+        await visitBoard.getByText('Участников: 2', { exact: true }).waitFor();
+        const rankedGuest = visitBoard.getByRole('listitem').filter({ hasText: 'Гость QA' });
+        assert.match(await rankedGuest.innerText(), /Рубеж · 10 визитов[\s\S]*12 визитов/);
+        await page.locator('.winter-frame-details summary').first().click();
+        await waitFor('.winter-frame-preview .reward-frame-hat svg');
+        await page.locator('.winter-frame-details summary').last().click();
+        await waitFor('.winter-frame-preview .avatar-frame-visit-aurora .creator-dragon-orbit');
+        assert.equal(await page.locator('.winter-earth').evaluate(canvas => canvas.width), 72);
+        assert.equal(await page.locator('.winter-visit-dialog').getByRole('button', { name: 'Применить', exact: true }).count(), 0);
         await page.evaluate(() => window.fixtureTelegramBack());
         await page.locator('.winter-visit-dialog').waitFor({ state: 'hidden' });
+        visitCount = 25;
+        profile.availableFrames.push({ code: 'visit-aurora', title: 'VIP' });
+        await page.getByRole('button', { name: /Путь Пивника/ }).click();
+        const vipReward = page.locator('.winter-visit-dialog li').filter({ hasText: 'Соратник Пивника' });
+        await vipReward.getByRole('button', { name: 'Применить', exact: true }).click();
+        await vipReward.getByRole('button', { name: 'На аватаре' }).waitFor();
+        assert.equal(profile.profileFrame, 'visit-aurora');
+        await page.evaluate(() => window.fixtureTelegramBack());
+        await page.locator('.winter-visit-dialog').waitFor({ state: 'hidden' });
+        const gift = page.locator('.winter-game-entry');
+        const card = await gift.boundingBox();
+        const scene = await page.locator('.winter-scene').boundingBox();
+        assert(Math.abs(card.width - card.height) < 1 && card.x + card.width < scene.x + scene.width / 2);
+        assert(card.y >= scene.y && card.y - scene.y < 20);
+        assert(await gift.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
+        const cta = gift.locator('.winter-game-cta');
+        assert.match(await cta.innerText(), /ЖМИ\s*→/);
+        assert((await cta.boundingBox()).y > card.y + card.height * .65);
+        await cta.click();
+        const winterFrame = page.frameLocator('#labGameDialog iframe');
+        await winterFrame.locator('html.tg-fullscreen #poster:visible').waitFor();
+        await page.setViewportSize({ width: 844, height: 390 });
+        await winterFrame.locator('#start').click();
+        await winterFrame.locator('#field:visible').waitFor();
+        const canvas = await winterFrame.locator('#picture canvas').boundingBox();
+        assert(Math.abs(canvas.x) < 1 && Math.abs(canvas.width - 844) < 1);
+        assert(Math.abs(canvas.width / canvas.height - 16 / 9) < .01);
+        await page.evaluate(() => window.fixtureTelegramBack());
+        await page.locator('#labGameDialog iframe').waitFor({ state: 'detached' });
+        assert.equal(await page.evaluate(() => window.Telegram.WebApp.isFullscreen), false);
+        await page.setViewportSize({ width: 320, height: 568 });
+        await screen('client');
         await page.locator('.winter-lab-entry').click();
         await screen('spaceverse-lab');
         await page.evaluate(() => window.fixtureTelegramBack());
         await screen('client');
         assert.deepEqual(errors, [], 'winter Telegram: browser exceptions');
-        results.push({ name: 'telegram-winter-320', passed: true, checks: 'visits, Lab and Telegram Back' });
+        results.push({ name: 'telegram-winter-320', passed: true, checks: 'visits, winter game tile, Lab and Telegram Back' });
       }
       await context.close();
       activePage = null;

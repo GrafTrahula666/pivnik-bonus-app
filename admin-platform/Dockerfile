@@ -13,6 +13,12 @@ COPY scripts/spaceverse-runtime-container-entrypoint.mjs ./scripts/
 COPY pos ./pos
 # Synthetic Admin integration tests exercise the real native proxy handler.
 COPY routes ./routes
+# pivnik-visits.js imports this file when verifying the runtime release.
+COPY assets/pivnik-winter/visit-rewards.js ./assets/pivnik-winter/
+# winter-reward.js replays the chapter with the same simulation as the client.
+COPY minigames/pivnik-winter/bindings.mjs minigames/pivnik-winter/fight.mjs \
+     minigames/pivnik-winter/heroes.mjs minigames/pivnik-winter/mounts.mjs \
+     minigames/pivnik-winter/rules.mjs minigames/pivnik-winter/street.mjs ./minigames/pivnik-winter/
 # The cash report test builds the POS tables from the app's own migrations.
 COPY migrations ./migrations
 
