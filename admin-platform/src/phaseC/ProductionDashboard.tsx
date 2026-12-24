@@ -146,7 +146,7 @@ function ApplicationOperationsDashboard({venue,period,compare,onNavigate,spaceve
       <div className="app-operations-extra-heading"><h3>Клиенты и лояльность</h3><small>Дополнительные показатели · всегда видны</small></div>
       <dl className="app-operations-secondary-list">
         {secondaryRows.map(({label,metric,kind,change})=><div className="app-operations-secondary-row" key={label}>
-          <dt>{label}</dt>
+          <dt title={metric?.source||metric?.reason||''}>{label}</dt>
           <dd className={cn(!metric?.available&&'kpi-unavailable')}>{format(metric as Metric,kind)}</dd>
           <small className={cn(change!==null&&change<0&&'negative')}>{!metric?.available?(metric?.reason||'Данные пока не подтверждены'):
             change===null?'Без сравнения с прошлым периодом':
@@ -223,11 +223,16 @@ export function ProductionDashboard(props:{venue:ApiVenue;period:Period;compare:
   const [source,setSource]=useState<'all'|'app'|'operations'>('all')
   return <div className="page">
     <div className="segmented dashboard-sources" role="group" aria-label="Продажи">
-      <button className={source==='all'?'active':''} aria-pressed={source==='all'} onClick={()=>setSource('all')}>Все продажи кассы</button>
-      <button className={source==='app'?'active':''} aria-pressed={source==='app'} onClick={()=>setSource('app')}>Клиенты приложения</button>
+      <button className={source!=='operations'?'active':''} aria-pressed={source!=='operations'} onClick={()=>setSource('all')}>Продажи кассы</button>
       <button className={source==='operations'?'active':''} aria-pressed={source==='operations'} onClick={()=>setSource('operations')}>Операции приложения</button>
     </div>
     {source==='operations'?<ApplicationOperationsDashboard key={props.venue.id} {...props}/>:
-      <SalesDashboard key={props.venue.id+':'+props.period} venue={props.venue} days={days(props.period)} mode={source}/>}
+      <>
+        <div className="segmented dashboard-cash-subnav" role="group" aria-label="Аналитика кассовых покупок">
+          <button className={source==='all'?'active':''} aria-pressed={source==='all'} onClick={()=>setSource('all')}>Все продажи</button>
+          <button className={source==='app'?'active':''} aria-pressed={source==='app'} onClick={()=>setSource('app')}>Покупки клиентов PIVNIK</button>
+        </div>
+        <SalesDashboard key={props.venue.id+':'+props.period} venue={props.venue} days={days(props.period)} mode={source}/>
+      </>}
   </div>
 }
