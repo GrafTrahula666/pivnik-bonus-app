@@ -1,14 +1,14 @@
 import { Worker, workerData, parentPort } from 'node:worker_threads';
 import { issueRunTicket, readRunTicket } from './run-leaderboard.js';
 
-const CODE = 'pivnik-winter-2026-chapter-1';
-const owner = id => CODE + ':' + id;
+export const WINTER_CHAPTER_ONE_REWARD = 'pivnik-winter-2026-chapter-1';
+const owner = id => WINTER_CHAPTER_ONE_REWARD + ':' + id;
 const seedOf = ticket => Buffer.from(ticket.split('.')[2], 'base64url').readUInt32BE();
 const invalid = () => Object.assign(new Error('Прохождение не подтверждено.'), { statusCode: 422 });
 const busy = () => Object.assign(new Error('Повторите проверку чуть позже.'), { statusCode: 503 });
 
 export async function beginWinter(pool, secret, id) {
-  const prior = await pool.query('SELECT 1 FROM reward_grants WHERE code = $1 AND user_id = $2::bigint', [CODE, id]);
+  const prior = await pool.query('SELECT 1 FROM reward_grants WHERE code = $1 AND user_id = $2::bigint', [WINTER_CHAPTER_ONE_REWARD, id]);
   if (prior.rowCount) return { claimed: true };
   const ticket = issueRunTicket(secret, owner(id));
   return { ticket, seed: seedOf(ticket) };
@@ -55,7 +55,7 @@ export async function claimWinter(pool, secret, id, body, grantReward) {
     if (!active.rowCount) throw invalid();
     const wallet = await db.query('SELECT balance FROM wallets WHERE user_id=$1::bigint FOR UPDATE', [id]);
     if (!wallet.rowCount) throw new Error('Winter reward wallet missing');
-    const reward = await grantReward(db, id, CODE, 50, 'winter-game', 'Новогодний переполох · Победа над Снеговиком');
+    const reward = await grantReward(db, id, WINTER_CHAPTER_ONE_REWARD, 50, 'winter-game', 'Новогодний переполох · Победа над Снеговиком');
     await db.query('COMMIT');
     return { granted: reward.granted, amount: reward.amount, balance: reward.balanceAfter ?? Number(wallet.rows[0].balance) };
   } catch (error) {

@@ -40,6 +40,7 @@ import {
 } from './platform-core.js';
 import { resolvePersonalQrRecord } from './qr-resolver.js';
 import { beginWinter, claimWinter } from './winter-reward.js';
+import { getWinterStandings } from './winter-standings.js';
 import { issueRunTicket, readRunTicket, plausibleScore, normalizeRunChar, submitRunScore, runBoard } from './run-leaderboard.js';
 import {
   WHEEL_PRIZES,
@@ -3503,6 +3504,19 @@ export const server = http.createServer(async (req, res) => {
         return sendJson(res, 428, { error: 'Сначала примите правила программы.' });
       }
       return sendJson(res, 200, await getUnifiedMonthlyLeaderboard(user.id));
+    }
+
+    if (req.method === 'GET' && ['/api/visits/leaderboard', '/api/winter/winners'].includes(url.pathname)) {
+      const user = await requireGatewayUser(req);
+      if (!user.termsAccepted) return sendJson(res, 428, { error: 'Сначала примите правила программы.' });
+      const offset = Number(url.searchParams.get('offset') ?? 0);
+      if (!Number.isSafeInteger(offset) || offset < 0) {
+        return sendJson(res, 400, { error: 'Некорректная страница списка.' });
+      }
+      enforceRateLimit(`winter-standings:${user.id}`, 60, 60000);
+      return sendJson(res, 200, await getWinterStandings(pool, {
+        visits: url.pathname === '/api/visits/leaderboard', offset, viewerId: user.id, displayName: leaderboardName
+      }));
     }
 
     if (req.method === 'POST' && ['/api/winter/start', '/api/winter/claim'].includes(url.pathname)) {

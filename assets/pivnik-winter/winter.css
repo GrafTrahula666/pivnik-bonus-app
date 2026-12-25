@@ -1,3 +1,5 @@
+@import url('./standings.css?v=1');
+
 .pivnik-winter {
   --winter-night: #050710;
   --winter-surface: #101726;
@@ -594,6 +596,7 @@
 .winter-visit-rewards .earned .winter-visit-number { background: #a7e8d0; color: #09241b; }
 .winter-visit-rewards small { display: block; color: var(--winter-soft); }
 .winter-visit-dialog p { color: var(--winter-soft); }
+.winter-visit-board { margin-top: 16px; }
 .winter-visit-dialog .winter-visit-qr {
   width: 100%;
   background: var(--winter-ice);

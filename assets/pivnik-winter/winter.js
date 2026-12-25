@@ -1,4 +1,5 @@
 import { VISIT_REWARDS } from './visit-rewards.js?v=2';
+import { mountStandings } from './standings.js?v=1';
 
 const root = '/assets/pivnik-winter/';
 const byId = (id) => document.getElementById(id);
@@ -43,7 +44,7 @@ function loadStylesheet() {
   stylesheet ||= new Promise((resolve, reject) => {
     const style = document.createElement('link');
     style.rel = 'stylesheet';
-    style.href = root + 'winter.css?v=6';
+    style.href = root + 'winter.css?v=7';
     style.onload = resolve;
     style.onerror = reject;
     document.head.append(style);
@@ -64,7 +65,7 @@ async function demonstrationProgress(params) {
   }
 }
 
-export async function mountVisitProgress({ renderFrame, fetchProgress, onUpdated, onError, selectedFrame, applyFrame }) {
+export async function mountVisitProgress({ renderFrame, fetchProgress, fetchLeaderboard, onUpdated, onError, selectedFrame, applyFrame }) {
   await loadStylesheet();
   const shell = byId('appShell');
   const stage = shell.querySelector('.winter-home');
@@ -86,8 +87,22 @@ export async function mountVisitProgress({ renderFrame, fetchProgress, onUpdated
     </div>
     <ol class="winter-visit-rewards"></ol>
     <p>Первая подтверждённая покупка по вашему бонусному аккаунту за сутки считается визитом. Сутки считаются по Москве. Визиты копятся бессрочно.</p>
-    <div class="winter-visit-dock"></div>`;
+    <div class="winter-visit-dock"></div>
+    <section class="winter-board winter-visit-board" aria-labelledby="winterVisitBoardTitle" hidden>
+      <h2 id="winterVisitBoardTitle">Рейтинг по визитам</h2>
+    </section>`;
   shell.append(dialog);
+  const board = dialog.querySelector('.winter-visit-board');
+  board.hidden = Boolean(demo);
+  const refreshLeaderboard = mountStandings(board, {
+    fetchPage: fetchLeaderboard,
+    countLabel: 'Участников',
+    empty: 'Пока нет участников с подтверждёнными визитами.',
+    describeVisits(count) {
+      const reached = VISIT_REWARDS.findLast((reward) => count >= reward.visits);
+      return { level: reached ? 'Рубеж · ' + numberOfVisits(reached.visits) : 'Начало пути', count: numberOfVisits(count) };
+    }
+  });
   const summary = dialog.querySelector('.winter-visit-summary');
   const list = dialog.querySelector('.winter-visit-rewards');
   const rowViews = VISIT_REWARDS.map((reward) => {
@@ -234,6 +249,7 @@ export async function mountVisitProgress({ renderFrame, fetchProgress, onUpdated
       frame.innerHTML = renderFrame(frame.dataset.frame);
     }
     dialog.showModal();
+    if (!demo) void refreshLeaderboard();
     shell.classList.add('winter-paused');
     history.pushState({ ...history.state, pivnikWinterVisits: true }, '');
     historyEntry = true;
@@ -248,7 +264,7 @@ export async function mountVisitProgress({ renderFrame, fetchProgress, onUpdated
     animate(summary.querySelector('progress'), [
       { transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }
     ], { duration: 330, delay: 200, fill: 'backwards' });
-    dialog.querySelectorAll('li').forEach((row, index) => animate(row, [
+    list.querySelectorAll('li').forEach((row, index) => animate(row, [
       { opacity: 0, transform: 'translateY(12px)' },
       { opacity: 1, transform: 'none' }
     ], { duration: 260, delay: 185 + index * 42, fill: 'backwards', easing: 'ease-out' }));

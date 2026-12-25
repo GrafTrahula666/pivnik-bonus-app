@@ -120,6 +120,9 @@ try {
           let body = {};
           if (['/api/auth', '/api/bootstrap', '/api/me'].includes(url.pathname)) body = payload;
           if (url.pathname === '/api/me/visits') body = { visits: visitCount, markedToday: true, delivered: [] };
+          if (url.pathname === '/api/visits/leaderboard') {
+            body = { total: 2, nextOffset: null, entries: [{ rank: 1, name: 'Гость QA', visits: 12 }, { rank: 2, name: 'Вы', visits: 2 }] };
+          }
           if (url.pathname === '/api/me/qr') body = { shortCode: 'QA4242', image: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>' };
           let status = 200;
           if (url.pathname === '/api/achievements') body = { achievements: [earned, locked], profileAchievements: [earned] };
@@ -131,6 +134,11 @@ try {
           if (url.pathname === '/api/leaderboard/seasons') body = { seasons: [{ month: 'октябрь 2026 г.', leaders: [leader] }] };
           if (url.pathname === '/api/run/leaderboard') body = { leaders: [], me: null, total: 0 };
           if (url.pathname === '/api/winter/start') body = { ticket: 'fixture-winter-ticket', seed: 12071 };
+          if (url.pathname === '/api/winter/winners') {
+            body = url.searchParams.get('offset') === '1'
+              ? { total: 2, nextOffset: null, entries: [{ name: 'Скрытый гость' }] }
+              : { total: 2, nextOffset: 1, entries: [{ name: 'Победитель QA' }] };
+          }
           if (url.pathname === '/api/run/start') body = { ticket: 'fixture-run-ticket' };
           if (url.pathname === '/api/wheel/status') body = wheelStatus;
           if (url.pathname === '/api/wheel/history') body = { spins: [spin] };
@@ -370,6 +378,12 @@ try {
       if (width === 390) {
         await page.locator('#labWinterFight').click();
         const winter = page.frameLocator('#labGameDialog iframe');
+        const winners = winter.locator('#boss-winners');
+        await winners.getByText('Победитель QA', { exact: true }).waitFor();
+        await winners.getByRole('button', { name: 'Показать ещё' }).click();
+        await winners.getByText('Скрытый гость', { exact: true }).waitFor();
+        assert(await winter.locator('#poster').evaluate(el => el.scrollTop > 0));
+        assert(calls.some(c => c.path === '/api/winter/winners' && c.auth === 'Bearer fixture-session'));
         await winter.locator('#poster:visible [data-exit]').click();
         await page.locator('#labGameDialog iframe').waitFor({ state: 'detached' });
         await page.locator('#labChessLink').click();
@@ -496,6 +510,10 @@ try {
         await page.goto(`${origin}/?winter=1`);
         await page.getByRole('button', { name: /Путь Пивника.*2 из 3/ }).click();
         await page.getByText('Ещё 1 визит', { exact: true }).waitFor();
+        const visitBoard = page.locator('.winter-visit-board');
+        await visitBoard.getByText('Участников: 2', { exact: true }).waitFor();
+        const rankedGuest = visitBoard.getByRole('listitem').filter({ hasText: 'Гость QA' });
+        assert.match(await rankedGuest.innerText(), /Рубеж · 10 визитов[\s\S]*12 визитов/);
         await page.locator('.winter-frame-details summary').first().click();
         await waitFor('.winter-frame-preview .reward-frame-hat svg');
         await page.locator('.winter-frame-details summary').last().click();
