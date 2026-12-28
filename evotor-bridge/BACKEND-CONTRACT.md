@@ -37,6 +37,22 @@ leaves POS unconfigured. This behaviour needs validation on a test Evotor.
 
 # Receipt binding and closed documents
 
+The customer lookup has a 5-second budget. Only a timeout permits one more
+5-second read through the same authenticated and rate-limited
+`POST /api/device/pos/receipts/bind` transport, with exactly
+`{ operation: "resolve", payload, includeWallet: true }`. The read goes to the
+same QR resolver. Omitting receipt UUID also makes old servers reject the
+alternate read without creating a claim. A refused, invalid or rate-limited
+answer does not trigger a retry.
+
+The subsequent bind has an 8-second budget. Its optional `expectedClientId`
+must equal the independently resolved QR owner. The native bridge requires a
+matching response and the same open receipt before it persists the selection.
+An interrupted bind may have committed. Verify the same receipt and guest
+before proceeding. Never repeat payment or automatically resubmit a bind.
+Volume, operation status and quote reads in the window each have a 5-second wait budget.
+The times bound the bridge's network waits, excluding local SDK operations.
+
 `POST /api/device/pos/receipts/bind` accepts `{ receiptUuid, payload }` with a
 device key and records the verified guest against that exact receipt UUID.
 It refuses new claims while automatic POS accrual is disabled. The Android

@@ -11,11 +11,11 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.cert.X509Certificate;
 import javax.net.ssl.HttpsURLConnection;
-import org.json.JSONException;
 import org.json.JSONObject;
 import ru.pivnik.evotor.core.ResolveResult;
 import ru.pivnik.evotor.core.ProxyDiagnostic;
 import ru.pivnik.evotor.core.ConnectionCheck;
+import ru.pivnik.evotor.core.CustomerRequests;
 
 /**
  * Device-key calls: POST /api/device/pos/qr/resolve (who is this QR) and
@@ -26,18 +26,23 @@ import ru.pivnik.evotor.core.ConnectionCheck;
 final class PivnikApi {
     private static final int CONNECT_TIMEOUT_MS = 10_000;
     // Evotor allows 5 s to connect upstream and 10 s to wait for its answer.
-    // The client must leave time to receive that answer, including proxy errors.
+    // Keep the full proxy budget for diagnostics and monetary requests.
     private static final int READ_TIMEOUT_MS = 30_000;
+    private static final int LOOKUP_MS = 5_000;
+    private static final int BIND_MS = 8_000;
+    private static final String RECEIPT_PATH = "/api/device/pos/receipts/bind";
     private static final int MAX_RESPONSE_CHARS = 64 * 1024;
 
     private PivnikApi() {}
 
     static ResolveResult resolve(BridgeSettings settings, String payload) {
-        try {
-            return post(settings, "/api/device/pos/qr/resolve", new JSONObject().put("payload", payload).put("includeWallet", true));
-        } catch (JSONException error) {
-            return ResolveResult.unavailable();
-        }
+        // Same host, credential, QR resolver and rate limit. The second read carries no receipt.
+        return CustomerRequests.resolve(
+                () -> post(settings, "/api/device/pos/qr/resolve",
+                        new JSONObject().put("payload", payload).put("includeWallet", true), LOOKUP_MS),
+                () -> post(settings, RECEIPT_PATH, new JSONObject().put("operation", "resolve")
+                        .put("payload", payload).put("includeWallet", true), LOOKUP_MS),
+                LOOKUP_MS);
     }
 
     /**
@@ -185,13 +190,10 @@ final class PivnikApi {
         }
     }
 
-    static ResolveResult bind(BridgeSettings settings, String receiptUuid, String payload) {
-        try {
-            return post(settings, "/api/device/pos/receipts/bind",
-                    new JSONObject().put("receiptUuid", receiptUuid).put("payload", payload));
-        } catch (JSONException error) {
-            return ResolveResult.unavailable();
-        }
+    static ResolveResult bind(BridgeSettings settings, String receiptUuid, String payload, String expectedClientId) {
+        return CustomerRequests.request(() -> post(settings, RECEIPT_PATH,
+                new JSONObject().put("receiptUuid", receiptUuid).put("payload", payload)
+                        .put("expectedClientId", expectedClientId), BIND_MS), BIND_MS);
     }
 
     /** Same bounded HTTPS transport, with structured errors for the checkout activity. */
@@ -208,7 +210,7 @@ final class PivnikApi {
         try {
             // Existing installed proxy masks already allow this receipt route.
             // No wildcard, another server, or portal reconfiguration is needed.
-            URL url=new URL(settings.apiBaseUrl()+"/api/device/pos/receipts/bind");
+            URL url=new URL(settings.apiBaseUrl()+RECEIPT_PATH);
             body.put("operation",operation);
             if ("redemption".equals(operation)) body.put("checkoutProtocol",2);
             if (!"https".equalsIgnoreCase(url.getProtocol()) || !settings.isConfigured()) throw new IOException("Касса не подключена.");
@@ -240,7 +242,7 @@ final class PivnikApi {
         } finally { if (connection!=null) connection.disconnect(); }
     }
 
-    private static ResolveResult post(BridgeSettings settings, String path, JSONObject json) {
+    private static ResolveResult post(BridgeSettings settings, String path, JSONObject json, int timeoutMs) throws IOException {
         HttpURLConnection connection = null;
         try {
             URL url = new URL(settings.apiBaseUrl() + path);
@@ -248,8 +250,8 @@ final class PivnikApi {
             connection = (HttpURLConnection) url.openConnection();
             PivnikTls.apply(connection);
             connection.setRequestMethod("POST");
-            connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
-            connection.setReadTimeout(READ_TIMEOUT_MS);
+            connection.setConnectTimeout(timeoutMs);
+            connection.setReadTimeout(timeoutMs);
             connection.setUseCaches(false);
             connection.setInstanceFollowRedirects(false);
             connection.setRequestProperty("Accept", "application/json");
@@ -258,17 +260,23 @@ final class PivnikApi {
             byte[] body = json.toString().getBytes(StandardCharsets.UTF_8);
             connection.setDoOutput(true);
             connection.setFixedLengthStreamingMode(body.length);
+            checkCancelled();
             try (OutputStream out = connection.getOutputStream()) {
+                checkCancelled();
                 out.write(body);
             }
             int status = connection.getResponseCode();
-            InputStream stream = status >= 200 && status < 300 ? connection.getInputStream() : connection.getErrorStream();
-            return ResolveResult.fromHttp(status, read(stream));
-        } catch (IOException | RuntimeException error) {
-            return ResolveResult.unavailable();
+            // Don't wait on a slow error body after an explicit refusal or retry a 429.
+            if (status == 200) return ResolveResult.customerReply(status, read(connection.getInputStream()));
+            if (status == 405 || status == 502 || status == 504) return ResolveResult.proxyError();
+            return ResolveResult.fromHttp(status, null);
         } finally {
             if (connection != null) connection.disconnect();
         }
+    }
+
+    private static void checkCancelled() throws IOException {
+        if (Thread.currentThread().isInterrupted()) throw new IOException("Запрос отменён.");
     }
 
     private static String read(InputStream input) throws IOException {
@@ -278,6 +286,7 @@ final class PivnikApi {
             char[] buffer = new char[4096];
             int count;
             while ((count = reader.read(buffer)) != -1) {
+                checkCancelled();
                 if (result.length() + count > MAX_RESPONSE_CHARS) return null;
                 result.append(buffer, 0, count);
             }

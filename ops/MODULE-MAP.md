@@ -1854,6 +1854,27 @@ files and doing them interleaved would make each harder to review in
 isolation.
 
 
+### Evotor customer selection (2026-12-28, release candidate)
+
+- Both device HTTP mounts use `pos/http.js` and `pos/devices.js`. After device
+  authentication and the existing rate check, `receipts/bind` with
+  `operation: "resolve"` calls the same read-only resolver as `qr/resolve`.
+  This envelope rejects receipt, action and other extra fields. No claim,
+  checkout, reservation or wallet mutation occurs during either lookup.
+- Android `CustomerRequests` bounds waits on the serial checkout worker.
+  A timed-out lookup gets one alternate read on the same origin. A denied,
+  malformed or throttled response stops selection. No automatic bind retry.
+  `BindingPolicy` keeps the proposed guest on the live scan ticket until
+  Bridge checks the acknowledged client and open receipt again. A new APK
+  sends `expectedClientId` to guard the independent QR check in `claimReceipt`.
+  Lost replies leave the server result uncertain. Never repeat payment.
+- Preserve the installed route and credential format when packaging. The
+  Selectel and Railway candidates differ. Require device version, signer,
+  route, compatible versionCode and rollback verification before release.
+  Deploy compatible server support before an approved APK rollout.
+  See `test/evotor-customer-selection.test.js`, both HTTP boundary fixtures
+  and `CustomerRequestsTest`. Physical acceptance is still required.
+
 ### Evotor integration draft (2026-10-06)
 
 - Unified window (1.0.16/code20, approved 2026-10-18): the native

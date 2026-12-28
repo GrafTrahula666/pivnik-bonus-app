@@ -33,6 +33,11 @@ export async function claimReceipt(pool, device, body) {
   await requirePosBonusSchema(pool);
   const record = await resolvePersonalQrRecord(pool, body.payload);
   if (!record) throw posError(404, 'qr_not_found', 'QR не найден или отозван.');
+  // Only the live QR selects the client. A changed identity between lookup and
+  // bind must never silently claim a receipt for a different guest.
+  if (body.expectedClientId !== undefined && body.expectedClientId !== String(record.id)) {
+    throw posError(409, 'pos_client_changed', 'Клиент изменился. Проверьте QR ещё раз.');
+  }
   const db = await pool.connect();
   try {
     await db.query('BEGIN');

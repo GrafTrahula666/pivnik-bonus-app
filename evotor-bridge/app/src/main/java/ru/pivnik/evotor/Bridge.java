@@ -103,19 +103,23 @@ final class Bridge {
                 && !previous.userId.equals(result.client.userId) && new RedemptionJournal(app).get(scanned.getUuid()) != null) {
             return "В чеке уже есть списание. Сначала отмените его на экране оплаты, затем смените клиента.";
         }
-        BindingPolicy.Outcome outcome = policy.onCustomerResolved(
-                scanned.getUuid(), current == null ? null : current.getUuid(), result.client, System.currentTimeMillis(), scanTicket);
+        BindingPolicy.Outcome outcome = policy.prepareBind(scanTicket,
+                current == null ? null : current.getUuid(), result.client, System.currentTimeMillis());
         if (outcome == BindingPolicy.Outcome.BOUND || outcome == BindingPolicy.Outcome.REPLACED
                 || outcome == BindingPolicy.Outcome.ALREADY_BOUND) {
             // The server accrues only for receipts it was told about, so the bind must land.
-            ResolveResult bound = PivnikApi.bind(settings, scanned.getUuid(), payload);
+            ResolveResult bound = PivnikApi.bind(settings, scanned.getUuid(), payload, result.client.userId);
             settings.recordStatus("bind " + outcome + " " + bound.kind + " receipt " + scanned.getUuid());
-            if (bound.kind != ResolveResult.Kind.FOUND) {
+            if (bound.kind != ResolveResult.Kind.FOUND || !result.client.userId.equals(bound.client.userId)) {
                 policy.onReceiptFinished(scanned.getUuid());
+                if (bound.kind == ResolveResult.Kind.FOUND) {
+                    settings.recordStatus("bind client mismatch");
+                    return IndicatorText.bindFailed(ResolveResult.Kind.CONFLICT);
+                }
                 return IndicatorText.bindFailed(bound.kind);
             }
             Receipt.Header afterBind = ReceiptApi.getReceiptHeader(app, Receipt.Type.SELL);
-            if (afterBind == null || !scanned.getUuid().equals(afterBind.getUuid()) || !policy.isScanCurrent(scanTicket)) {
+            if (afterBind == null || !policy.confirmBind(scanTicket, afterBind.getUuid(), bound.client.userId)) {
                 policy.onReceiptFinished(scanned.getUuid());
                 return IndicatorText.forBinding(BindingPolicy.Outcome.RECEIPT_CHANGED, result.client, "");
             }

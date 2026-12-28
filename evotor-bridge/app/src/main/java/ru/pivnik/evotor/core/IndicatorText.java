@@ -27,16 +27,22 @@ public final class IndicatorText {
     public static String forFailure(ResolveResult.Kind kind) {
         switch (kind) {
             case NOT_FOUND:
-                return "PIVNIK: QR не найден — продажа без привязки";
+                return "PIVNIK: QR не найден. Проверьте код клиента.";
             case UNAUTHORIZED:
-                return "PIVNIK: касса не авторизована — продажа без привязки";
+                return "PIVNIK: касса не авторизована. Проверьте подключение.";
             case RATE_LIMITED:
                 return "PIVNIK: слишком часто — повторите позже";
+            case TIMEOUT:
+                return "PIVNIK: истекло время поиска клиента. Повторите сканирование.";
+            case PROXY_ERROR:
+                return "PIVNIK: ошибка шлюза Эвотора. Проверьте подключение кассы.";
+            case INVALID_RESPONSE:
+                return "PIVNIK: получен некорректный ответ при поиске клиента.";
             case CONFLICT:
-                return "PIVNIK: бонусы за этот чек уже начислены другому клиенту";
+                return "PIVNIK: данные изменились или чек принадлежит другому клиенту. Проверьте QR.";
             case UNAVAILABLE:
             default:
-                return "PIVNIK: нет связи — продажа без привязки";
+                return "PIVNIK: нет связи. Проверьте клиента в этом чеке.";
         }
     }
 
@@ -45,8 +51,9 @@ public final class IndicatorText {
     }
 
     public static String bindFailed(ResolveResult.Kind kind) {
-        if (kind == ResolveResult.Kind.CONFLICT) return forFailure(kind);
-        return "PIVNIK: бонусы за этот чек не начислятся — отсканируйте QR ещё раз";
+        if (kind == ResolveResult.Kind.CONFLICT || kind == ResolveResult.Kind.RATE_LIMITED
+                || kind == ResolveResult.Kind.PROXY_ERROR || kind == ResolveResult.Kind.UNAUTHORIZED) return forFailure(kind);
+        return "PIVNIK: привязка не подтверждена. Проверьте клиента ещё раз в этом чеке. Не повторяйте оплату.";
     }
 
     public static String notConfigured() {

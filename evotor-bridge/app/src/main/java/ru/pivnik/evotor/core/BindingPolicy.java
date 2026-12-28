@@ -31,6 +31,7 @@ public final class BindingPolicy {
     public static final class ScanTicket {
         private String receiptUuid;
         private boolean current = true;
+        private ReceiptBinding awaitingBind;
         private ScanTicket(String receiptUuid) { this.receiptUuid = receiptUuid; }
     }
 
@@ -58,6 +59,22 @@ public final class BindingPolicy {
 
     public synchronized void endScan(ScanTicket ticket) { scans.remove(ticket); }
 
+    /** A lookup is not a claim. Don't persist the candidate until the server confirms the same guest. */
+    public synchronized Outcome prepareBind(ScanTicket ticket, String currentReceiptUuid,
+                                             ResolvedClient client, long nowMillis) {
+        if (!isScanCurrent(ticket) || ticket.awaitingBind != null) return Outcome.RECEIPT_CHANGED;
+        return resolve(ticket.receiptUuid, currentReceiptUuid, client, nowMillis, ticket);
+    }
+
+    public synchronized boolean confirmBind(ScanTicket ticket, String currentReceiptUuid, String serverClientId) {
+        if (!isScanCurrent(ticket) || ticket.awaitingBind == null) return false;
+        ReceiptBinding candidate = ticket.awaitingBind;
+        ticket.awaitingBind = null;
+        if (!candidate.receiptUuid.equals(currentReceiptUuid) || !candidate.userId.equals(serverClientId)) return false;
+        store.saveBinding(candidate);
+        return true;
+    }
+
     public synchronized Outcome onCustomerResolved(String scannedReceiptUuid, String currentReceiptUuid,
                                                    ResolvedClient client, long nowMillis, ScanTicket ticket) {
         if (!isScanCurrent(ticket) || !scannedReceiptUuid.equals(ticket.receiptUuid)) return Outcome.RECEIPT_CHANGED;
@@ -72,37 +89,40 @@ public final class BindingPolicy {
      */
     public synchronized Outcome onCustomerResolved(String scannedReceiptUuid, String currentReceiptUuid,
                                                    ResolvedClient client, long nowMillis) {
+        return resolve(scannedReceiptUuid, currentReceiptUuid, client, nowMillis, null);
+    }
+
+    private Outcome resolve(String scannedReceiptUuid, String currentReceiptUuid,
+                            ResolvedClient client, long nowMillis, ScanTicket ticket) {
         if (scannedReceiptUuid == null || !scannedReceiptUuid.equals(currentReceiptUuid)) {
             return Outcome.RECEIPT_CHANGED;
         }
         ReceiptBinding existing = activeBinding(currentReceiptUuid, nowMillis);
         ReceiptBinding candidate = new ReceiptBinding(currentReceiptUuid, client.userId, client.displayName, nowMillis,
                 client.bonusBalance, client.unlimitedBonus);
-        if (existing == null) {
-            store.clearPendingReplacement();
-            store.saveBinding(candidate);
-            return Outcome.BOUND;
-        }
-        if (existing.userId.equals(client.userId)) {
-            store.clearPendingReplacement();
+        Outcome outcome = Outcome.BOUND;
+        if (existing != null && existing.userId.equals(client.userId)) {
             // Refresh display data without extending the identity's original lifetime.
-            store.saveBinding(new ReceiptBinding(currentReceiptUuid, client.userId, client.displayName,
-                    existing.boundAtMillis, client.bonusBalance, client.unlimitedBonus));
-            return Outcome.ALREADY_BOUND;
+            candidate = new ReceiptBinding(currentReceiptUuid, client.userId, client.displayName,
+                    existing.boundAtMillis, client.bonusBalance, client.unlimitedBonus);
+            outcome = Outcome.ALREADY_BOUND;
+        } else if (existing != null) {
+            ReceiptBinding pending = store.loadPendingReplacement();
+            if (pending == null || !pending.receiptUuid.equals(currentReceiptUuid)
+                    || !pending.userId.equals(client.userId) || nowMillis < pending.boundAtMillis
+                    || nowMillis - pending.boundAtMillis > REPLACE_CONFIRM_WINDOW_MS) {
+                store.savePendingReplacement(candidate);
+                return Outcome.REPLACE_NEEDS_CONFIRMATION;
+            }
+            outcome = Outcome.REPLACED;
         }
-        ReceiptBinding pending = store.loadPendingReplacement();
-        boolean confirmed = pending != null
-                && pending.receiptUuid.equals(currentReceiptUuid)
-                && pending.userId.equals(client.userId)
-                && nowMillis - pending.boundAtMillis >= 0
-                && nowMillis - pending.boundAtMillis <= REPLACE_CONFIRM_WINDOW_MS;
-        if (confirmed) {
-            store.clearPendingReplacement();
-            store.saveBinding(candidate);
-            return Outcome.REPLACED;
+        store.clearPendingReplacement();
+        if (ticket == null) store.saveBinding(candidate);
+        else {
+            if (outcome == Outcome.REPLACED) store.clearBinding();
+            ticket.awaitingBind = candidate;
         }
-        store.savePendingReplacement(candidate);
-        return Outcome.REPLACE_NEEDS_CONFIRMATION;
+        return outcome;
     }
 
     /** The customer bound to this receipt, or null. Never answers for another receipt. */

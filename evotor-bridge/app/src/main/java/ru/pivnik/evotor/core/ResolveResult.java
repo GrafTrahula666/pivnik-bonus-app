@@ -16,6 +16,9 @@ public final class ResolveResult {
         RATE_LIMITED,
         /** The receipt was already settled for another client (409). */
         CONFLICT,
+        TIMEOUT,
+        PROXY_ERROR,
+        INVALID_RESPONSE,
         /** No connection, timeout, 5xx or an unreadable answer. Sale continues without PIVNIK. */
         UNAVAILABLE
     }
@@ -30,6 +33,21 @@ public final class ResolveResult {
 
     public static ResolveResult unavailable() {
         return new ResolveResult(Kind.UNAVAILABLE, null);
+    }
+
+    public static ResolveResult timeout() {
+        return new ResolveResult(Kind.TIMEOUT, null);
+    }
+
+    public static ResolveResult proxyError() {
+        return new ResolveResult(Kind.PROXY_ERROR, null);
+    }
+
+    public static ResolveResult customerReply(int status, String body) {
+        if (status != 429 && !ProxyDiagnostic.hint(body).isEmpty()) return proxyError();
+        ResolveResult result = fromHttp(status, body);
+        if (status == 200 && result.kind != Kind.FOUND) return new ResolveResult(Kind.INVALID_RESPONSE, null);
+        return result;
     }
 
     /**

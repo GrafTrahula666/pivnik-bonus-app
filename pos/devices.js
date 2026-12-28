@@ -48,6 +48,14 @@ export function createPosDeviceService(pool, config, loyaltyPolicy) {
       return answer;
     },
     async bindFor(device, body) {
+      // Read-only lookup over the same authenticated and rate-limited POS transport.
+      // No receipt UUID: even an old server cannot turn this retry into a claim.
+      if (body?.operation === 'resolve') {
+        if (Object.keys(body).some(key => !['operation', 'payload', 'includeWallet'].includes(key))) {
+          throw posError(400, 'invalid_input', 'Поиск клиента не принимает параметры чека.');
+        }
+        return this.resolveFor(device, body);
+      }
       // Compatibility transport for already installed Evotor proxy URL masks.
       // The explicit discriminator never turns a normal QR bind into a spend.
       if (body?.operation === 'redemption') return this.redemptionFor(device, body);
