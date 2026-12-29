@@ -16,6 +16,9 @@ public final class ResolveResult {
         RATE_LIMITED,
         /** The receipt was already settled for another client (409). */
         CONFLICT,
+        TIMEOUT,
+        PROXY_ERROR,
+        INVALID_RESPONSE,
         /** No connection, timeout, 5xx or an unreadable answer. Sale continues without PIVNIK. */
         UNAVAILABLE
     }
@@ -32,11 +35,34 @@ public final class ResolveResult {
         return new ResolveResult(Kind.UNAVAILABLE, null);
     }
 
+    public static ResolveResult timeout() {
+        return new ResolveResult(Kind.TIMEOUT, null);
+    }
+
+    public static ResolveResult proxyError() {
+        return new ResolveResult(Kind.PROXY_ERROR, null);
+    }
+
+    public static ResolveResult customerReply(int status, String body) {
+        return customerReply(status, body, null);
+    }
+
+    public static ResolveResult customerReply(int status, String body, String expectedReceipt) {
+        if (status != 429 && !ProxyDiagnostic.hint(body).isEmpty()) return proxyError();
+        ResolveResult result = parse(status, body, expectedReceipt);
+        if (status == 200 && result.kind != Kind.FOUND) return new ResolveResult(Kind.INVALID_RESPONSE, null);
+        return result;
+    }
+
     /**
      * Interprets the device resolve/bind answer:
      * {@code {"qrToken","shortCode","client":{"id","firstName",...}}} on 200, {@code {"error"}} otherwise.
      */
     public static ResolveResult fromHttp(int status, String body) {
+        return parse(status, body, null);
+    }
+
+    private static ResolveResult parse(int status, String body, String expectedReceipt) {
         if (status == 404) return new ResolveResult(Kind.NOT_FOUND, null);
         if (status == 401 || status == 403 || status == 428) return new ResolveResult(Kind.UNAUTHORIZED, null);
         if (status == 429) return new ResolveResult(Kind.RATE_LIMITED, null);
@@ -44,6 +70,8 @@ public final class ResolveResult {
         if (status != 200 || body == null) return unavailable();
         try {
             JSONObject answer = new JSONObject(body);
+            if (answer.has("error") || answer.has("errors")) return unavailable();
+            if (expectedReceipt != null && !expectedReceipt.equals(answer.opt("receiptUuid"))) return unavailable();
             JSONObject client = answer.optJSONObject("client");
             if (client == null) return unavailable();
             String id = client.optString("id", "");

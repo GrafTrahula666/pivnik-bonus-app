@@ -92,6 +92,15 @@ public final class BonusWindowTest {
         assertNull(bridge.policy.bindingFor(B,System.currentTimeMillis()));
     }
 
+    @Test public void backgroundRecoveryCannotOverwriteTheLastCustomerLookup() {
+        BridgeSettings settings=new BridgeSettings(RuntimeEnvironment.getApplication());
+        settings.recordSelection("QR TIMEOUT (10000 мс)");
+        settings.recordStatus("Сохранённые списания проверены.");
+        String status=new BridgeSettings(RuntimeEnvironment.getApplication()).lastStatus();
+        assertTrue(status.contains("QR TIMEOUT (10000 мс)"));
+        assertTrue(status.contains("Сохранённые списания проверены."));
+    }
+
     @Test public void androidBackAlsoCompletesWithoutReceiptChanges() throws Exception {
         RedemptionActivity activity=open();
         activity.onBackPressed();

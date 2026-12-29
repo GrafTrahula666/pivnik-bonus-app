@@ -13,6 +13,7 @@ import ru.pivnik.evotor.core.ProvisionedKey;
 final class BridgeSettings {
     private static final String PREFS = "pivnik_evotor_bridge";
     private static final String KEY_LAST_STATUS = "last_status";
+    private static final String KEY_LAST_SELECTION = "last_customer_selection";
     /** Verified isolated Selectel ingress; the till key still authenticates at the main backend. */
     static final String DEFAULT_API_BASE = "https://139.100.238.159.nip.io/evotor";
     /** Exact previous AAD, used only to preserve an existing encrypted POS credential. */
@@ -64,7 +65,16 @@ final class BridgeSettings {
         prefs.edit().putString(KEY_LAST_STATUS, System.currentTimeMillis() + " " + status).apply();
     }
 
+    // A recovery batch or a later receipt close must not erase the scan failure.
+    void recordSelection(String result) {
+        String time = new java.text.SimpleDateFormat("dd.MM HH:mm:ss", java.util.Locale.ROOT).format(new java.util.Date());
+        prefs.edit().putString(KEY_LAST_SELECTION, time + " " + result).apply();
+    }
+
     String lastStatus() {
-        return prefs.getString(KEY_LAST_STATUS, "");
+        String selection = prefs.getString(KEY_LAST_SELECTION, "");
+        String status = prefs.getString(KEY_LAST_STATUS, "");
+        if (selection.isEmpty()) return status;
+        return "Выбор клиента " + selection + (status.isEmpty() ? "" : "\nДругие события: " + status);
     }
 }
