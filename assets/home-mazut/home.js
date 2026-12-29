@@ -7,7 +7,7 @@ const winterEnabled = pivnikHomeParams.get('winter') === '1'
     && winterDate >= Date.parse('2026-12-14T00:00:00+03:00')
     && winterDate < Date.parse('2027-01-15T00:00:00+03:00'));
 if (pivnikHomeParams.get('mazut') !== '0') {
-  const homeReady = winterEnabled && window.__PIVNIK_PLATFORM__ !== 'vk'
+  const homeReady = winterEnabled
     ? import('/assets/pivnik-winter/winter.js?v=9').then(({ mountWinter }) => mountWinter())
     : enableMazutHome();
   window.__PIVNIK_HOME_READY__ = homeReady;

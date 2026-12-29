@@ -2900,7 +2900,7 @@ function renderCoreProfile() {
 let visitProgressMount;
 let refreshVisitProgress;
 function startVisitProgress() {
-  if (IS_VK || visitProgressMount || !state.profile?.termsAccepted) return;
+  if (visitProgressMount || !state.profile?.termsAccepted) return;
   visitProgressMount = Promise.resolve(window.__PIVNIK_HOME_READY__)
     .catch(() => {})
     .then(() => import('/assets/pivnik-winter/winter.js?v=9'))
@@ -2934,7 +2934,7 @@ function applyProfilePayload(data) {
     catch (error) { console.warn('Design update skipped:', error); }
   }
   renderCoreProfile();
-  if (!IS_VK) startVisitProgress();
+  startVisitProgress();
 }
 
 async function loadSecondaryData() {
