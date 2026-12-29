@@ -1,14 +1,29 @@
+import { finalSections, finalFinish, finalPhases, revealed, inCutscene } from './finale.mjs';
+import { guestIds, albumRect } from './final-streets.mjs';
+import { shrimpHistory } from './shrimp-pub.mjs';
+import { finalBookmarks } from './final-save.mjs';
 import { FramePacer, Motion, tickMs } from './motion.mjs';
 import { winterReward } from './reward.mjs';
-import { startStreet, sections, finishX } from './street.mjs';
-import { createFight, step } from './fight.mjs';
+import { sections, finishX } from './street.mjs';
+import { createFight, canChain } from './fight.mjs';
+import {
+  createChapter,
+  step,
+  roofSections,
+  frostPhases,
+  roofFinish,
+  storyLine,
+} from './rooftops.mjs';
 import { RULES as R } from './rules.mjs';
-import { Controls } from './input.mjs';
+import { Controls } from './input.mjs?v=2';
 import { Sound } from './sound.mjs';
+import { TreeMovies } from './tree-movies.mjs';
 import { makeScene } from './scene.mjs';
 import { heroes, heroFor } from './heroes.mjs';
 import { mountStandings } from '/assets/pivnik-winter/standings.js?v=1';
 
+const bookmarks = finalBookmarks();
+let durable = true;
 const $ = (s) => document.querySelector(s),
   life = new AbortController(),
   listen = (el, type, fn) => el.addEventListener(type, fn, { signal: life.signal });
@@ -49,16 +64,22 @@ const refreshWinners = mountStandings(winners, {
       };
       parent.postMessage({ channel, v, type: 'winners', offset }, location.origin, [port2]);
     });
-  }
+  },
 });
 const sound = new Sound();
+const movies = new TreeMovies($('#tree-movie'));
+const watched = new Set();
 const reward = winterReward(tell);
-let selectedHero = 1;
+const pub = shrimpHistory();
+const vitalik = 8;
+const heroLock = $('#hero-lock-note');
+let selectedHero = 1, preferredHero = 1;
 try {
   const savedHero = Number(localStorage.getItem('winter-hero-v1'));
-  if (heroes[savedHero]) selectedHero = savedHero;
+  if (heroes[savedHero]) preferredHero = savedHero;
 } catch {}
-function selectHero(id) {
+function selectHero(id, remember = false) {
+  if (app.chapter === 3 && id === vitalik) return;
   selectedHero = id;
   const h = heroFor(id);
   for (const button of document.querySelectorAll('[data-hero]')) {
@@ -79,10 +100,14 @@ function selectHero(id) {
     );
   $('#actor-name').textContent = h.name;
   $('#weapon').textContent = h.action;
-  $('#special').textContent = '✦ ' + h.special;
-  try {
-    localStorage.setItem('winter-hero-v1', String(id));
-  } catch {}
+  $('#special').textContent = '✦ ' + h.special + ' · 2× Разлом';
+  // A chapter III pick (including the automatic substitute) is local to this chapter.
+  if (remember && app.chapter !== 3) {
+    preferredHero = id;
+    try {
+      localStorage.setItem('winter-hero-v1', String(id));
+    } catch {}
+  }
 }
 for (let id = 1; id < heroes.length; id++) {
   const button = document.createElement('button');
@@ -94,9 +119,8 @@ for (let id = 1; id < heroes.length; id++) {
   button.title = heroes[id].name;
   button.append(image);
   $('#roster').append(button);
-  listen(button, 'click', () => selectHero(id));
+  listen(button, 'click', () => selectHero(id, true));
 }
-selectHero(selectedHero);
 const app = {
   settings,
   fight: createFight(),
@@ -109,13 +133,23 @@ const app = {
   remaining: 0,
   acc: 0,
   endTime: 0,
-  seen: [0, 0],
+  chapter: 1,
+  pubWasBurned: false,
+  seen: [
+    0,
+    0,
+    0,
+    0,
+    Math.max(0, bookmarks.read('normal')),
+    Math.max(0, bookmarks.read('hardcore')),
+  ],
   simple: false,
   slow: 0,
   ready,
   failed,
   advance,
 };
+selectHero(preferredHero);
 let gateTimer = 0,
   loaded = false,
   disposed = false,
@@ -126,9 +160,13 @@ let gateTimer = 0,
   checkpoint = null;
 function screen(view) {
   app.view = view;
+  $('#tree-movie').hidden = view !== 'movie';
+  if (['poster', 'gate', 'result'].includes(view)) movies.clear();
+  $('#guests').hidden = true;
   $('#rotate').hidden = !rotate || view === 'poster' || view === 'gate';
   for (const id of ['poster', 'intermission', 'result', 'gate']) $('#' + id).hidden = id !== view;
   $('#field').hidden = !['fight', 'countdown', 'ending'].includes(view);
+  $('#fire').hidden = app.fight.mode !== 'hardcore';
   if (!['countdown', 'fight'].includes(view)) $('#cancel').hidden = true;
 }
 function failed(reason) {
@@ -205,6 +243,7 @@ function boot() {
     const pacer = new FramePacer();
     class WinterGame extends Phaser.Game {
       step(time, dt) {
+        if (app.view === 'movie' && !this.pendingDestroy) return;
         const rate = settings.fps === 'auto' ? 0 : Number(settings.fps);
         const elapsed = pacer.advance(time, dt, app.view === 'fight' ? rate : 30);
         if (elapsed !== null || this.pendingDestroy) super.step(time, elapsed ?? dt);
@@ -244,11 +283,14 @@ listen(window, 'message', (e) => {
     root.classList.toggle('tg-fullscreen', m.fullscreen === true);
     for (const [i, side] of ['top', 'right', 'bottom', 'left'].entries()) {
       const px = Number(m.insets[i]);
-      if (Number.isFinite(px)) root.style.setProperty('--host-' + side, Math.min(120, Math.max(0, px)) + 'px');
+      if (Number.isFinite(px))
+        root.style.setProperty('--host-' + side, Math.min(120, Math.max(0, px)) + 'px');
     }
     return;
   }
   reward.message(m);
+  // Existing chapter I winners already passed the pub on an earlier run.
+  if (m.type === 'enroll-reply' && !m.error && m.claimed === true) pub.remember();
   if (m.type === 'init') {
     winners.hidden = m.winners !== true;
     if (!winners.hidden) void refreshWinners();
@@ -268,12 +310,68 @@ function apply() {
     else el.value = settings[k];
   }
   tell('swipes', {
-    active: settings.swipes && ['fight', 'countdown'].includes(app.view) && !rotate,
+    active: settings.swipes && ['fight', 'countdown', 'movie'].includes(app.view) && !rotate,
   });
   if (settings.fps !== 'auto') app.simple = false;
 }
+function selectChapter(chapter) {
+  app.chapter = chapter;
+  const locked = chapter === 3;
+  const portrait = $('#roster [data-hero="' + vitalik + '"]');
+  portrait.disabled = locked;
+  portrait.title = locked ? heroLock.textContent : heroFor(vitalik).name;
+  portrait.setAttribute('aria-label', portrait.title);
+  heroLock.hidden = !locked;
+  if (locked && selectedHero === vitalik) selectHero(1);
+  if (!locked && selectedHero !== preferredHero) selectHero(preferredHero);
+  for (const btn of document.querySelectorAll('[data-chapter]'))
+    btn.setAttribute('aria-pressed', String(Number(btn.dataset.chapter) === chapter));
+  $('#prize-hint').hidden = chapter !== 1;
+  const startButton = $('#start');
+  if (chapter !== 1 && startButton.title) {
+    startButton.dataset.prizeTitle = startButton.title;
+    startButton.removeAttribute('title');
+  } else if (chapter === 1 && startButton.dataset.prizeTitle) {
+    startButton.title = startButton.dataset.prizeTitle;
+    delete startButton.dataset.prizeTitle;
+  }
+  $('#route-title').textContent =
+    chapter === 3 ? 'К площади →' : chapter === 2 ? 'За кегой →' : 'В путь';
+  updateArena();
+}
+function updateArena() {
+  const final = app.chapter === 3;
+  const locked = final && bookmarks.read(app.mode) < 0;
+  $('#arena').disabled = locked;
+  $('#arena').textContent = !final
+    ? 'Тренировка с боссом'
+    : locked
+      ? 'Дойди до Ёлки для сохранения'
+      : 'К Ёлке · с сохранения →';
+  $('#mode-help').textContent = final
+    ? 'Финал · Стик ↑↓ меняет ярус'
+    : app.mode === 'normal'
+      ? 'Автоогонь · Стик ↑↓ меняет ярус'
+      : 'Прицел или тап по цели · ↑↓ ярус';
+}
+function seenSlot() {
+  return (app.chapter - 1) * 2 + Number(app.mode === 'hardcore');
+}
+function track(phase) {
+  if (app.chapter === 3) return phase === -1 ? 'chase' : phase >= 2 ? 'flying-hat' : 'moroz';
+  if (app.chapter === 2) return phase === -1 ? 'chase' : 'moroz';
+  return phase === -1 ? 'street' : phase === 2 ? 'flying-hat' : 'courtyard';
+}
 async function start(phase = -1, retry = false) {
   if (!app.scene || $('#start').disabled) return;
+  // All entry points share this check, including direct practice and retries.
+  if (app.chapter === 3 && selectedHero === vitalik) selectHero(1);
+  if (
+    app.chapter === 3 &&
+    phase >= 0 &&
+    (bookmarks.read(app.mode) < 0 || phase > app.seen[seenSlot()])
+  )
+    return;
   if (rotate) {
     pendingPhase = phase;
     $('#rotate').hidden = false;
@@ -283,11 +381,15 @@ async function start(phase = -1, retry = false) {
   }
   if (!retry || phase !== 0) checkpoint = null;
   selectedPhase = phase;
+  movies.clear();
+  app.firAwake = false;
+  if (phase === -1) watched.clear();
   app.controls.reset();
   sound.unlock();
   // Start playback on the actual gesture while the selected artwork loads.
-  sound.music(phase === -1 ? 'street' : phase === 2 ? 'flying-hat' : 'courtyard', true);
-  if (phase === -1) {
+  sound.music(track(phase), true);
+  const preview = app.chapter !== 1;
+  if (phase === -1 && !preview) {
     $('#start').disabled = true;
     screen('gate');
     $('#gate-info').textContent = 'Готовим забег…';
@@ -301,10 +403,10 @@ async function start(phase = -1, retry = false) {
       return;
     }
   }
-  if (!app.scene.hasActor(selectedHero) || (phase === -1 && !app.scene.hasRoute())) {
+  if (!app.scene.hasActor(selectedHero) || !app.scene.hasLevel(app.chapter, phase === -1)) {
     screen('gate');
     $('#gate-info').textContent = 'На арену выходит ' + heroFor(selectedHero).name;
-    await app.scene.loadActor(selectedHero, phase === -1);
+    await app.scene.loadActor(selectedHero, phase === -1, app.chapter);
     if (disposed || app.error) return;
     if (rotate || document.hidden) {
       screen('poster');
@@ -314,9 +416,17 @@ async function start(phase = -1, retry = false) {
   }
   app.slow = 0;
   app.simple = false;
-  const seed = reward.start(phase, !!checkpoint, selectedHero, app.mode);
-  app.fight = createFight(app.mode, seed ?? Math.floor(Math.random() * 4294967295), phase, selectedHero);
-  if (phase === -1) startStreet(app.fight);
+  const seed = preview ? undefined : reward.start(phase, !!checkpoint, selectedHero, app.mode);
+  $('#result').classList.toggle('chapter-two', preview);
+  app.fight = createChapter(
+    app.mode,
+    seed ?? Math.floor(Math.random() * 4294967295),
+    phase,
+    selectedHero,
+    app.chapter
+  );
+  // A snapshot keeps the first ignition visible after saving it.
+  app.pubWasBurned = app.chapter === 1 && phase === -1 && pub.read();
   app.motion = new Motion(app.fight);
   $('.vital span').textContent = heroFor(selectedHero).name;
   app.acc = 0;
@@ -326,8 +436,55 @@ async function start(phase = -1, retry = false) {
   apply();
   hud();
 }
+function playTreeMovie() {
+  app.controls.reset();
+  app.acc = 0;
+  screen('movie');
+  movies.play(settings.music, () => sound.player?.pause());
+}
+function afterStrike() {
+  // The cut already happened on film. Keep the last beat before combat.
+  const s = app.fight;
+  s.intro = 32;
+  const slot = seenSlot();
+  if (app.seen[slot] < s.phase) {
+    app.seen[slot] = s.phase;
+    durable = bookmarks.record(s);
+  }
+}
+function showTreeMovie(phase) {
+  if (phase > 2) return false;
+  if (watched.has(phase)) {
+    if (phase === 2) afterStrike();
+    return false;
+  }
+  function resume(shown) {
+    if (phase === 0) app.firAwake = shown;
+    if (shown) {
+      watched.add(phase);
+      if (phase === 2) afterStrike();
+    }
+    app.motion.capture();
+    app.acc = 0;
+    screen('fight');
+    sound.music(track(phase));
+    hud();
+  }
+  // The storm and the strike are a single skippable sequence. Leave the 2D
+  // fallback intact when decoding fails before the impact.
+  function finish(shown, ended) {
+    if (phase === 2 && ended) {
+      if (movies.begin(3, resume)) playTreeMovie();
+      else resume(false);
+    } else resume(shown);
+  }
+  if (!movies.begin(phase, finish)) return false;
+  playTreeMovie();
+  return true;
+}
 function pause() {
-  if (!['fight', 'countdown', 'ending'].includes(app.view)) return;
+  if (!['fight', 'countdown', 'ending', 'movie'].includes(app.view)) return;
+  if (app.view === 'movie') movies.pause();
   app.controls?.reset();
   app.acc = 0;
   sound.pause();
@@ -335,11 +492,20 @@ function pause() {
     finish();
     return;
   }
+  $('#show-guests').hidden = app.chapter !== 3 || !app.scene.registered.has('final-album');
+  $('#pause-area').textContent = $('#place').textContent;
   screen('intermission');
   apply();
 }
 function resume() {
   if (rotate || app.view !== 'intermission') return;
+  if (movies.finish) {
+    sound.unlock();
+    sound.music(track(app.fight.phase));
+    playTreeMovie();
+    apply();
+    return;
+  }
   app.controls.reset();
   app.motion.capture();
   app.remaining = 1300;
@@ -357,65 +523,135 @@ function finish() {
   apply();
   $('#result .eyebrow').textContent =
     heroFor(s.player.id).name + ' · ' + (s.mode === 'normal' ? 'Обычный' : 'Хардкор');
-  $('#sequel').hidden = !win;
-  $('#outcome').textContent = win
-    ? checkpoint
-      ? 'Глава I пройдена!'
-      : 'Снеговик повержен!'
-    : 'Поражение';
-  $('#retry').textContent = win && checkpoint ? 'Пройти заново →' : 'Ещё раз →';
+  const second = s.chapter === 2;
+  const final = s.chapter === 3;
+  $('#sequel').hidden = !final || win;
+  $('#sequel').textContent = s.road
+    ? 'Дойди до Ёлки, чтобы открыть сохранение'
+    : durable
+      ? 'Сохранено на устройстве · можно вернуться к Ёлке'
+      : 'К Ёлке можно вернуться до закрытия игры';
+  $('#continue-story').hidden = !win || final || !checkpoint;
+  const switchNote = $('#continue-hero-note');
+  switchNote.hidden = $('#continue-story').hidden || !second || s.player.id !== vitalik;
+  if (!switchNote.hidden) switchNote.textContent = heroLock.textContent + '. Выйдет Кирилл.';
+  $('#continue-story').textContent = second ? 'Глава III · К площади →' : 'Глава II · За кегой →';
+  $('#outcome').textContent =
+    win && final
+      ? selectedPhase > 0
+        ? 'Тренировка пройдена!'
+        : 'Борис повержен!'
+      : win
+        ? second
+          ? checkpoint
+            ? 'Глава II пройдена!'
+            : 'Дед Мороз повержен!'
+          : checkpoint
+            ? 'Глава I пройдена!'
+            : 'Снеговик повержен!'
+        : 'Поражение';
+  $('#retry').textContent =
+    win && checkpoint ? 'Пройти заново →' : final && selectedPhase === 0 ? 'К Ёлке →' : 'Ещё раз →';
   $('#result-text').textContent =
-    (win ? 'Двор снова ваш. ' : 'Последний удар — ' + s.lastHit + '. ') +
+    (win && final
+      ? selectedPhase > 0
+        ? 'Тренировка · '
+        : 'Праздник спасён! '
+      : win
+        ? second
+          ? 'Крыши снова ваши. '
+          : 'Двор снова ваш. '
+        : 'Последний удар — ' + s.lastHit + '. ') +
     (s.road
-      ? sections[s.road.zone] + ' · ' + s.stats.kills + ' KO · '
-      : 'Фаза ' + (s.phase + 1) + ' из 3 · ') +
+      ? (final ? finalSections : second ? roofSections : sections)[s.road.zone] +
+        ' · ' +
+        s.stats.kills +
+        ' KO · '
+      : 'Фаза ' + (s.phase + 1) + ' из ' + (s.phaseHealth || R.phaseHealth).length + ' · ') +
     Math.floor(s.tick / 3600) +
     ':' +
     String(Math.floor(s.tick / 60) % 60).padStart(2, '0') +
     '.';
   if (win && checkpoint) {
-    reward.win();
+    if (app.chapter === 1) reward.win();
     const total = s.tick + (s.stats.roadTicks ? 0 : checkpoint.ticks);
     $('#result-text').textContent =
-      'Снеговик повержен · ' +
+      (final
+        ? 'Праздник спасён · '
+        : second
+          ? 'Кегу вернули! Теперь к ёлке · '
+          : 'Снеговик повержен · ') +
       checkpoint.kills +
       ' KO · ' +
       Math.floor(total / 3600) +
       ':' +
       String(Math.floor(total / 60) % 60).padStart(2, '0');
   }
-  const seen = app.seen[app.mode === 'hardcore' ? 1 : 0];
+  const seen = app.seen[seenSlot()];
   $('#training').hidden = !seen;
   const phases = $('#training-phase');
   phases.replaceChildren();
   for (let i = 0; i <= seen; i++)
-    phases.add(new Option('Фаза ' + (i + 1) + ' · ' + R.phases[i].name, String(i)));
+    phases.add(
+      new Option(
+        'Фаза ' +
+          (i + 1) +
+          ' · ' +
+          (final ? finalPhases[i] : second ? frostPhases[i] : R.phases[i].name),
+        String(i)
+      )
+    );
   phases.value = String(seen);
   if (win && sound.active) sound.music('curtain-call');
 }
 function hud() {
   const s = app.fight,
     p = s.player;
+  const second = s.chapter === 2,
+    final = s.chapter === 3,
+    names = final ? finalSections : second ? roofSections : sections;
   let hint = '';
   if (app.view === 'countdown') hint = String(Math.max(1, Math.ceil(app.remaining / 440)));
   else if (s.road) {
     if (s.road.ready && s.mode === 'hardcore') hint = 'Выстрели в верхний балкон!';
     else if (s.tick < 145) hint = 'Стик ↑ на ярус · ↓ вниз';
-    else if (s.tick < 245 && s.mode === 'hardcore') hint = 'Тап по цели · выстрел';
+    else if (s.tick < 245 && s.mode === 'hardcore')
+      hint = 'Веди прицел и отпусти · или тап по цели';
     else if (s.road.chain >= 3 && s.road.chainTicks > 70) hint = 'Серия ×' + s.road.chain;
+  } else if (s.intro && final) {
+    if (!s.phase)
+      hint =
+        s.intro > 60
+          ? durable
+            ? 'Сохранено · К Ёлке можно вернуться'
+            : 'Сохранено до закрытия игры'
+          : 'Победи последнего босса!';
+    else if (s.phase === 1 || !s.coup) hint = finalPhases[s.phase];
   } else if (s.intro)
     hint =
       s.phase === 0
         ? s.tick < 60
-          ? 'Безумный снеговик'
+          ? second
+            ? 'Дед Мороз'
+            : 'Безумный снеговик'
           : s.mode === 'hardcore'
-            ? 'Коснитесь поля и отпустите для выстрела'
+            ? 'Веди прицел и отпусти · или тап по цели'
             : 'Стик — движение · ↑ — прыжок'
-        : 'Фаза ' + (s.phase + 1) + ' · ' + R.phases[s.phase].name;
+        : 'Фаза ' +
+          (s.phase + 1) +
+          ' · ' +
+          (second ? frostPhases[s.phase] : R.phases[s.phase].name);
   const cancel = app.controls?.preview?.role === 'aim',
     charge = Math.floor(p.energy);
-  const progress = s.road ? Math.floor((100 * s.road.dist) / finishX) : null;
+  const chain = canChain(s);
+  const story = app.view === 'fight' && (!hint || hint.startsWith('Серия')) ? storyLine(s) : '';
+  if (story) hint = '';
+  const progress = s.road
+    ? Math.floor((100 * s.road.dist) / (final ? finalFinish : second ? roofFinish : finishX))
+    : null;
+  const cinematic = inCutscene(s);
   const key = [
+    cinematic,
     p.hp,
     progress,
     s.road?.zone,
@@ -425,22 +661,44 @@ function hud() {
     hint,
     cancel,
     !!p.dashCd,
+    chain,
+    story,
   ].join('|');
   if (hudKey === key) return;
   hudKey = key;
-  $('#field').classList.toggle('at-balcony', s.road?.zone === sections.length - 1);
+  $('#field').classList.toggle('cinematic', !!cinematic);
+  $('#field').classList.toggle(
+    'at-balcony',
+    !second && !final && s.road?.zone === sections.length - 1
+  );
   $('#health').textContent =
     '♥'.repeat(Math.max(0, p.hp)) +
     '♡'.repeat(Math.max(0, (s.mode === 'hardcore' ? 3 : 5) - p.hp));
-  $('#place').textContent = s.road ? sections[s.road.zone] : 'Безумный снеговик';
+  $('#place').textContent = s.road
+    ? names[s.road.zone]
+    : final
+      ? revealed(s)
+        ? finalPhases[s.phase]
+        : 'Ёлка Апокалипсиса'
+      : second
+        ? 'Дед Мороз'
+        : 'Безумный снеговик';
   $('#roman').textContent = s.road
-    ? s.road.zone + 1 + '/' + sections.length
-    : ['I', 'II', 'III'][s.phase];
+    ? s.road.zone + 1 + '/' + names.length
+    : ['I', 'II', 'III', 'IV', 'V'][s.phase];
   $('#boss-hp').style.transform =
-    'scaleX(' + (s.road ? progress / 100 : Math.max(0, s.hp / R.phaseHealth[s.phase])) + ')';
-  $('#super').style.setProperty('--charge', charge + '%');
+    'scaleX(' +
+    (s.road ? progress / 100 : Math.max(0, s.hp / (s.phaseHealth || R.phaseHealth)[s.phase])) +
+    ')';
+  $('#super').style.setProperty('--charge', String(charge));
   $('#super').classList.toggle('ready', charge >= 100);
-  $('#super').setAttribute('aria-label', heroFor(p.id).special + ' · ' + charge + '%');
+  $('#super').classList.toggle('chain', chain);
+  $('#super').setAttribute(
+    'aria-label',
+    chain ? 'Полярный разлом' : heroFor(p.id).special + ' · ' + charge + '%'
+  );
+  $('#story').hidden = !story;
+  $('#story').textContent = story;
   $('#callout').classList.toggle('combo', hint.startsWith('Серия'));
   $('#callout').hidden = !hint;
   $('#callout').textContent = hint;
@@ -454,7 +712,7 @@ function advance(dt) {
     if (app.remaining <= 0) {
       screen('fight');
       app.acc = 0;
-      sound.music(app.fight.road ? 'street' : app.fight.phase === 2 ? 'flying-hat' : 'courtyard');
+      sound.music(track(app.fight.road ? -1 : app.fight.phase));
     }
     hud();
     return;
@@ -472,20 +730,42 @@ function advance(dt) {
   app.acc += Math.min(110, dt);
   while (app.acc + 1e-6 >= tickMs && app.fight.status === 'fight') {
     if (app.acc + 1e-6 < tickMs * 2) app.motion.capture();
-    step(app.fight, reward.tick(app.controls.sample()));
+    const input = app.controls.sample();
+    step(app.fight, app.chapter === 1 ? reward.tick(input) : input);
+    if (app.chapter === 3) sound.updateCar(app.fight);
     app.acc -= tickMs;
     const s = app.fight,
-      slot = app.mode === 'hardcore' ? 1 : 0;
+      slot = seenSlot();
+    const ignition = app.chapter === 1 && s.road?.fire === 1;
+    if (s.coup && (s.intro === s.coupTicks || s.intro === 1)) app.controls.reset();
+    if (ignition) pub.remember();
+    if (s.chapter === 3) {
+      if (s.road?.zone === finalSections.length - 1) movies.prepare(0);
+      else if (!s.road && s.phase < 2 && s.intro === 1 && !watched.has(s.phase + 1))
+        movies.prepare(s.phase + 1);
+    }
     if (!s.road && s.stats.roadTicks && selectedPhase === -1) {
       selectedPhase = 0;
       checkpoint = { ticks: s.stats.roadTicks, kills: s.stats.kills };
-      reward.reachedBoss();
+      if (app.chapter === 1) reward.reachedBoss();
+      if (s.chapter === 3) {
+        durable = bookmarks.record(s);
+        updateArena();
+      }
     }
-    app.seen[slot] = Math.max(app.seen[slot], s.phase);
+    if (s.phase > app.seen[slot] && (s.chapter !== 3 || s.phase < 2 || revealed(s))) {
+      app.seen[slot] = s.phase;
+      if (s.chapter === 3) durable = bookmarks.record(s);
+    }
+    // Commit the bookmark first. No sim ticks, input or damage during a movie.
+    if (s.chapter === 3 && !s.road && s.events.includes('phase') && showTreeMovie(s.phase)) {
+      hud();
+      return;
+    }
     for (const e of s.events) {
+      if (ignition && app.pubWasBurned && e === 'blast') continue;
       sound.play(e);
-      if (e === 'phase' && !s.road && s.stats.roadTicks === s.tick) sound.music('courtyard');
-      if (e === 'phase' && s.phase === 2) sound.music('flying-hat');
+      if (e === 'phase') sound.music(track(s.phase));
     }
   }
   if (app.fight.status !== 'fight') {
@@ -513,6 +793,7 @@ function dispose() {
   clearTimeout(gateTimer);
   app.controls?.reset();
   tell('swipes', { active: false });
+  movies.clear();
   life.abort();
   sound.destroy();
   app.game?.destroy(true);
@@ -522,10 +803,7 @@ for (const button of document.querySelectorAll('[data-mode]'))
     app.mode = button.dataset.mode;
     for (const other of document.querySelectorAll('[data-mode]'))
       other.setAttribute('aria-pressed', String(other === button));
-    $('#mode-help').textContent =
-      app.mode === 'normal'
-        ? 'Автоогонь · Стик ↑↓ меняет ярус'
-        : 'Тап по цели · Стик ↑↓ меняет ярус';
+    updateArena();
   });
 for (const k of Object.keys(settings))
   listen($('#' + k), 'change', (e) => {
@@ -545,18 +823,53 @@ listen($('#back-poster'), 'click', () => {
   $('#back-poster').hidden = true;
   $('#rotate').hidden = true;
 });
+for (const btn of document.querySelectorAll('[data-chapter]'))
+  listen(btn, 'click', () => selectChapter(Number(btn.dataset.chapter)));
+listen($('#continue-story'), 'click', () => {
+  selectChapter(app.chapter + 1);
+  start();
+});
 listen($('#start'), 'click', () => start());
 listen($('#arena'), 'click', () => start(0));
 listen($('#pause'), 'click', pause);
+listen($('#pause-movie'), 'click', pause);
+listen($('#skip-movie'), 'click', () => movies.end(true));
+listen(window, 'keydown', (e) => {
+  if (app.view !== 'movie' || e.repeat) return;
+  if (e.code === 'Escape' || e.code === 'KeyP') pause();
+  else if (['Space', 'Enter'].includes(e.code) && e.target.tagName !== 'BUTTON') {
+    e.preventDefault();
+    movies.end(true);
+  }
+});
 listen($('#retry'), 'click', () =>
   start(app.fight.status === 'win' && checkpoint ? -1 : selectedPhase, true)
 );
 listen($('#again'), 'click', () => start(selectedPhase, true));
 listen($('#resume'), 'click', resume);
+let photoIndex = 0;
+function showGuests(shift) {
+  if (app.view !== 'intermission' || app.chapter !== 3 || !app.scene.registered.has('final-album'))
+    return;
+  photoIndex = (photoIndex + shift + guestIds.length) % guestIds.length;
+  const bitmap = app.scene.textures.get('final-album').getSourceImage();
+  $('#photo')
+    .getContext('2d')
+    .drawImage(bitmap, ...albumRect(photoIndex), 0, 0, 288, 512);
+  $('#photo-position').textContent = 'Пивник  ·  ' + (photoIndex + 1) + ' / ' + guestIds.length;
+  $('#guests').hidden = false;
+}
+listen($('#show-guests'), 'click', () => showGuests(0));
+listen($('#photo-back'), 'click', () => showGuests(-1));
+listen($('#photo-forward'), 'click', () => showGuests(1));
+listen($('#close-photos'), 'click', () => {
+  $('#guests').hidden = true;
+});
 listen($('#practice'), 'click', () => start(Number($('#training-phase').value)));
 for (const button of document.querySelectorAll('#choose,#recast'))
   listen(button, 'click', () => {
     sound.pause();
+    sound.resetCar();
     app.fight = createFight(app.mode);
     screen('poster');
     apply();

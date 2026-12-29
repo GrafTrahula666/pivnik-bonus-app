@@ -110,7 +110,7 @@ the fixed HTTPS destination after a bounded availability check. PIVNIK
 credentials stay out of the external frame URL. Wheel rules, history and prize
 handling continue through the existing wheel UI and endpoints.
 
-Chapter I of Новогодний переполох launches from the Telegram winter home
+Новогодний переполох launches from the Telegram winter home
 and the games menu on both platforms. The parent requires the client session,
 profile and accepted terms. The gateway proxies the public static files to
 the Express mount at `/winter-fight/`. VK Hosting copies the same game assets.
@@ -119,8 +119,10 @@ Only the parent manages Telegram vertical swipes. Closing the game returns
 to the calling screen. Telegram awards 50 bonuses for a verified first win.
 The poster scrolls down to the winners list, which reads the chapter I grants
 through the authenticated parent and `GET /api/winter/winners`. A player with
-hidden profile stats appears anonymously. Chapters II and III are marked as
-coming soon.
+hidden profile stats appears anonymously. Chapters II and III run locally
+without grants. Chapter III saves boss practice per difficulty on this device,
+reserves Vitalik for the boss, and plays four optional films with a 2D fallback.
+The car music cue runs only at the bar in chapter III.
 
 PANTHEON opens the current League and achievement catalog. The earlier
 `feat/league-season-champions-20261003` archive is exposed by the same
