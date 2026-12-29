@@ -116,11 +116,20 @@ profile and accepted terms. The gateway proxies the public static files to
 the Express mount at `/winter-fight/`. VK Hosting copies the same game assets.
 The game starts in a same-origin `?lab=1` iframe after a parent handshake.
 Only the parent manages Telegram vertical swipes. Closing the game returns
-to the calling screen. Telegram awards 50 bonuses for a verified first win.
+to the calling screen. Telegram awards 50 bonuses once per boss (150 total).
+The parent sends chapter and fromSave to POST /api/winter/start and the input
+replay to POST /api/winter/claim. Each ticket binds the player and route.
+The server verifies the street and final win for Snowman and Ded Moroz,
+including boss retries. For the tree, verify both tree phases up to the
+transition before the film, from the street or the saved tree start.
+Both paths share one grant even if the player loses the subsequent fight.
+Use grantReward with pivnik-winter-2026-chapter-1, -2 or -3. Practice and VK
+have no wallet grants. Only beating the last secret phase shows the 5,000 ₽
+bar deposit screen for manual redemption. It does not credit the wallet.
 The poster scrolls down to the winners list, which reads the chapter I grants
 through the authenticated parent and `GET /api/winter/winners`. A player with
-hidden profile stats appears anonymously. Chapters II and III run locally
-without grants. Chapter III saves boss practice per difficulty on this device,
+hidden profile stats appears anonymously.
+Chapter III saves boss progress per difficulty on this device,
 reserves Vitalik for the boss, and plays four optional films with a 2D fallback.
 The car music cue runs only at the bar in chapter III.
 

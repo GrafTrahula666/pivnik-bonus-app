@@ -3525,8 +3525,8 @@ export const server = http.createServer(async (req, res) => {
       if (!user.termsAccepted) return sendJson(res, 428, { error: 'Сначала примите правила программы.' });
       const start = url.pathname.endsWith('/start');
       enforceRateLimit('winter:' + user.id + ':' + start, start ? 30 : 6, 60000);
-      if (start) return sendJson(res, 200, await beginWinter(pool, sessionSecret, user.id));
       const body = parseJsonBody(await readRequestBody(req));
+      if (start) return sendJson(res, 200, await beginWinter(pool, sessionSecret, user.id, body ?? {}));
       return sendJson(res, 200, await claimWinter(pool, sessionSecret, user.id, body, grantReward));
     }
 

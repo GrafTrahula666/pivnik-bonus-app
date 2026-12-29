@@ -2,15 +2,26 @@ import { Worker, workerData, parentPort } from 'node:worker_threads';
 import { issueRunTicket, readRunTicket } from './run-leaderboard.js';
 
 export const WINTER_CHAPTER_ONE_REWARD = 'pivnik-winter-2026-chapter-1';
-const owner = id => WINTER_CHAPTER_ONE_REWARD + ':' + id;
+const rewards = new Map([
+  [1, { code: WINTER_CHAPTER_ONE_REWARD, boss: 'Снеговиком' }],
+  [2, { code: 'pivnik-winter-2026-chapter-2', boss: 'Дедом Морозом' }],
+  [3, { code: 'pivnik-winter-2026-chapter-3', boss: 'Ёлкой' }]
+]);
+// Separate tickets for each route. Starting at the tree still requires both of its phases.
+function target(id, { chapter = 1, fromSave = false }) {
+  const reward = rewards.get(chapter);
+  if (!reward || typeof fromSave !== 'boolean' || (fromSave && chapter !== 3)) throw invalid();
+  return { ...reward, owner: reward.code + (fromSave ? ':tree:' : ':') + id };
+}
 const seedOf = ticket => Buffer.from(ticket.split('.')[2], 'base64url').readUInt32BE();
 const invalid = () => Object.assign(new Error('Прохождение не подтверждено.'), { statusCode: 422 });
 const busy = () => Object.assign(new Error('Повторите проверку чуть позже.'), { statusCode: 503 });
 
-export async function beginWinter(pool, secret, id) {
-  const prior = await pool.query('SELECT 1 FROM reward_grants WHERE code = $1 AND user_id = $2::bigint', [WINTER_CHAPTER_ONE_REWARD, id]);
+export async function beginWinter(pool, secret, id, options = {}) {
+  const { code, owner } = target(id, options);
+  const prior = await pool.query('SELECT 1 FROM reward_grants WHERE code = $1 AND user_id = $2::bigint', [code, id]);
   if (prior.rowCount) return { claimed: true };
-  const ticket = issueRunTicket(secret, owner(id));
+  const ticket = issueRunTicket(secret, owner);
   return { ticket, seed: seedOf(ticket) };
 }
 
@@ -34,16 +45,18 @@ async function verifyReplay(proof) {
 
 export async function claimWinter(pool, secret, id, body, grantReward) {
   if (typeof body?.ticket !== 'string' || body.ticket.length > 200) throw invalid();
-  const run = readRunTicket(secret, body.ticket, owner(id));
+  const { code, boss, owner } = target(id, body);
+  const run = readRunTicket(secret, body.ticket, owner);
   // Tickets issued before the higher jump shipped have unversioned controls.
-  const { ticks, mode, hero, controls, restart, version = 3 } = body;
-  if (version !== 3 && version !== 4) throw invalid();
+  const { ticks, mode, hero, controls, restart, version = 3, chapter = 1, fromSave = false } = body;
+  if (version !== 4 && !(version === 3 && chapter === 1)) throw invalid();
+  if (chapter === 3 && hero === 8) throw invalid();
   if (!run || !Number.isInteger(ticks) || ticks < 1 || ticks > 108000 ||
       ticks > (Date.now() - run.startedAt + 1500) * 0.06 ||
       !['normal', 'hardcore'].includes(mode) || !Number.isInteger(hero) || hero < 1 || hero > 9 ||
       !Array.isArray(controls) || controls.length > ticks || !Number.isInteger(restart) ||
       restart < 0 || restart >= ticks) throw invalid();
-  if (!await verifyReplay({ ticks, mode, hero, controls, restart, version, seed: seedOf(body.ticket) })) throw invalid();
+  if (!await verifyReplay({ ticks, mode, hero, controls, restart, version, chapter, fromSave, seed: seedOf(body.ticket) })) throw invalid();
 
   const db = await pool.connect();
   try {
@@ -55,7 +68,7 @@ export async function claimWinter(pool, secret, id, body, grantReward) {
     if (!active.rowCount) throw invalid();
     const wallet = await db.query('SELECT balance FROM wallets WHERE user_id=$1::bigint FOR UPDATE', [id]);
     if (!wallet.rowCount) throw new Error('Winter reward wallet missing');
-    const reward = await grantReward(db, id, WINTER_CHAPTER_ONE_REWARD, 50, 'winter-game', 'Новогодний переполох · Победа над Снеговиком');
+    const reward = await grantReward(db, id, code, 50, 'winter-game', 'Новогодний переполох · Победа над ' + boss);
     await db.query('COMMIT');
     return { granted: reward.granted, amount: reward.amount, balance: reward.balanceAfter ?? Number(wallet.rows[0].balance) };
   } catch (error) {
@@ -64,23 +77,24 @@ export async function claimWinter(pool, secret, id, body, grantReward) {
   } finally { db.release(); }
 }
 
-export async function replayWinter({ ticks, mode, hero, controls, restart, seed, version = 3 }) {
-  if (version !== 3 && version !== 4) return false;
-  const { createFight, step } = await import('./minigames/pivnik-winter/fight.mjs');
-  const { startStreet } = await import('./minigames/pivnik-winter/street.mjs');
-  const fresh = () => {
-    const state = createFight(mode, seed, 0, hero);
+export async function replayWinter({ ticks, mode, hero, controls, restart, seed, version = 3, chapter = 1, fromSave = false }) {
+  if (!rewards.has(chapter) || (version !== 4 && !(version === 3 && chapter === 1)) ||
+      (chapter === 3 && hero === 8) || typeof fromSave !== 'boolean' ||
+      (fromSave && (chapter !== 3 || restart !== 0))) return false;
+  const { createChapter, step } = await import('./minigames/pivnik-winter/rooftops.mjs');
+  const fresh = (phase = 0) => {
+    const state = createChapter(mode, seed, phase, hero, chapter);
     state.version = version;
     return state;
   };
-  let state = startStreet(fresh()), index = 0, move = 0, crossed = false;
+  let state = fresh(fromSave ? 0 : -1), index = 0, move = 0, crossed = false;
   for (let t = 0; t < ticks; t++) {
     if (t && restart === t) {
       if (!crossed || state.stats.roadTicks !== t) return false;
       state = fresh();
       move = 0;
     }
-    if (state.status !== 'fight') return false;
+    if (state.status !== 'fight' || (chapter === 3 && state.phase >= 2)) return false;
     const input = { move };
     const row = controls[index];
     if (row && row[0] === t) {
@@ -107,7 +121,11 @@ export async function replayWinter({ ticks, mode, hero, controls, restart, seed,
     step(state, input);
     if (!state.road && state.stats.roadTicks > 0) crossed = true;
   }
-  return index === controls.length && crossed && state.phase === 2 && state.status === 'win';
+  if (index !== controls.length || (!crossed && !fromSave) || state.phase !== 2) return false;
+  // The tree is defeated on the transition tick, before the movie or Vitalik's first move.
+  return chapter === 3
+    ? state.status === 'fight' && state.coup && state.events.includes('phase')
+    : state.status === 'win';
 }
 
 if (parentPort && workerData?.winter) {
