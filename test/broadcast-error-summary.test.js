@@ -25,11 +25,32 @@ test('broadcast SQL upgrade preserves legacy rows; new errors survive completion
     const outcome={telegram:{attempted:4,delivered:2,failed:2,errors:[{error:'telegram_network_error',count:1},{error:'telegram_send_failed',count:1}]},vk:{attempted:4,delivered:3,failed:1,errors:[{error:'vk_901',count:1}]}};
     unavailable=true;await assert.rejects(store.complete(claim.campaign.id,outcome),/fixture unavailable/);unavailable=false;
     assert.equal((await db.query('SELECT status FROM broadcast_campaigns WHERE id=$1',[claim.campaign.id])).rows[0].status,'processing');
+    const pending=await store.claim(claims);
+    assert.equal(pending.created,false);
+    assert.equal(pending.campaign.id,claim.campaign.id);
+    assert.equal(pending.campaign.status,'processing');
     const completed=await store.complete(claim.campaign.id,outcome);
     assert.deepEqual(completed.telegram.errors,outcome.telegram.errors);assert.deepEqual(completed.vk.errors,outcome.vk.errors);
     const beforeReplay=(await db.query('SELECT * FROM broadcast_campaigns ORDER BY id')).rows;
     const replay=await store.claim(claims);assert.equal(replay.created,false);assert.deepEqual(replay.campaign,completed);
     assert.deepEqual((await db.query('SELECT * FROM broadcast_campaigns ORDER BY id')).rows,beforeReplay);
+    const ambiguous={...claims,channel:'telegram',message:'Separate fixture'};
+    const next=await store.claim(ambiguous);
+    assert.equal(next.created,true);
+    const errors=[{error:'telegram_send_failed',count:1},{error:'telegram_invalid_response',count:2}];
+    const summary=await store.complete(next.campaign.id,{telegram:{attempted:4,delivered:1,failed:3,
+      errors:[errors[0],{error:'telegram_invalid_response',count:1},{error:'telegram_invalid_response',count:1}]}});
+    assert.deepEqual(summary.telegram,{attempted:4,delivered:1,failed:3,errors});
+    const persisted=async()=> (await db.query('SELECT * FROM broadcast_campaigns ORDER BY id')).rows;
+    const saved=await persisted();
+    assert.equal(saved.length,3);
+    assert.deepEqual(saved.at(-1).telegram_errors,errors);
+    for(let i=0;i<2;i++){
+      const repeated=await createBroadcastCampaignStore(pool).claim(ambiguous);
+      assert.equal(repeated.created,false);
+      assert.deepEqual(repeated.campaign,summary);
+    }
+    assert.deepEqual(await persisted(),saved);
     const beforeInvalid=calls;await assert.rejects(store.complete('bad',outcome),TypeError);await assert.rejects(store.claim({...claims,channel:'invalid'}),TypeError);assert.equal(calls,beforeInvalid);
     const legacyPool={query:pool.query.bind(pool),async connect(){return{query:async sql=>sql.includes('FROM broadcast_campaigns')?{rows:[legacyAfter],rowCount:1}:{rows:[],rowCount:0},release(){}};}};
     const legacy=await createBroadcastCampaignStore(legacyPool).claim(claims);assert.equal(legacy.campaign.telegram.errors,null);
