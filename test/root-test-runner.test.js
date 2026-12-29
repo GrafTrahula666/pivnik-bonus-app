@@ -9,11 +9,11 @@ import { rootTestFiles } from '../scripts/run-root-tests.mjs';
 
 const runner = fileURLToPath(new URL('../scripts/run-root-tests.mjs', import.meta.url));
 
-function execute(root) {
+function execute(root, ...args) {
   const env = { ...process.env };
   // This fixture launches a new runner, rather than another child of this suite.
   delete env.NODE_TEST_CONTEXT;
-  return spawnSync(process.execPath, [runner], { cwd: root, encoding: 'utf8', env });
+  return spawnSync(process.execPath, [runner, ...args], { cwd: root, encoding: 'utf8', env });
 }
 
 function fixture(t) {
@@ -57,4 +57,19 @@ test('root runner rejects empty and missing suites', t => {
   assert.throws(() => rootTestFiles(root), /No root Node tests/);
   const result = execute(root);
   assert.notEqual(result.status, 0);
+});
+
+test('opt-in root runner forwards explicit Node test filters', t => {
+  const { root, write } = fixture(t);
+  write('test/filter.test.cjs', "const test = require('node:test'); test('selected fixture',()=>{}); test('excluded fixture',()=>{throw Error('must not execute');});");
+  const result = execute(root, '--test-name-pattern=^selected fixture$');
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /selected fixture/);
+  assert.doesNotMatch(result.stdout + result.stderr, /must not execute/);
+});
+
+test('diagnostic runner stays opt-in; default unrestricted test is preserved', () => {
+  const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(pkg.scripts.test, 'node --test');
+  assert.equal(pkg.scripts['test:root'], 'node scripts/run-root-tests.mjs');
 });
