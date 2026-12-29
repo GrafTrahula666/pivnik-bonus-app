@@ -9,6 +9,8 @@ import { issueRunTicket } from '../run-leaderboard.js';
 const win = JSON.parse(await readFile(new URL('./fixtures/winter-win.json', import.meta.url)));
 const retry = JSON.parse(await readFile(new URL('./fixtures/winter-retry.json', import.meta.url)));
 const secret = Buffer.from('local-winter-test');
+const fixture = async name => JSON.parse(await readFile(new URL('./fixtures/winter-' + name + '.json', import.meta.url)));
+const moroz = await fixture('moroz'), tree = await fixture('tree'), saved = await fixture('tree-save');
 
 test('only a complete street and three boss phases qualify, including a retry at the checkpoint', async () => {
   assert.equal(await replayWinter(win), true);
@@ -33,7 +35,22 @@ test('winter rejects a different user, a run ticket, a forged win and impossible
   await fail('42', { ...win, ticket: issueRunTicket(secret, 'pivnik-winter-2026-chapter-1:42', Date.now() - 3600000) });
 });
 
-test('a verified victory grants exactly 50 once, with wallet and history in the same transaction', async t => {
+test('Ded Moroz needs the full victory and both tree routes stop at the transition before the final fight', async () => {
+  const frostRetry = await fixture('moroz-retry');
+  assert.equal(await replayWinter({ ...frostRetry, restart: 0 }), false);
+  assert.equal(await replayWinter({ ...frostRetry, restart: frostRetry.restart - 1 }), false);
+  for (const proof of [moroz, frostRetry, tree, saved]) {
+    assert.equal(await replayWinter(proof), true);
+    assert.equal(await replayWinter({ ...proof, ticks: proof.ticks - 1 }), false);
+    assert.equal(await replayWinter({ ...proof, ticks: proof.ticks + 1 }), false);
+    assert.equal(await replayWinter({ ...proof, version: 3 }), false);
+  }
+  assert.equal(await replayWinter({ ...saved, fromSave: false }), false);
+  assert.equal(await replayWinter({ ...saved, restart: 1 }), false);
+  assert.equal(await replayWinter({ ...saved, hero: 8 }), false);
+});
+
+test('each verified boss credits the wallet and history once for up to 150 bonuses', async t => {
   process.env.NODE_ENV = 'test';
   process.env.PIVNIK_TEST_IMPORT = '1';
   process.env.DATABASE_URL = 'postgres://fixture:fixture@127.0.0.1:1/fixture';
@@ -68,4 +85,37 @@ test('a verified victory grants exactly 50 once, with wallet and history in the 
   assert.deepEqual(await beginWinter(pool, secret, '42'), { claimed: true });
   assert.deepEqual((await db.query('SELECT bonus_earned, balance_after FROM transactions')).rows,
     [{ bonus_earned: 50, balance_after: 371 }]);
+
+  for (const options of [{ chapter: 4 }, { chapter: '2' }, { chapter: 2, fromSave: true }, { chapter: 3, fromSave: 1 }])
+    await assert.rejects(beginWinter(pool, secret, '42', options), { statusCode: 422 });
+
+  // Issue both tree tickets before either is redeemed, as on two devices.
+  const earlier = Date.now() - 180000;
+  const clock = t.mock.method(Date, 'now', () => earlier);
+  const mockNonce = t.mock.method(crypto, 'randomBytes', () => bytes);
+  async function enroll(proof) {
+    bytes.writeUInt32BE(proof.seed);
+    const start = await beginWinter(pool, secret, '42', proof);
+    assert.equal(start.seed, proof.seed);
+    return { ...proof, ticket: start.ticket, amount: 5000 };
+  }
+  const frost = await enroll(moroz), street = await enroll(tree), save = await enroll(saved);
+  mockNonce.mock.restore();
+  clock.mock.restore();
+  const redeem = proof => claimWinter(pool, secret, '42', proof, grantReward);
+  for (const body of [
+    { ...frost, ticket }, { ...street, ticket: frost.ticket }, { ...save, ticket: street.ticket },
+    { ...street, ticket: save.ticket }, { ...save, hero: 8 }, { ...frost, version: 3 }
+  ]) await assert.rejects(redeem(body), { statusCode: 422 });
+  assert.deepEqual(await redeem(frost), { granted: true, amount: 50, balance: 421 });
+  assert.deepEqual(await redeem(frost), { granted: false, amount: 0, balance: 421 });
+  assert.deepEqual(await redeem(save), { granted: true, amount: 50, balance: 471 });
+  assert.deepEqual(await redeem(street), { granted: false, amount: 0, balance: 471 });
+  for (const proof of [frost, street, save])
+    assert.deepEqual(await beginWinter(pool, secret, '42', proof), { claimed: true });
+  assert.deepEqual((await db.query('SELECT balance FROM wallets')).rows, [{ balance: 471 }]);
+  assert.deepEqual((await db.query('SELECT reward_code, bonus_earned, balance_after FROM transactions ORDER BY reward_code')).rows,
+    [1, 2, 3].map(chapter => ({
+      reward_code: 'pivnik-winter-2026-chapter-' + chapter, bonus_earned: 50, balance_after: 321 + 50 * chapter
+    })));
 });

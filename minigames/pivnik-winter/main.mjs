@@ -3,7 +3,7 @@ import { guestIds, albumRect } from './final-streets.mjs';
 import { shrimpHistory } from './shrimp-pub.mjs';
 import { finalBookmarks } from './final-save.mjs';
 import { FramePacer, Motion, tickMs } from './motion.mjs';
-import { winterReward } from './reward.mjs';
+import { winterReward } from './reward.mjs?v=2';
 import { sections, finishX } from './street.mjs';
 import { createFight, canChain, finishTreeStrike } from './fight.mjs';
 import {
@@ -291,13 +291,13 @@ listen(window, 'message', (e) => {
   }
   reward.message(m);
   // Existing chapter I winners already passed the pub on an earlier run.
-  if (m.type === 'enroll-reply' && !m.error && m.claimed === true) pub.remember();
+  if (m.type === 'enroll-reply' && !m.error && m.claimed === true && m.chapter === 1) pub.remember();
   if (m.type === 'init') {
     winners.hidden = m.winners !== true;
     if (!winners.hidden) void refreshWinners();
     boot();
   }
-  if (m.type === 'claim-reply' && !m.error && !winners.hidden) void refreshWinners();
+  if (m.type === 'claim-reply' && m.chapter === 1 && !m.error && !winners.hidden) void refreshWinners();
 });
 function apply() {
   const l = ['0', '12', '24'].includes(settings.lift) ? settings.lift : '0';
@@ -327,17 +327,8 @@ function selectChapter(chapter) {
   if (!locked && selectedHero !== preferredHero) selectHero(preferredHero);
   for (const btn of document.querySelectorAll('[data-chapter]'))
     btn.setAttribute('aria-pressed', String(Number(btn.dataset.chapter) === chapter));
-  $('#prize-hint').hidden = chapter !== 1;
-  const startButton = $('#start');
-  if (chapter !== 1 && startButton.title) {
-    startButton.dataset.prizeTitle = startButton.title;
-    startButton.removeAttribute('title');
-  } else if (chapter === 1 && startButton.dataset.prizeTitle) {
-    startButton.title = startButton.dataset.prizeTitle;
-    delete startButton.dataset.prizeTitle;
-  }
-  $('#route-title').textContent =
-    chapter === 3 ? 'К площади →' : chapter === 2 ? 'За кегой →' : 'В путь';
+  reward.select(chapter);
+  $('#route-title').textContent = chapter === 3 ? 'К площади' : chapter === 2 ? 'За кегой' : 'В путь';
   updateArena();
 }
 function updateArena() {
@@ -390,18 +381,18 @@ async function start(phase = -1, retry = false, practice = retry && phasePractic
   sound.unlock();
   // Start playback on the actual gesture while the selected artwork loads.
   sound.music(track(phase), true);
-  const preview = app.chapter !== 1;
-  if (phase === -1 && !preview) {
+  const fromSave = app.chapter === 3 && phase === 0 && !practice;
+  if (phase === -1 || fromSave) {
     $('#start').disabled = true;
     screen('gate');
     $('#gate-info').textContent = 'Готовим забег…';
-    const ok = await reward.prepare();
+    const ok = await reward.prepare(fromSave);
     $('#start').disabled = false;
     if (disposed || app.error) return;
     if (!ok) {
       sound.pause();
       screen('poster');
-      $('#mode-help').textContent = 'Нет связи · Нажмите «В путь» ещё раз';
+      $('#mode-help').textContent = 'Нет связи · Попробуй ещё раз';
       return;
     }
   }
@@ -418,8 +409,7 @@ async function start(phase = -1, retry = false, practice = retry && phasePractic
   }
   app.slow = 0;
   app.simple = false;
-  const seed = preview ? undefined : reward.start(phase, !!checkpoint, selectedHero, app.mode);
-  $('#result').classList.toggle('chapter-two', preview);
+  const seed = reward.start(phase, !!checkpoint, selectedHero, app.mode, phasePractice);
   app.fight = createChapter(
     app.mode,
     seed ?? Math.floor(Math.random() * 4294967295),
@@ -576,7 +566,7 @@ function finish() {
     String(Math.floor(s.tick / 60) % 60).padStart(2, '0') +
     '.';
   if (win && checkpoint) {
-    if (app.chapter === 1) reward.win();
+    if (!final) reward.win();
     const total = s.tick + (s.stats.roadTicks ? 0 : checkpoint.ticks);
     $('#result-text').textContent =
       (final
@@ -647,7 +637,8 @@ function hud() {
   const cancel = app.controls?.preview?.role === 'aim',
     charge = Math.floor(p.energy);
   const chain = canChain(s);
-  const story = app.view === 'fight' && (!hint || hint.startsWith('Серия')) ? storyLine(s) : '';
+  const notice = final && s.phase === 2 && !s.intro && s.phaseTick < 150 ? reward.treeNotice : '';
+  const story = app.view === 'fight' && (!hint || hint.startsWith('Серия')) ? storyLine(s) || notice : '';
   if (story) hint = '';
   const progress = s.road
     ? Math.floor((100 * s.road.dist) / (final ? finalFinish : second ? roofFinish : finishX))
@@ -734,7 +725,7 @@ function advance(dt) {
   while (app.acc + 1e-6 >= tickMs && app.fight.status === 'fight') {
     if (app.acc + 1e-6 < tickMs * 2) app.motion.capture();
     const input = app.controls.sample();
-    step(app.fight, app.chapter === 1 ? reward.tick(input) : input);
+    step(app.fight, reward.tick(input));
     if (app.chapter === 3) sound.updateCar(app.fight);
     app.acc -= tickMs;
     const s = app.fight,
@@ -750,7 +741,7 @@ function advance(dt) {
     if (!s.road && s.stats.roadTicks && selectedPhase === -1) {
       selectedPhase = 0;
       checkpoint = { ticks: s.stats.roadTicks, kills: s.stats.kills };
-      if (app.chapter === 1) reward.reachedBoss();
+      reward.reachedBoss();
       if (s.chapter === 3) {
         durable = bookmarks.record(s);
         updateArena();
@@ -760,6 +751,9 @@ function advance(dt) {
       app.seen[slot] = s.phase;
       if (s.chapter === 3) durable = bookmarks.record(s);
     }
+    // Close the tree replay on the transition, before playback or any further combat.
+    if (!phasePractice && s.chapter === 3 && s.phase === 2 && s.coup && s.events.includes('phase'))
+      reward.win();
     // Commit the bookmark first. No sim ticks, input or damage during a movie.
     if (s.chapter === 3 && !s.road && s.events.includes('phase') && showTreeMovie(s.phase)) {
       hud();

@@ -389,7 +389,6 @@ h1 em {
   content: '✓';
   margin-left: auto;
 }
-#result.chapter-two #prize, #result.chapter-two #claim-again { display: none; }
 #bar-deposit {
   margin: 0 0 12px;
   padding: .6em .8em;
@@ -510,6 +509,9 @@ h1 em {
     inset 0 0 0 2px #811e27,
     0 3px #611c2b,
     0 5px 11px #06132477;
+}
+@media (orientation: landscape) {
+  #start.tree-offer span { font-size: min(0.77em, 2.1vw); }
 }
 #start:active {
   translate: 0 2px;

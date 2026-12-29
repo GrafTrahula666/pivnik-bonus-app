@@ -1957,14 +1957,16 @@ async function openLabGame(game) {
 async function submitWinter(frame, m) {
   const userId = state.profile.id;
   const claim = m.type === 'claim';
+  const { chapter = 1, fromSave = false } = claim ? m.proof : m;
   const reply = (data) => {
     if (frame.isConnected && state.profile?.id === userId) {
-      frame.contentWindow.postMessage({ channel: 'pivnik-winter', v: 1, type: m.type + '-reply', ...data }, location.origin);
+      frame.contentWindow.postMessage({ channel: 'pivnik-winter', v: 1, type: m.type + '-reply', requestId: m.requestId, chapter, fromSave, ...data }, location.origin);
     }
   };
   try {
     const data = await api(claim ? '/api/winter/claim' : '/api/winter/start', {
-      method: 'POST', body: JSON.stringify(claim ? m.proof : {}), retries: 1, timeoutMs: claim ? 12000 : 4500
+      method: 'POST', body: JSON.stringify(claim ? m.proof : { chapter, fromSave }),
+      retries: 1, timeoutMs: claim ? 12000 : 4500
     });
     if (claim && typeof data.granted === 'boolean' && Number.isSafeInteger(data.balance)) {
       if (state.profile?.id === userId) {
