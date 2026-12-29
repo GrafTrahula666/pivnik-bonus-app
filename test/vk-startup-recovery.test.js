@@ -14,7 +14,7 @@ function bootHarness({ api, token = 'valid-session', vk = true } = {}) {
   const events = [];
   const state = { token, profile: null };
   const context = vm.createContext({
-    state, IS_VK: vk, PLATFORM_NAME: vk ? 'VK' : 'Telegram',
+    state, delay: async () => {}, IS_VK: vk, PLATFORM_NAME: vk ? 'VK' : 'Telegram',
     window: {}, api, console: { warn() {}, error() {} },
     safeStorage: { remove: (key) => storage.delete(key) },
     $: () => ({ textContent: '', disabled: false }),
@@ -29,11 +29,69 @@ function bootHarness({ api, token = 'valid-session', vk = true } = {}) {
   return { context, storage, state, events, boot: () => vm.runInContext('boot()', context) };
 }
 
+for (const vk of [true, false]) test(`${vk ? 'VK' : 'Telegram'} keeps the original startup error visible through both watchdog timers`, () => {
+  const timers = [];
+  const text = { textContent: 'Missing launch data • fixture' };
+  const screen = { classList: { contains: value => value === 'error' } };
+  const watchdog = source.slice(source.indexOf("setTimeout(() => {\n  const bootScreen = $('#bootScreen');"), source.indexOf('function updateNetworkBadge()'));
+  vm.runInNewContext(watchdog, {
+    IS_VK: vk, PLATFORM_NAME: vk ? 'VK' : 'Telegram', BOOT_FAILSAFE_MS: 10000, window: {}, state: {},
+    $: id => id === '#bootText' ? text : screen,
+    setTimeout: fn => timers.push(fn),
+    showBootActions: message => { text.textContent = message; }
+  });
+  assert.equal(timers.length, 2);
+  for (const tick of timers) {
+    tick();
+    assert.equal(text.textContent, 'Missing launch data • fixture');
+  }
+});
+
+const apiSource = source.slice(source.indexOf('async function api(path, options = {})'), source.indexOf('function openModal('));
+
+for (const failure of [502, 503, 504, 'TIMEOUT', 'NETWORK', 429, 403, 401]) {
+  test(`VK warm boot retries transient failures only, initial result ${failure}`, async () => {
+    const h = bootHarness();
+    const calls = [];
+    let wait = 0;
+    Object.assign(h.context, {
+      APP_VERSION: 'fixture',
+      delay: async ms => { wait += ms; },
+      async fetchWithTimeout(path, options, timeoutMs) {
+        calls.push({ path, token: options.headers.authorization, timeoutMs });
+        if (calls.length === 1) {
+          if (failure === 'NETWORK') throw new TypeError('Failed to fetch');
+          if (failure === 'TIMEOUT') throw Object.assign(new Error('timeout'), { code: 'TIMEOUT' });
+          return { response: { ok: false, status: failure }, data: {} };
+        }
+        return { response: { ok: true }, data: { profile: { id: 'existing-user' } } };
+      }
+    });
+    vm.runInContext(apiSource, h.context);
+    await h.boot();
+    const transient = ![401, 403, 429].includes(failure);
+    assert.equal(calls.length, transient ? 2 : 1);
+    assert.ok(calls.every(call => call.path === '/api/bootstrap' && call.token === 'Bearer valid-session'));
+    assert.equal(h.events.includes('auth'), failure === 401);
+    assert.equal(h.storage.get('pivnik_session'), failure === 401 ? undefined : 'valid-session');
+    if (transient) {
+      assert.ok(wait > 0 && wait + calls[0].timeoutMs + calls[1].timeoutMs < 10000);
+      assert.equal(h.state.profile.id, 'existing-user');
+      assert.deepEqual(h.events, ['complete']);
+    } else {
+      assert.equal(wait, 0);
+      assert.equal(h.events.includes('complete'), false);
+    }
+  });
+}
+
 for (const failure of [503, 502, 429, 'TIMEOUT', 'NETWORK']) {
   test(`VK preserves a valid session after bootstrap ${failure}; retry recovers without expired launch auth`, async () => {
+    let offline = true;
     let requests = 0;
     const h = bootHarness({ api: async () => {
-      if (++requests === 1) throw Object.assign(new Error('temporary failure'),
+      requests++;
+      if (offline) throw Object.assign(new Error('temporary failure'),
         typeof failure === 'number' ? { status: failure } : { code: failure });
       return { profile: { id: 'existing-user' } };
     } });
@@ -41,6 +99,9 @@ for (const failure of [503, 502, 429, 'TIMEOUT', 'NETWORK']) {
     assert.equal(h.state.token, 'valid-session');
     assert.equal(h.storage.get('pivnik_session'), 'valid-session');
     assert.equal(h.events.includes('auth'), false);
+    assert.equal(requests, [503, 502, 'TIMEOUT'].includes(failure) ? 2 : 1);
+    assert.equal(h.state.profile, null);
+    offline = false;
     await h.boot();
     assert.equal(h.state.profile.id, 'existing-user');
     assert.equal(h.events.filter((event) => event === 'complete').length, 1);
@@ -71,9 +132,11 @@ test('Concurrent VK boot calls share one profile request and one completion', as
 for (const failure of [502, 503, 504, 429, 403, 'TIMEOUT', 'NETWORK']) {
   test(`Telegram keeps the stored session on ${failure} and can retry with expired launch data`, async () => {
     const requests = [];
+    const transient = ![429, 403].includes(failure);
+    let restored = false;
     const h = bootHarness({ vk: false, api: async path => {
       requests.push(path);
-      if (requests.length === 1) {
+      if (!restored) {
         if (failure === 'NETWORK') throw new TypeError('Failed to fetch');
         throw Object.assign(new Error('temporary failure'),
           typeof failure === 'number' ? { status: failure } : { code: failure });
@@ -84,15 +147,36 @@ for (const failure of [502, 503, 504, 429, 403, 'TIMEOUT', 'NETWORK']) {
     assert.equal(h.state.token, 'valid-session');
     assert.equal(h.storage.get('pivnik_session'), 'valid-session');
     assert.equal(h.state.profile, null);
-    assert.deepEqual(requests, ['/api/bootstrap']);
+    assert.equal(requests.length, transient ? 2 : 1);
     assert.equal(h.events.includes('complete'), false);
+    restored = true;
     await h.boot();
-    assert.deepEqual(requests, ['/api/bootstrap', '/api/bootstrap']);
+    assert.equal(requests.length, transient ? 3 : 2);
+    assert.ok(requests.every(path => path === '/api/bootstrap'));
     assert.equal(h.events.includes('auth'), false);
     assert.equal(h.events.filter(event => event === 'complete').length, 1);
     assert.equal(h.state.profile.balance, 321);
   });
 }
+
+test('Telegram recovers after one lost read without a new login or a button press', async () => {
+  let reads = 0;
+  let budget = 0;
+  const h = bootHarness({ vk: false, api: async (path, options) => {
+    assert.equal(path, '/api/bootstrap');
+    assert.equal(options.retries, 0);
+    budget += options.timeoutMs;
+    if (++reads === 1) throw new TypeError('Failed to fetch');
+    return { profile: { id: 'tg-user', balance: 321 } };
+  } });
+  h.context.delay = async ms => { budget += ms; };
+  await h.boot();
+  assert.equal(reads, 2);
+  assert.ok(budget > 6000 && budget < 10000);
+  assert.deepEqual(h.events, ['complete']);
+  assert.equal(h.storage.get('pivnik_session'), 'valid-session');
+  assert.equal(h.state.profile.balance, 321);
+});
 
 test('Telegram discards a rejected session on 401 and authenticates exactly once', async () => {
   const h = bootHarness({ vk: false, api: async () => {
@@ -144,13 +228,16 @@ test('A failed Bridge launch-params request is retried on the next boot', async 
   let launchCalls = 0;
   const h = await vkHarness({ send(method) {
     if (method === 'VKWebAppGetLaunchParams') {
-      if (++launchCalls === 1) return Promise.reject(new Error('bridge temporarily unavailable'));
+      if (++launchCalls <= 2) return Promise.reject(new Error('bridge temporarily unavailable'));
       return Promise.resolve({ vk_app_id: 54694987, vk_user_id: 888, vk_ts: 123456, sign: 'fresh-test-sign' });
     }
-    return new Promise(() => {});
+    return method === 'VKWebAppInit' ? Promise.resolve({}) : new Promise(() => {});
   } });
-  await h.auth(); await h.auth();
+  await assert.rejects(h.auth(), { code: 'BRIDGE_FAILURE' });
+  assert.equal(h.calls.length, 0);
   assert.equal(launchCalls, 2);
+  await h.auth();
+  assert.equal(launchCalls, 3);
   assert.match(JSON.parse(h.calls.at(-1).init.body).launchParams, /vk_user_id=888/);
 });
 
@@ -196,7 +283,7 @@ test('Delayed Bridge launch params and delayed auth preserve ordering until a re
   assert.equal(h.window.__PIVNIK_STORAGE_PREFIX__, 'pivnik_vk_888_');
 });
 
-test('A hanging Bridge launch request times out and the next auth can ask again', async () => {
+test('A hanging Bridge launch and init time out before one fresh read and a single signed POST', async () => {
   let requests = 0;
   const h = await vkHarness({ send(method) {
     if (method === 'VKWebAppGetLaunchParams' && ++requests > 1) {
@@ -206,9 +293,10 @@ test('A hanging Bridge launch request times out and the next auth can ask again'
   }, fetch: () => new Response('{}', { status: 401 }) });
   const first = h.auth();
   for (const [id, timer] of h.timers) {
-    if (timer.ms === 2200) { h.timers.delete(id); timer.callback(); }
+    if (timer.ms === 1600 || timer.ms === 2200) { h.timers.delete(id); timer.callback(); }
   }
-  await first;
+  assert.equal((await first).status, 401);
+  assert.equal(h.calls.length, 1);
   assert.equal(requests, 2);
   assert.match(JSON.parse(h.calls.at(-1).init.body).launchParams, /vk_user_id=888/);
 });
@@ -268,4 +356,62 @@ test('Ten returning-session boot attempts finish with one request per attempt', 
   assert.equal(requests, 10);
   assert.equal(h.events.filter((event) => event === 'complete').length, 10);
   assert.equal(h.storage.get('pivnik_session'), 'valid-session');
+});
+
+test('Bridge-only launch waits for initialization after an early empty response, without unsigned auth', async () => {
+  let ready = false;
+  let finishInit;
+  let reads = 0;
+  const init = new Promise(resolve => { finishInit = resolve; });
+  const h = await vkHarness({
+    send(method) {
+      if (method === 'VKWebAppInit') return init;
+      if (method === 'VKWebAppGetLaunchParams') {
+        reads++;
+        return Promise.resolve(ready ? Object.fromEntries(new URLSearchParams(signed())) : {});
+      }
+      return new Promise(() => {});
+    },
+    fetch: (_, options) => new Response('{}', {
+      status: JSON.parse(options.body).launchParams.includes('sign=test-sign') ? 200 : 401
+    })
+  });
+  const pending = h.auth();
+  await new Promise(setImmediate);
+  const sentBeforeReady = h.calls.length;
+  ready = true;
+  finishInit({});
+  assert.equal((await pending).status, 200);
+  assert.equal(sentBeforeReady, 0);
+  assert.equal(reads, 2);
+  assert.equal(h.calls.length, 1);
+  assert.match(JSON.parse(h.calls[0].init.body).launchParams, /sign=test-sign/);
+  assert.equal(h.window.__PIVNIK_STORAGE_PREFIX__, 'pivnik_vk_888_');
+});
+
+test('Missing VK launch data never sends an unsigned login or consumes a saved session', async () => {
+  const h = await vkHarness({ send: async () => ({}) });
+  await assert.rejects(h.auth(), { code: 'BRIDGE_FAILURE' });
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.window.__PIVNIK_STORAGE_PREFIX__, 'pivnik_vk_unknown_');
+  assert.equal(h.storage.get('pivnik_tg_session'), 'telegram-session');
+});
+
+test('VK abort while waiting for initialization prevents late login and extra Bridge requests', async () => {
+  const abort = new AbortController();
+  let finishInit;
+  const init = new Promise(resolve => { finishInit = resolve; });
+  let reads = 0;
+  const h = await vkHarness({ send(method) {
+    if (method === 'VKWebAppInit') return init;
+    if (method === 'VKWebAppGetLaunchParams') reads++;
+    return Promise.resolve({});
+  } });
+  const pending = h.auth({ signal: abort.signal });
+  await new Promise(setImmediate);
+  abort.abort();
+  finishInit({});
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.equal(reads, 1);
+  assert.equal(h.calls.length, 0);
 });
