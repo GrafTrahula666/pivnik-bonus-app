@@ -3,6 +3,7 @@ import { heroFor, closeGesture, flightAngle } from './heroes.mjs';
 import { RULES as R, ground as G, clamp, nearSegment, shotOrigin, manualRay } from './rules.mjs';
 
 const H = R.hero;
+export const canChain = (s) => s.version >= 4 && !!s.orbit && !s.orbit.chained && s.orbit.age <= 20;
 function pool(n) {
   return Array.from({ length: n }, () => ({ active: false }));
 }
@@ -80,6 +81,7 @@ export function createFight(mode = 'normal', seed = 12345, phase = 0, heroId = 1
       ricochets: 0,
       hits: 0,
       supers: 0,
+      rifts: 0,
       autoQueries: 0,
       damage: 0,
       airHits: 0,
@@ -121,7 +123,7 @@ function movePlayer(s, input) {
     p.buffer = H.buffer;
     p.rise = !!input.rise;
   }
-  if (s.road && input.drop && p.upper) {
+  if ((s.road || s.twoTiers) && input.drop && p.upper) {
     p.upper = false;
     p.grounded = false;
     p.buffer = p.coyote = 0;
@@ -153,10 +155,10 @@ function movePlayer(s, input) {
   if (p.buffer && p.coyote) {
     p.buffer = p.coyote = 0;
     p.grounded = false;
-    const climb = s.road && p.rise && !p.upper;
+    const climb = (s.road || s.twoTiers) && p.rise && !p.upper;
     if (climb) p.upper = true;
     const streetJump = s.version === 3 ? -7.1 : H.streetJump;
-    p.vy = !s.road ? H.jump : climb ? -11.85 : p.upper ? -6.1 : streetJump;
+    p.vy = climb ? -11.85 : p.upper ? -6.1 : s.road ? streetJump : H.jump;
     p.jumpAge = 0;
     s.stats.jumps++;
     event(s, 'jump');
@@ -406,6 +408,7 @@ function updateHazards(s) {
 }
 export function bossTarget(s) {
   if (s.road || s.intro || s.status !== 'fight') return null;
+  if (s.chapter === 2 || s.chapter === 3) return s.target;
   if (
     (s.phase === 1 && !s.weak) ||
     (s.phase === 2 && s.move === 'dive' && s.clock >= R.tell && s.clock < R.tell + 58)
@@ -452,7 +455,7 @@ function lead(p, target, projectileSpeed, gravity = 0) {
     y = target.y,
     ray;
   for (let i = 0; i < 4; i++) {
-    ray = manualRay(p, x, y);
+    ray = manualRay(p, x, y, false);
     const dx = x - ray.origin.x,
       dy = y - ray.origin.y;
     ray.angle = flightAngle(dx, dy, projectileSpeed, gravity);
@@ -534,7 +537,26 @@ function attack(s, ray, melee, charge = 1) {
 
 function beginSuper(s, input) {
   const p = s.player;
-  if (!input.super || p.energy < H.energyMax || s.orbit) return;
+  if (!input.super) return;
+  // A second release is an ordinary recorded super edge. The first cast never waits for it.
+  if (canChain(s)) {
+    const wave = launch(s, { origin: { x: p.x, y: p.y - 48 }, angle: 0 }, s.orbit, {
+      kind: 'ring',
+      art: 'rift',
+      speed: 0,
+      power: 7,
+      life: 45,
+      radius: 0,
+    });
+    if (wave) {
+      s.orbit.chained = true;
+      s.stats.rifts++;
+      p.inv = Math.max(p.inv, 24);
+      event(s, 'rift');
+    }
+    return;
+  }
+  if (p.energy < H.energyMax || s.orbit) return;
   const manual = s.mode === 'hardcore',
     centered = p.id === 3 || p.id === 7;
   const target = manual || centered ? null : choose(s);
@@ -658,7 +680,7 @@ function weapons(s, input) {
           !!h.melee &&
           !t.air &&
           t.kind !== 'bauble' &&
-          !(t.id === -1 && s.phase === 2) &&
+          !(t.id === -1 && s.phase >= 2) &&
           t.y >= (s.road ? p.y : G) - 100 &&
           dist < h.melee - (p.close ? 0 : 14);
         attack(s, lead(p, t, h.speed, h.gravity), p.close);
@@ -673,7 +695,7 @@ function weapons(s, input) {
     const release = (f) =>
       attack(
         s,
-        manualRay(p, f.x, f.y),
+        manualRay(p, f.x, f.y, s.version >= 4),
         closeGesture(p, f),
         1 + clamp((f.hold || 0) / H.chargeTicks, 0, 1.7)
       );
@@ -693,7 +715,7 @@ function gain(s, n) {
 }
 function advance(s) {
   if (s.hp > 0) return;
-  if (s.phase === 2) {
+  if (s.phase === (s.phaseHealth || R.phaseHealth).length - 1) {
     s.hp = 0;
     s.status = 'win';
     event(s, 'win');
@@ -702,8 +724,16 @@ function advance(s) {
   s.phase++;
   s.bossStatus = {};
   s.stats.phases.push(s.phase + 1);
-  s.hp = R.phaseHealth[s.phase];
+  s.hp = (s.phaseHealth || R.phaseHealth)[s.phase];
   s.intro = R.transition;
+  if (s.chapter === 3) {
+    s.target = null;
+    s.coup = s.phase === 2;
+    if (s.coup) {
+      s.intro = s.coupTicks;
+      Object.assign(s.player, { buffer: 0, dash: 0, cast: 0, superPose: 0 });
+    }
+  }
   s.phaseTick = 0;
   s.pattern = -1;
   s.clock = 0;
@@ -723,7 +753,16 @@ function moveShot(s, q) {
     q.x = p.x;
     q.y = p.y - 50;
   } else if (q.kind === 'ring') {
-    q.radius = q.age * 19;
+    const rift = q.art === 'rift';
+    q.radius = q.age * (rift ? 24 : 19);
+    if (rift) {
+      for (const h of s.hazards) {
+        if (!h.active || h.kind === 'spike' || h.kind === 'splat') continue;
+        if (Math.abs(Math.hypot(h.x - q.x, h.y - q.y) - q.radius) > h.r + 28) continue;
+        h.active = false;
+        effect(s, h.x, h.y, 6);
+      }
+    }
   } else if (q.kind === 'return') {
     if (!q.back && (q.age >= 52 || q.x < 5 || q.x > 955 || q.y < 18 || q.y > G)) {
       q.back = true;
@@ -809,7 +848,7 @@ function hit(s, q, t) {
     q.hitBoss = true;
     s.hp -= points * (s.weak ? 1.55 : 1);
     s.bossFlash = 5;
-    if (s.phase === 2) s.stats.airHits++;
+    if (s.chapter === 2 ? s.phase === 0 : !s.chapter && s.phase === 2) s.stats.airHits++;
   } else {
     q.otherMob = q.hitMob;
     q.hitMob = t.id;
@@ -879,6 +918,7 @@ function projectiles(s) {
       if (s.intro || s.status !== 'fight') return;
     } else if (
       q.kind === 'bolt' &&
+      !s.chapter &&
       !s.road &&
       !s.intro &&
       s.phase !== 2 &&
@@ -891,19 +931,44 @@ function projectiles(s) {
   }
 }
 
-export function step(s, input = {}) {
-  s.events.length = 0;
-  if (s.status !== 'fight') return;
-  s.tick++;
-  s.player.animationTick = s.tick;
-  movePlayer(s, input);
+function snowmanStage(s) {
   if (s.road) streetStep(s, insert, damage);
   else {
     boss(s);
     mobs(s);
   }
   updateHazards(s);
-  if (s.status === 'fight') {
+}
+
+const duelX = 206;
+export function finishTreeStrike(s) {
+  if (s.chapter !== 3 || !s.coup || s.phase !== 2 || s.intro <= 32) return;
+  // Film and skip bypass the long walk back in the fallback scene. Start
+  // the duel on the same mark, keeping earned energy and remaining hearts.
+  s.intro = 32;
+  Object.assign(s.player, {
+    x: duelX, y: G, vx: 0, vy: 0, facing: 1, grounded: true, upper: false,
+    inv: 0, dashCd: 0, fireCd: 0, hurt: 0, landing: 0, coyote: H.coyote,
+  });
+  for (const fx of s.fx) fx.active = false;
+}
+
+// Later chapters supply their own encounters. Reward replays need only the default stage.
+export function step(s, input = {}, stage = snowmanStage) {
+  s.events.length = 0;
+  if (s.status !== 'fight') return;
+  s.tick++;
+  s.player.animationTick = s.tick;
+  // Clear the stage for the interruption. Use regular locomotion and gravity,
+  // even when the last hit landed mid-jump or on the upper route.
+  const scene = s.chapter === 3 && s.coup && s.intro > 0;
+  if (scene) {
+    const p = s.player;
+    movePlayer(s, { move: clamp((duelX - p.x) / H.speed, -1, 1), drop: true });
+    if (!p.vx) p.facing = 1;
+  } else movePlayer(s, input);
+  stage(s, insert, damage, effect);
+  if (!scene && s.status === 'fight') {
     weapons(s, input);
     projectiles(s);
   }

@@ -15,6 +15,7 @@ export const span = 2300,
 export const upper = 244,
   spikes = [],
   waves = [];
+export { kinds as streetKinds };
 const kinds = {
   cookie: ['Пряник', 1.45, 22, 25],
   hopper: ['Снеговичок', 1.9, 22, 28],
@@ -69,7 +70,7 @@ export function startStreet(s) {
   return s;
 }
 export function floorAt(s, fromY) {
-  return s.road && s.player.upper && fromY <= upper ? upper : G;
+  return (s.road || s.twoTiers) && s.player.upper && fromY <= upper ? upper : G;
 }
 // Background and hit targets share the same tracking points. Hold each pub in view until cleared.
 const pub = 6 * span + 1080,
@@ -152,12 +153,13 @@ export function breakBalcony(s, q, x, y) {
   for (const a of s.hazards) if (a.kind === 'egg') a.active = false;
   return true;
 }
-function scroll(s) {
+export function scroll(s, endpoint, count = sections.length) {
   const road = s.road,
     p = s.player;
-  const limit = road.fire < 62 ? pub : road.blast < 114 ? balcony : finishX - 788;
+  const limit = endpoint ?? (road.fire < 62 ? pub : road.blast < 114 ? balcony : finishX - 788);
   const shift = Math.min(clamp(p.x - 310, 0, 8.15), limit - road.camera);
-  if (road.camera + shift === limit && limit !== finishX - 788) p.x = Math.min(p.x, 601 + shift);
+  if (road.camera + shift === limit && limit !== span * count - 788)
+    p.x = Math.min(p.x, 601 + shift);
   if (shift) {
     road.camera += shift;
     p.x -= shift;
@@ -170,7 +172,7 @@ function scroll(s) {
     if (s.orbit) s.orbit.anchor.x -= shift;
   }
   road.dist = p.x + road.camera;
-  road.zone = Math.min(sections.length - 1, Math.floor(road.dist / span));
+  road.zone = Math.min(count - 1, Math.floor(road.dist / span));
   if (road.chainTicks > 0 && !--road.chainTicks) road.chain = 0;
 }
 export function knockout(s, m, fx) {
@@ -178,7 +180,7 @@ export function knockout(s, m, fx) {
   m.counted = true;
   s.stats.kills++;
   const road = s.road;
-  if (m.zone >= 6) road.remaining[m.zone - 6]--;
+  if (!s.chapter && m.zone >= 6) road.remaining[m.zone - 6]--;
   road.chain++;
   road.chainTicks = 104;
   road.peak = Math.max(road.peak, road.chain);
@@ -296,43 +298,46 @@ function attack(s, m, insert) {
   m.y = clamp(m.y + vy, 85, G - (m.offset || 22));
   m.pose = m.armed ? 5 : lunging ? 6 : 1 + (Math.floor(m.age / 6) % 4);
 }
+export function arrive(s) {
+  const p = s.player,
+    road = s.road;
+  s.stats.roadTicks = s.tick;
+  s.stats.peak = road.peak;
+  for (const slots of [s.mobs, s.shots, s.hazards, s.fx]) for (const a of slots) a.active = false;
+  s.road = null;
+  s.intro = RULES.intro;
+  s.orbit = null;
+  s.aimLock = 0;
+  s.lockTicks = 0;
+  Object.assign(p, {
+    x: 184,
+    y: G,
+    vx: 0,
+    vy: 0,
+    grounded: true,
+    upper: false,
+    rise: false,
+    buffer: 0,
+    facing: 1,
+    hp: RULES.hero[s.mode],
+    inv: 0,
+    hurt: 0,
+    cast: 0,
+    superPose: 0,
+    dash: 0,
+    dashCd: 0,
+    landing: 0,
+    fireCd: 0,
+  });
+  s.events.push('phase');
+}
+
 export function streetStep(s, insert, damage) {
   scroll(s);
   const p = s.player,
     road = s.road;
   venues(s, insert);
-  if (road.blast > 113 && road.dist >= finishX) {
-    s.stats.roadTicks = s.tick;
-    s.stats.peak = road.peak;
-    for (const slots of [s.mobs, s.shots, s.hazards, s.fx]) for (const a of slots) a.active = false;
-    s.road = null;
-    s.intro = RULES.intro;
-    s.orbit = null;
-    s.aimLock = 0;
-    s.lockTicks = 0;
-    Object.assign(p, {
-      x: 184,
-      y: G,
-      vx: 0,
-      vy: 0,
-      grounded: true,
-      upper: false,
-      rise: false,
-      buffer: 0,
-      facing: 1,
-      hp: RULES.hero[s.mode],
-      inv: 0,
-      hurt: 0,
-      cast: 0,
-      superPose: 0,
-      dash: 0,
-      dashCd: 0,
-      landing: 0,
-      fireCd: 0,
-    });
-    s.events.push('phase');
-    return;
-  }
+  if (road.blast > 113 && road.dist >= finishX) return arrive(s);
   for (const x of spikes) {
     const dx = Math.abs(x - road.dist);
     // The central spike is tall, the outer shards slope down towards the snow.

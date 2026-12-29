@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
     <title>Новогодний переполох · Пивник</title>
-    <link rel="stylesheet" href="winter.css?v=5" />
+    <link rel="stylesheet" href="winter.css?v=8" />
   </head>
   <body>
     <main id="stage" aria-label="Новогодний переполох">
@@ -22,12 +22,41 @@
           <button id="pause" data-role="pause" aria-label="Пауза">Ⅱ</button>
         </div>
         <output id="callout" hidden></output>
+        <div id="story" hidden></div>
         <div id="cancel" hidden>× Отмена</div>
-        <button id="stick" data-role="stick" aria-label="Стик движения и смены яруса">
-          <i>‹</i><b id="knob"></b><i>›</i>
+        <button id="stick" class="pad" data-role="stick" aria-label="Движение и смена яруса">
+          <svg class="directions" aria-hidden="true" viewBox="0 0 100 100">
+            <path d="M43 14 50 7l7 7 M86 43l7 7-7 7 M57 86l-7 7-7-7 M14 57l-7-7 7-7" />
+          </svg>
+          <b id="knob"></b>
         </button>
-        <button id="jump" data-role="jump" aria-label="Прыжок">↑</button>
-        <button id="super" data-role="super" aria-label="Чёрная орбита"><span>✦</span></button>
+        <div id="actions" role="group" aria-label="Действия">
+          <button id="jump" class="pad" data-role="jump" aria-label="Прыжок">
+            <svg aria-hidden="true" viewBox="0 0 40 40">
+              <path d="M9 17 20 6l11 11M20 6v26M12 34h16" />
+            </svg>
+          </button>
+          <button id="fire" class="pad" data-role="fire" aria-label="Выстрел. Веди и отпусти, чтобы прицелиться" hidden>
+            <svg aria-hidden="true" viewBox="0 0 40 40">
+              <circle cx="20" cy="20" r="12" />
+              <path d="M20 3v10m0 14v10M3 20h10m14 0h10" />
+              <circle cx="20" cy="20" r="1" />
+            </svg>
+          </button>
+          <button id="super" class="pad" data-role="super" aria-label="Чёрная орбита">
+            <svg aria-hidden="true" viewBox="0 0 40 40">
+              <path d="M20 3Q22 17 36 20Q22 22 20 37Q18 22 4 20Q18 17 20 3Z" />
+              <path class="follow-up" d="M32 2v10m-5-5h10" />
+            </svg>
+            <svg class="energy" aria-hidden="true" viewBox="0 0 100 100">
+              <circle cx="50" cy="50" r="48" pathLength="100" />
+            </svg>
+          </button>
+        </div>
+      </section>
+      <section id="tree-movie" aria-label="Сцена на площади" hidden>
+        <button type="button" id="pause-movie" aria-label="Пауза">Ⅱ</button>
+        <button type="button" id="skip-movie">Пропустить ›</button>
       </section>
       <section class="screen" id="poster" tabindex="0" aria-label="Афиша и победители" hidden>
         <div class="poster-stage">
@@ -39,9 +68,9 @@
           <section class="bill">
             <h1>Новогодний<br /><em>переполох</em></h1>
             <ol class="chapters" aria-label="Главы">
-              <li><b>I</b>Безумный снеговик</li>
-              <li><b>II</b>Дед Мороз <small>Скоро</small></li>
-              <li><b>III</b>Ёлка <small>Скоро</small></li>
+              <li><button data-chapter="1" aria-pressed="true"><b>I</b>Безумный снеговик</button></li>
+              <li><button data-chapter="2" aria-pressed="false"><b>II</b>Дед Мороз</button></li>
+              <li><button data-chapter="3" aria-pressed="false"><b>III</b>Ёлка Апокалипсиса</button></li>
             </ol>
           </section>
           <section class="billing">
@@ -56,9 +85,10 @@
               <button data-mode="hardcore" aria-pressed="false">Хардкор</button>
             </div>
             <p id="mode-help">Автоогонь · Стик ↑↓ меняет ярус</p>
-            <button id="start">В путь <span id="prize-hint">➜</span></button>
+            <button id="start"><span id="route-title">В путь</span> <span id="prize-hint">➜</span></button>
             <button id="arena">Тренировка с боссом</button>
           </section>
+          <p id="hero-lock-note" role="status" hidden>Виталик недоступен в III главе</p>
           <div id="roster" role="group" aria-label="Выбор героя"></div>
         </div>
         <section class="winter-board" id="boss-winners" aria-labelledby="boss-winners-title" hidden>
@@ -68,7 +98,18 @@
       </section>
       <section class="sheet" id="intermission" hidden>
         <div class="paper">
-          <p class="eyebrow">Заснеженный двор</p>
+          <p class="eyebrow"><span id="pause-area">Заснеженный двор</span>
+            <button type="button" class="quiet" id="show-guests" hidden>Фото гостей</button>
+          </p>
+          <div id="guests" hidden>
+            <button id="photo-back" class="quiet" aria-label="Предыдущий кадр">‹</button>
+            <figure><canvas id="photo" width="288" height="512" aria-label="Кадр из титров Пивника"></canvas>
+              <figcaption id="photo-position" aria-live="polite"></figcaption>
+            </figure>
+            <button id="photo-forward" class="quiet" aria-label="Следующий кадр">›</button>
+            <button id="close-photos" class="quiet">Закрыть</button>
+          </div>
+          <p class="combo-guide">Полный заряд ✦ · Двойной тап или X дважды — «Полярный разлом»</p>
           <h2>Антракт</h2>
           <div class="options">
             <label
@@ -107,7 +148,9 @@
           <p id="result-text"></p>
           <p id="prize" role="status" hidden></p>
           <button class="practice" id="claim-again" hidden>Повторить проверку</button>
-          <p id="sequel" hidden>Глава II · Дед Мороз — скоро</p>
+          <p id="continue-hero-note" hidden></p>
+          <button id="continue-story" class="primary" hidden>Глава II · За кегой →</button>
+          <p id="sequel" hidden></p>
           <div class="actions">
             <button class="primary" id="retry">Ещё раз →</button
             ><button class="quiet" id="choose">К афише</button
@@ -138,6 +181,6 @@
         </div>
       </section>
     </main>
-    <script type="module" src="main.mjs?v=4"></script>
+    <script type="module" src="main.mjs?v=7"></script>
   </body>
 </html>

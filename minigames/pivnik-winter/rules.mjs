@@ -93,12 +93,16 @@ export function shotOrigin(p, angle = p.angle) {
 export function aimAt(p, x, y) {
   return manualRay(p, x, y).angle;
 }
-export function manualRay(p, x, y) {
+export function manualRay(p, x, y, edgeAim = true) {
   const poseAngle =
     Math.abs(x - p.x) < 0.001 && Math.abs(y - p.y + 60) < 0.001
       ? p.angle
       : Math.atan2(y - (p.y - 60), x - p.x);
   const origin = shotOrigin(p, poseAngle);
+  // Aiming at the boundary must not turn a shot back into the arena
+  // if the animated hand extends beyond it. Keep the actual launch point.
+  if (edgeAim && (x === 0 || x === RULES.width || y === 0 || y === RULES.height))
+    return { origin, poseAngle, angle: poseAngle };
   const dx = x - origin.x,
     dy = y - origin.y;
   const angle = Math.hypot(dx, dy) < 6 ? p.angle : Math.atan2(dy, dx);
