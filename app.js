@@ -1925,7 +1925,8 @@ async function openLabGame(game) {
   }
   if (!chess) {
     if (winter) openWinterViewport(dialog);
-    mountLabGame(dialog, winter ? '/winter-fight/?lab=1&v=4' : '/run/?lab=1', title);
+    // VK Hosting serves the file but can return 403 for the directory URL.
+    mountLabGame(dialog, winter ? '/winter-fight/index.html?lab=1&v=4' : '/run/?lab=1', title);
     return;
   }
 
