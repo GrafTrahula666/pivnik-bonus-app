@@ -1279,7 +1279,7 @@ Total across these four: ~11,430 lines. This is the real size of the "cut by
 layers" job — bigger than the patch-chain, and the part with the most user-facing
 risk if split carelessly.
 
-### VK launch and session recovery
+### VK launch and shared session recovery
 
 Both the standalone and VK Hosting clients use `vk-platform.js`. Signed
 launch data in the URL or fragment take the immediate path. If Bridge has
@@ -1287,10 +1287,11 @@ not supplied all launch parameters, wait for the bounded initialization
 attempt and retry the read once. Never submit incomplete launch data.
 An aborted login cannot authenticate late. A server rejection allows one
 refresh of stale launch data only if the retry has not already been used.
-The server still validates every signature. On VK session restore, only
+The server still validates every signature. On VK and Telegram session restore, only
 a timeout, a network failure or HTTP 502/503/504 warrants one automatic
 retry of GET /api/bootstrap (6 s, 450 ms pause, 2.5 s). Only a 401 clears
-the saved session. Keep the tests in
+the saved session. Keep the error visible until the user retries. HTTP 403
+and 429 do not trigger automatic login or retries. Keep the tests in
 `test/vk-startup-recovery.test.js` and the VK Hosting browser checks in sync.
 
 ## The two-server split is the sharpest edge

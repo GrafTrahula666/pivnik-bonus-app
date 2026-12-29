@@ -1174,13 +1174,13 @@ function enableLiteMode() {
 
 setTimeout(() => {
   const bootScreen = $('#bootScreen');
-  if (!bootScreen || bootScreen.classList.contains('hidden') || (IS_VK && bootScreen.classList.contains('error'))) return;
+  if (!bootScreen || bootScreen.classList.contains('hidden') || bootScreen.classList.contains('error')) return;
   $('#bootText').textContent = 'Почти готово…';
 }, BOOT_FAILSAFE_MS / 2);
 
 setTimeout(() => {
   const bootScreen = $('#bootScreen');
-  if (!bootScreen || bootScreen.classList.contains('hidden') || (IS_VK && bootScreen.classList.contains('error'))) return;
+  if (!bootScreen || bootScreen.classList.contains('hidden') || bootScreen.classList.contains('error')) return;
   if (state.profile) {
     finishBoot();
     toast('Часть данных продолжает загружаться');
@@ -3007,15 +3007,15 @@ async function boot() {
             // retry to this read and keep both attempts below BOOT_FAILSAFE_MS.
             const transient = error?.code === 'TIMEOUT' || error?.name === 'TypeError'
               || [502, 503, 504].includes(error?.status);
-            if (!IS_VK || !transient) throw error;
+            if (!transient) throw error;
             await delay(450);
             return api('/api/bootstrap', { retries: 0, timeoutMs: 2500 });
           });
           applyProfilePayload(bootstrap);
         } catch (error) {
-          // A transport failure does not invalidate a signed session. In VK an
-          // unnecessary re-auth can strand a warm WebView with expired launch params.
-          if (IS_VK && error?.status !== 401) throw error;
+          // Only the server's 401 rejects the stored session. A transient
+          // failure can outlive the launch data in either Telegram or VK.
+          if (error?.status !== 401) throw error;
           if (IS_VK) window.__PIVNIK_VK_DIAGNOSTICS__?.emit('VK_SESSION_REJECTED', { status: error.status });
           console.warn('Stored session rejected:', error);
           state.token = '';
