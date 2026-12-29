@@ -71,7 +71,17 @@ test('live request: missing token never calls network', async () => {
 });
 
 test('live request: API 403 fails closed without printing token', async () => {
-  await assert.rejects(fetchEffectiveRules('private-token', async () => ({ ok: false, status: 403 })), /HTTP 403/);
+  const token = 'fixture-only-token-403';
+  let bodyReads = 0;
+  const readBody = async () => { bodyReads++; return 'fixture-only-response'; };
+  await assert.rejects(fetchEffectiveRules(token, async () => ({
+    ok: false, status: 403, text: readBody, json: readBody,
+  })), error => {
+    assert.match(error.message, /HTTP 403/);
+    assert.doesNotMatch(error.message, /fixture-only-token-403|fixture-only-response/);
+    return true;
+  });
+  assert.equal(bodyReads, 0);
 });
 
 test('live request: uses branch effective rules endpoint', async () => {
