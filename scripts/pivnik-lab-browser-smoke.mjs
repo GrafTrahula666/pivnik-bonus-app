@@ -21,7 +21,7 @@ const server = createServer(async (req, res) => {
     const isVk = servingPlatform === 'vk';
     const base = isVk ? path.join(root, 'vk-hosting-build') : root;
     let name = decodeURIComponent(u.pathname).replace(/^\/+/, '') || 'index.html';
-    if (name === 'run/' || name === 'winter-fight/') name += 'index.html';
+    if (name === 'run/' || (!isVk && name === 'winter-fight/')) name += 'index.html';
     const file = path.resolve(base, isVk ? name : name.replace(/^run\//, 'minigames/pivnik-run/').replace(/^winter-fight\//, 'minigames/pivnik-winter/'));
     assert(file.startsWith(base + path.sep));
     const data = name === 'index.html' && !isVk ? tgIndex : await fs.readFile(file);
@@ -378,6 +378,8 @@ try {
       if (width === 390) {
         await page.locator('#labWinterFight').click();
         const winter = page.frameLocator('#labGameDialog iframe');
+        await winter.locator('#poster [data-chapter="3"]').waitFor();
+        assert.equal(await winter.locator('#poster .mystery').innerText(), '?');
         const winners = winter.locator('#boss-winners');
         await winners.getByText('Победитель QA', { exact: true }).waitFor();
         await winners.getByRole('button', { name: 'Показать ещё' }).click();
