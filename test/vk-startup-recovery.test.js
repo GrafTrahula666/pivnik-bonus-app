@@ -29,13 +29,13 @@ function bootHarness({ api, token = 'valid-session', vk = true } = {}) {
   return { context, storage, state, events, boot: () => vm.runInContext('boot()', context) };
 }
 
-test('VK keeps the original startup error visible through both watchdog timers', () => {
+for (const vk of [true, false]) test(`${vk ? 'VK' : 'Telegram'} keeps the original startup error visible through both watchdog timers`, () => {
   const timers = [];
   const text = { textContent: 'Missing launch data • fixture' };
   const screen = { classList: { contains: value => value === 'error' } };
   const watchdog = source.slice(source.indexOf("setTimeout(() => {\n  const bootScreen = $('#bootScreen');"), source.indexOf('function updateNetworkBadge()'));
   vm.runInNewContext(watchdog, {
-    IS_VK: true, PLATFORM_NAME: 'VK', BOOT_FAILSAFE_MS: 10000, window: {}, state: {},
+    IS_VK: vk, PLATFORM_NAME: vk ? 'VK' : 'Telegram', BOOT_FAILSAFE_MS: 10000, window: {}, state: {},
     $: id => id === '#bootText' ? text : screen,
     setTimeout: fn => timers.push(fn),
     showBootActions: message => { text.textContent = message; }
@@ -132,9 +132,11 @@ test('Concurrent VK boot calls share one profile request and one completion', as
 for (const failure of [502, 503, 504, 429, 403, 'TIMEOUT', 'NETWORK']) {
   test(`Telegram keeps the stored session on ${failure} and can retry with expired launch data`, async () => {
     const requests = [];
+    const transient = ![429, 403].includes(failure);
+    let restored = false;
     const h = bootHarness({ vk: false, api: async path => {
       requests.push(path);
-      if (requests.length === 1) {
+      if (!restored) {
         if (failure === 'NETWORK') throw new TypeError('Failed to fetch');
         throw Object.assign(new Error('temporary failure'),
           typeof failure === 'number' ? { status: failure } : { code: failure });
@@ -145,15 +147,36 @@ for (const failure of [502, 503, 504, 429, 403, 'TIMEOUT', 'NETWORK']) {
     assert.equal(h.state.token, 'valid-session');
     assert.equal(h.storage.get('pivnik_session'), 'valid-session');
     assert.equal(h.state.profile, null);
-    assert.deepEqual(requests, ['/api/bootstrap']);
+    assert.equal(requests.length, transient ? 2 : 1);
     assert.equal(h.events.includes('complete'), false);
+    restored = true;
     await h.boot();
-    assert.deepEqual(requests, ['/api/bootstrap', '/api/bootstrap']);
+    assert.equal(requests.length, transient ? 3 : 2);
+    assert.ok(requests.every(path => path === '/api/bootstrap'));
     assert.equal(h.events.includes('auth'), false);
     assert.equal(h.events.filter(event => event === 'complete').length, 1);
     assert.equal(h.state.profile.balance, 321);
   });
 }
+
+test('Telegram recovers after one lost read without a new login or a button press', async () => {
+  let reads = 0;
+  let budget = 0;
+  const h = bootHarness({ vk: false, api: async (path, options) => {
+    assert.equal(path, '/api/bootstrap');
+    assert.equal(options.retries, 0);
+    budget += options.timeoutMs;
+    if (++reads === 1) throw new TypeError('Failed to fetch');
+    return { profile: { id: 'tg-user', balance: 321 } };
+  } });
+  h.context.delay = async ms => { budget += ms; };
+  await h.boot();
+  assert.equal(reads, 2);
+  assert.ok(budget > 6000 && budget < 10000);
+  assert.deepEqual(h.events, ['complete']);
+  assert.equal(h.storage.get('pivnik_session'), 'valid-session');
+  assert.equal(h.state.profile.balance, 321);
+});
 
 test('Telegram discards a rejected session on 401 and authenticates exactly once', async () => {
   const h = bootHarness({ vk: false, api: async () => {
