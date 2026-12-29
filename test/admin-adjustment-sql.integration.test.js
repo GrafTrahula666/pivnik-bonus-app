@@ -145,3 +145,63 @@ test('adjustment SQL: missing client and overdraft roll back; next valid request
   assert.deepEqual(await h.adjust(-100), { status: 200, body: { ok: true, balance: 0 } });
   assert.equal(h.releases, 3);
 });
+
+test('adjustment SQL: delayed replay returns historical balance without reversing newer debit', async t => {
+  const h = await harness(t);
+  assert.deepEqual(await h.adjust(25), { status: 200, body: { ok: true, balance: 125 } });
+  assert.deepEqual(await h.adjust(-10, { key: 'later-debit-fixture' }), { status: 200, body: { ok: true, balance: 115 } });
+  const committed = await h.snapshot();
+  assert.deepEqual(await h.adjust(25), { status: 200, body: { ok: true, balance: 125, replayed: true } });
+  assert.deepEqual(await h.snapshot(), committed);
+  assert.equal(Number(committed.wallets[0].balance), 115);
+  assert.equal(committed.journal.length, 2);
+  assert.equal(h.releases, 3);
+});
+
+test('adjustment SQL: wallet UPDATE constraint failure leaves journal untouched; same key can retry', async t => {
+  const h = await harness(t);
+  const before = await h.snapshot();
+  await h.db.exec('ALTER TABLE wallets ADD CONSTRAINT fixture_wallet_update_failure CHECK (balance <= 100)');
+  assert.equal((await h.adjust(25)).status, 500);
+  assert.deepEqual(await h.snapshot(), before);
+  assert.equal(h.releases, 1);
+  await h.db.exec('ALTER TABLE wallets DROP CONSTRAINT fixture_wallet_update_failure');
+  assert.deepEqual(await h.adjust(25), { status: 200, body: { ok: true, balance: 125 } });
+  const committed = await h.snapshot();
+  assert.equal(Number(committed.wallets[0].balance), 125);
+  assert.equal(committed.journal.length, 1);
+  assert.deepEqual(await h.adjust(25), { status: 200, body: { ok: true, balance: 125, replayed: true } });
+  assert.deepEqual(await h.snapshot(), committed);
+  assert.equal(h.releases, 3);
+});
+
+test('adjustment SQL: stale, deleted and merged admin sessions are denied before wallet transaction', async t => {
+  const h = await harness(t);
+  const before = await h.snapshot();
+  for (const [invalid, restore] of [
+    ['UPDATE users SET session_version = 2 WHERE id = 10', 'UPDATE users SET session_version = 1 WHERE id = 10'],
+    ['UPDATE users SET deleted_at = NOW() WHERE id = 10', 'UPDATE users SET deleted_at = NULL WHERE id = 10'],
+    ['UPDATE users SET merged_into_user_id = 11 WHERE id = 10', 'UPDATE users SET merged_into_user_id = NULL WHERE id = 10']
+  ]) {
+    await h.db.exec(invalid);
+    assert.equal((await h.adjust(25)).status, 401);
+    assert.equal(h.connections, 0);
+    assert.deepEqual(await h.snapshot(), before);
+    await h.db.exec(restore);
+  }
+  assert.equal((await h.adjust(25)).status, 200);
+  assert.equal(h.connections, 1);
+  assert.equal(h.releases, 1);
+});
+
+test('adjustment SQL: unlimited and merged target accounts cannot change the wallet or journal', async t => {
+  const h = await harness(t);
+  const before = await h.snapshot();
+  await h.db.exec('UPDATE users SET unlimited_bonus = TRUE WHERE id = 20');
+  assert.equal((await h.adjust(25)).status, 400);
+  assert.deepEqual(await h.snapshot(), before);
+  await h.db.exec('UPDATE users SET unlimited_bonus = FALSE, merged_into_user_id = 21 WHERE id = 20');
+  assert.equal((await h.adjust(25)).status, 404);
+  assert.deepEqual(await h.snapshot(), before);
+  assert.equal(h.releases, 2);
+});
