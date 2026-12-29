@@ -29,9 +29,12 @@ import ru.evotor.framework.receipt.ReceiptApi;
 import ru.pivnik.evotor.core.ReceiptBinding;
 import ru.pivnik.evotor.core.RedemptionOperation;
 import ru.pivnik.evotor.core.PivnikQr;
+import ru.pivnik.evotor.core.CustomerRequests;
+import ru.pivnik.evotor.core.CheckoutTraffic;
 
 /** Explicit cashier-selected native discount tile. Never creates a fictitious payment/product. */
 public final class RedemptionActivity extends IntegrationActivity {
+    private static final int DETAIL_WAIT_MS = 5_000;
     private Bridge bridge;
     private RedemptionJournal journal;
     private String receiptUuid;
@@ -138,7 +141,8 @@ public final class RedemptionActivity extends IntegrationActivity {
         if (active.userId.equals(beerClient) && active.boundAtMillis==beerBoundAt) return;
         beerMl=0; beerClient=active.userId; beerBoundAt=active.boundAtMillis;
         runOnUiThread(this::showVolume);
-        JSONObject answer=PivnikApi.beer(bridge.settings,request("status").put("clientId",active.userId));
+        JSONObject query=request("status").put("clientId",active.userId);
+        JSONObject answer=CustomerRequests.await(() -> PivnikApi.beer(bridge.settings,query),DETAIL_WAIT_MS);
         if (!receiptUuid.equals(answer.getString("receiptUuid")) || !active.userId.equals(answer.getString("clientId"))) throw new IllegalStateException("Обновите клиента в этом чеке.");
         if (!answer.isNull("beerMl")) {
             long value=RedemptionOperation.integer(answer,"beerMl");
@@ -239,40 +243,49 @@ public final class RedemptionActivity extends IntegrationActivity {
             basket=current(); operation=journal.get(receiptUuid);
             guest=bridge.policy.bindingFor(receiptUuid,System.currentTimeMillis());
             showCustomer(guest);
-            try { loadVolume(guest); }
-            catch (Exception unavailable) {
-                beerClient=null; // a later refresh retries; never mistake a failed read for a saved selection.
-                runOnUiThread(() -> scanStatus.setText("Объём пока не подтверждён. При переходе к оплате повторим сохранение."));
+            try (CheckoutTraffic.Turn ignored = guest==null && operation==null ? null : bridge.checkoutTurn()) {
+                loadDetails();
             }
-            if (operation!=null) {
-                JSONObject row=PivnikApi.redemption(bridge.settings,request("status").put("operationId",operation.operationId)).optJSONObject("redemption");
-                if (row!=null && !operation.matchesServer(row)) throw new IllegalStateException("На сервере другая операция. Не применяйте скидку повторно.");
-                if (row!=null && "released".equals(row.getString("state")) && basket.documentDiscountCents==0) {
-                    if (!journal.clear(receiptUuid,operation.operationId)) throw new IllegalStateException("Операция изменилась. Нажмите «Обновить»."); operation=null;
-                } else if (row!=null && "committed".equals(row.getString("state"))) {
-                    throw new IllegalStateException("Списание уже подтверждено закрытым чеком. Вернитесь к продаже.");
-                } else if (row!=null && "review".equals(row.getString("state"))) {
-                    throw new IllegalStateException("Закрытый чек требует сверки. Не применяйте списание повторно; обратитесь к разработчику.");
-                } else {
-                    if (row!=null && "reserved".equals(row.getString("state")) && "requested".equals(operation.phase)) {
-                        operation=operation.phase("reserved"); journal.save(operation);
-                    }
-                    showOperation(); return;
-                }
-            }
-            if (guest==null) { show("Отсканируйте QR клиента или введите его короткий код в этом окне."); return; }
-            if (basket.hasPayment) throw new IllegalStateException("В чеке уже есть оплата. Списание выбирается до начала оплаты.");
-            if (basket.foreignLoyalty) throw new IllegalStateException("В чеке уже выбрана другая программа лояльности. Сначала отмените её штатным способом.");
-            if (basket.documentDiscountCents!=0) throw new IllegalStateException("В чеке уже есть скидка. Сначала отмените её штатным способом, затем откройте списание.");
-            JSONObject answer=PivnikApi.redemption(bridge.settings,quoteRequest("quote",basket,guest.userId));
-            if (!guest.userId.equals(answer.getString("clientId")) || RedemptionOperation.integer(answer,"totalCents")!=basket.beforeDocumentDiscountCents
-                    || answer.optJSONObject("redemption")!=null) throw new IllegalStateException("Нужно сверить сохранённое списание. Нажмите «Обновить».");
-            long balance=RedemptionOperation.integer(answer,"balance"); maxPoints=RedemptionOperation.integer(answer,"maxPoints");
-            if (maxPoints>balance || maxPoints>basket.beforeDocumentDiscountCents*30L/10000L) throw new IllegalStateException("Некорректный ответ сервиса.");
-            current();
-            show("Можно списать: "+maxPoints+" баллов (до 30% чека).\n1 балл = 1 ₽. Остаток — наличными или картой.");
-            runOnUiThread(() -> amount.setText(Long.toString(maxPoints)));
         });
+    }
+
+    private void loadDetails() throws Exception {
+        try { loadVolume(guest); }
+        catch (Exception unavailable) {
+            beerClient=null; // a later refresh retries; never mistake a failed read for a saved selection.
+            runOnUiThread(() -> scanStatus.setText("Объём пока не подтверждён. При переходе к оплате повторим сохранение."));
+        }
+        if (operation!=null) {
+            JSONObject query=request("status").put("operationId",operation.operationId);
+            JSONObject row=CustomerRequests.await(() -> PivnikApi.redemption(bridge.settings,query),DETAIL_WAIT_MS)
+                    .optJSONObject("redemption");
+            if (row!=null && !operation.matchesServer(row)) throw new IllegalStateException("На сервере другая операция. Не применяйте скидку повторно.");
+            if (row!=null && "released".equals(row.getString("state")) && basket.documentDiscountCents==0) {
+                if (!journal.clear(receiptUuid,operation.operationId)) throw new IllegalStateException("Операция изменилась. Нажмите «Обновить»."); operation=null;
+            } else if (row!=null && "committed".equals(row.getString("state"))) {
+                throw new IllegalStateException("Списание уже подтверждено закрытым чеком. Вернитесь к продаже.");
+            } else if (row!=null && "review".equals(row.getString("state"))) {
+                throw new IllegalStateException("Закрытый чек требует сверки. Не применяйте списание повторно; обратитесь к разработчику.");
+            } else {
+                if (row!=null && "reserved".equals(row.getString("state")) && "requested".equals(operation.phase)) {
+                    operation=operation.phase("reserved"); journal.save(operation);
+                }
+                showOperation(); return;
+            }
+        }
+        if (guest==null) { show("Отсканируйте QR клиента или введите его короткий код в этом окне."); return; }
+        if (basket.hasPayment) throw new IllegalStateException("В чеке уже есть оплата. Списание выбирается до начала оплаты.");
+        if (basket.foreignLoyalty) throw new IllegalStateException("В чеке уже выбрана другая программа лояльности. Сначала отмените её штатным способом.");
+        if (basket.documentDiscountCents!=0) throw new IllegalStateException("В чеке уже есть скидка. Сначала отмените её штатным способом, затем откройте списание.");
+        JSONObject quote=quoteRequest("quote",basket,guest.userId);
+        JSONObject answer=CustomerRequests.await(() -> PivnikApi.redemption(bridge.settings,quote),DETAIL_WAIT_MS);
+        if (!guest.userId.equals(answer.getString("clientId")) || RedemptionOperation.integer(answer,"totalCents")!=basket.beforeDocumentDiscountCents
+                || answer.optJSONObject("redemption")!=null) throw new IllegalStateException("Нужно сверить сохранённое списание. Нажмите «Обновить».");
+        long balance=RedemptionOperation.integer(answer,"balance"); maxPoints=RedemptionOperation.integer(answer,"maxPoints");
+        if (maxPoints>balance || maxPoints>basket.beforeDocumentDiscountCents*30L/10000L) throw new IllegalStateException("Некорректный ответ сервиса.");
+        current();
+        show("Можно списать: "+maxPoints+" баллов (до 30% чека).\n1 балл = 1 ₽. Остаток — наличными или картой.");
+        runOnUiThread(() -> amount.setText(Long.toString(maxPoints)));
     }
 
     private JSONObject quoteRequest(String action, ReceiptBasket value, String clientId) throws Exception {

@@ -80,6 +80,11 @@ for(const kind of ['express','gateway'])test(`${kind}: real auth and POS routes 
   const issued=await request('/api/admin/pos/devices','Bearer '+token(3),{storeId:'bar',externalDeviceId:'fixture',label:'Fixture'});assert.equal(issued.status,200);
   const device='Device '+issued.body.deviceToken;
   const resolved=await request('/api/device/pos/qr/resolve',device,{payload:'PVK-AAAA-2222'});assert.equal(resolved.status,200);assert.deepEqual(resolved.body,{client:{id:'1',firstName:'Client'}});assert.equal(resolved.cache,'no-store');
+  const lookup = { operation:'resolve', payload:'PVK-AAAA-2222' };
+  const fallback = await request('/api/device/pos/receipts/bind', device, lookup);
+  assert.deepEqual(fallback, resolved);
+  assert.equal((await request('/api/device/pos/receipts/bind', device, { ...lookup, receiptUuid:'other' })).status,400);
+  assert.equal((await request('/api/device/pos/receipts/bind', 'Bearer forged', lookup)).status,401);
   const proxied=(key)=>fetch(app.base+'/api/device/pos/qr/resolve',{method:'POST',headers:{authorization:'Bearer evotor-cloud-token','x-pivnik-device-key':key,'content-type':'application/json'},body:JSON.stringify({payload:'PVK-AAAA-2222'})});
   assert.equal((await proxied(issued.body.deviceToken)).status,200);assert.equal((await proxied('pvpos_forged')).status,401);
   for(const qr of ['PVK-CCCC-4444','PVK-DDDD-5555'])assert.equal((await request('/api/device/pos/qr/resolve',device,{payload:qr})).status,404);
