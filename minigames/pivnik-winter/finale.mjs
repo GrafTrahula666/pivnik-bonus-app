@@ -32,7 +32,7 @@ export const finalIce = stops.flatMap((_, i) => {
   if (i < stops.length - 1) obstacles.push([span * i + 1710 - (i % 3) * 70, i % 2 ? G : upper]);
   return obstacles;
 });
-export const finalHealth = [32, 32, 14, 24, 34];
+export const finalHealth = [32, 32, 1000, 500, 500];
 export const finalPhases = [
   'Ёлка Апокалипсиса',
   'Стальные ветви',
@@ -97,20 +97,22 @@ export function setupFinal(s, phase) {
   s.stats.landings = 0;
 }
 
-// All timing is in fixed 60 Hz simulation ticks. The return is a fresh cue,
-// not a silent second collision on the same line.
-
+// Keep cues, collisions and animation on fixed 60 Hz ticks. Only Vitalik's
+// attacks run at 1.10x. The opening to counterattack is unchanged.
+const vitalikTicks = (ticks) => Math.round(ticks / 1.1);
 const styles = [
   {
     moves: [['pinch', 'vertical'], 'chains', 'rush', 'uppercut'],
-    follow: 46,
+    follow: vitalikTicks(46),
     reach: 121,
     gap: 53,
-    tell: 61,
+    tell: 1 + vitalikTicks(60), // The first warning is shown on tick 1.
     recover: 65,
-    flight: 40,
-    between: 10,
-    hold: 51,
+    flight: vitalikTicks(40),
+    between: vitalikTicks(10),
+    hold: vitalikTicks(51),
+    shift: vitalikTicks(29),
+    strike: vitalikTicks(15),
   },
   {
     moves: [['cross', 'pinch'], 'chains', 'clap', 'uppercut', ['vertical', 'cross'], 'rush'],
@@ -238,6 +240,7 @@ function prepare(s) {
     const style = styles[s.rage ? 3 : s.phase - 2];
     s.flight = style.flight;
     s.between = style.between;
+    s.chainShift = style.shift ?? 29;
     s.chainTurn = s.flight + s.between + 1;
     s.chainReturn = s.chainTurn + style.hold;
     const move = style.moves[n % style.moves.length];
@@ -260,7 +263,7 @@ function prepare(s) {
           ? s.tell + s.chainReturn + s.chainTurn
           : s.move === 'double'
             ? s.echo + 12
-            : s.tell + 15;
+            : s.tell + (style.strike ?? 15);
     }
     s.end = s.rest + (s.move === 'clap' ? 9 : style.recover);
     s.fromX = s.bodyX;
@@ -384,7 +387,7 @@ export function bladeAt(s, index, time = s.clock) {
   const x = start + (edge - start) * (back ? 1 - u : u);
   const y0 = s.lane - 42;
   const y1 = G + upper - s.lane - 42;
-  const shift = clamp((time - s.tell - s.chainTurn) / 29, 0, 1);
+  const shift = clamp((time - s.tell - s.chainTurn) / s.chainShift, 0, 1);
   const y = y0 + (y1 - y0) * shift + Math.sin(u * Math.PI) * (index ? 14 : -14);
   return { x, y, back, active: t <= s.flight || back };
 }
@@ -402,7 +405,7 @@ function sweep(s, damage) {
 }
 function fury(s, damage) {
   const k = s.clock;
-  const turn = clamp((k - s.tell) / 14, 0, 1);
+  const turn = clamp((k - s.tell) / (s.rest - s.tell - 1), 0, 1);
   s.bodyX = s.fromX + (s.toX - s.fromX) * turn;
   if (s.move === 'chains') sweep(s, damage);
   else if (s.move === 'crossfire') {

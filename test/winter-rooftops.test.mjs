@@ -264,6 +264,34 @@ function sceneryAt(distance, tick = 2016) {
   return calls;
 }
 
+test('chapter two keeps the DJ, rider and wedding banner clear of the upper platform', () => {
+  for (const [zone, bottom] of [[1, 0.63], [2, 0.60], [3, 0.58]]) {
+    const calls = sceneryAt(zone * span + 1000);
+    const bg = calls.get('roof-bg' + zone);
+    assert.ok(bg.y + bg.h * bottom < upper - 2);
+    if (zone === 1) assert.equal(bg.frame, 'roof-clinic');
+    if (zone === 2) {
+      assert.ok(bg.y + bg.h * 0.85 < calls.get('roof-floor2').y);
+      assert.ok(bg.x + bg.w * 0.35 > 350);
+    }
+  }
+});
+
+test('the chimney pair is in frame throughout the rooftop line', () => {
+  const s = begin(-1);
+  s.road.zone = 6;
+  for (let x = 0; x < span; x += 10) {
+    s.road.dist = 6 * span + x;
+    if (x <= 1040 || x >= 1910) {
+      assert.equal(storyLine(s), '');
+      continue;
+    }
+    assert.match(storyLine(s), /Кирилл и Виталик.*сидим, курим/);
+    const roof = sceneryAt(s.road.dist).get('roof-bg6');
+    assert.ok(roof.x + 0.846 * roof.w > 640 && roof.x + 0.955 * roof.w < 960);
+  }
+});
+
 test('the floor extends behind the lower lane and the bar counter carries the upper lane', () => {
   for (let zone = 1; zone <= 4; zone++) {
     const calls = sceneryAt(zone * span + 1100);

@@ -440,7 +440,7 @@ function giant(scene, s, t, simple, endTime) {
   const y =
     G +
     (win ? 0 : Math.sin(t * 0.096) * 2) -
-    (air ? Math.sin(((k - s.tell) * Math.PI) / 15) * 44 : 0);
+    (air ? Math.sin(((k - s.tell) * Math.PI) / (s.rest - s.tell)) * 44 : 0);
   scene.shadow.fillStyle(0x140d23, 0.45);
   scene.shadow.fillEllipse(x, G, 175 * scale, 20);
   if (s.phase >= 3 && !win) {

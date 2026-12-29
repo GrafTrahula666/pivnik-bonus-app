@@ -38,6 +38,7 @@ export function storyLine(s) {
   if (zone === 1 && x > 300 && x < 1390) return 'Назад в «Пивник»!';
   if (zone === 4 && x > 350 && x < 1610) return 'Каролина • «Вашу кегу Дед увёз!»';
   if (zone === 5 && x > 260 && x < 1500) return 'След от саней ведёт на крыши…';
+  if (zone === 6 && x > 1040 && x < 1910) return 'Кирилл и Виталик • «Да мы тут сидим, курим»';
   return '';
 }
 export const roofFinish = roofSections.length * span;
