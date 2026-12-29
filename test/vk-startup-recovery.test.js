@@ -68,6 +68,43 @@ test('Concurrent VK boot calls share one profile request and one completion', as
   assert.equal(h.events.filter((event) => event === 'complete').length, 1);
 });
 
+for (const failure of [502, 503, 504, 429, 403, 'TIMEOUT', 'NETWORK']) {
+  test(`Telegram keeps the stored session on ${failure} and can retry with expired launch data`, async () => {
+    const requests = [];
+    const h = bootHarness({ vk: false, api: async path => {
+      requests.push(path);
+      if (requests.length === 1) {
+        if (failure === 'NETWORK') throw new TypeError('Failed to fetch');
+        throw Object.assign(new Error('temporary failure'),
+          typeof failure === 'number' ? { status: failure } : { code: failure });
+      }
+      return { profile: { id: 'tg-user', balance: 321 } };
+    } });
+    await h.boot();
+    assert.equal(h.state.token, 'valid-session');
+    assert.equal(h.storage.get('pivnik_session'), 'valid-session');
+    assert.equal(h.state.profile, null);
+    assert.deepEqual(requests, ['/api/bootstrap']);
+    assert.equal(h.events.includes('complete'), false);
+    await h.boot();
+    assert.deepEqual(requests, ['/api/bootstrap', '/api/bootstrap']);
+    assert.equal(h.events.includes('auth'), false);
+    assert.equal(h.events.filter(event => event === 'complete').length, 1);
+    assert.equal(h.state.profile.balance, 321);
+  });
+}
+
+test('Telegram discards a rejected session on 401 and authenticates exactly once', async () => {
+  const h = bootHarness({ vk: false, api: async () => {
+    throw Object.assign(new Error('session expired'), { status: 401 });
+  } });
+  await h.boot();
+  assert.equal(h.storage.has('pivnik_session'), false);
+  assert.equal(h.state.token, '');
+  assert.equal(h.events.filter(event => event === 'auth').length, 1);
+  assert.equal(h.events.includes('complete'), false);
+});
+
 test('Telegram returning-session boot still completes without calling social auth', async () => {
   const h = bootHarness({ vk: false, api: async () => ({ profile: { id: 'tg-user' } }) });
   await h.boot();

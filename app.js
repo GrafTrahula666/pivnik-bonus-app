@@ -3005,9 +3005,9 @@ async function boot() {
           const bootstrap = await api('/api/bootstrap', { retries: 0, timeoutMs: 6000 });
           applyProfilePayload(bootstrap);
         } catch (error) {
-          // A transport failure does not invalidate a signed session. In VK an
-          // unnecessary re-auth can strand a warm WebView with expired launch params.
-          if (IS_VK && error?.status !== 401) throw error;
+          // Only the server's 401 rejects the stored session. A transient
+          // failure can outlive the launch data in either Telegram or VK.
+          if (error?.status !== 401) throw error;
           if (IS_VK) window.__PIVNIK_VK_DIAGNOSTICS__?.emit('VK_SESSION_REJECTED', { status: error.status });
           console.warn('Stored session rejected:', error);
           state.token = '';
