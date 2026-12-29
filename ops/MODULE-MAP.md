@@ -836,52 +836,42 @@ risk if split carelessly.
 
 ## The two-server split is the sharpest edge
 
-**Verified against main `c92ed7cd65f1a96d94363c2b7e212424ab078a73` on 2026-11-01.**
-`universal-server.js` is the actual gateway launched by `package.json:start`.
-It directly handles selected requests before its fallback `proxyRequest` to the
-Express `server.js` child. The following inventory is by **HTTP method + exact
-literal path** in current source, not by stale line counts or an assumed shared
-handler. There is **no demonstrated automated parity test for all these routes**;
-review and regression must compare their actual semantics, not only filenames.
+Source snapshot on 2026-12-29 · [main `6f32f95f`](https://github.com/GrafTrahula666/pivnik-bonus-app/tree/6f32f95f590356dd25422a20d48ea238e4d97794).
+Line numbers refer to the tracked sources at that commit, before materialization.
+The table matches literal Express declarations against gateway branches with
+the same HTTP method and exact API path. It covers 11 application routes and
+one health endpoint. A match alone says nothing about response parity.
 
-**A) Ten overlapping user-facing routes: separate handlers in both servers.**
-
-| Method and path | Express `server.js` | Gateway `universal-server.js` |
+| Method and path | [Express](https://github.com/GrafTrahula666/pivnik-bonus-app/blob/6f32f95f590356dd25422a20d48ea238e4d97794/server.js) | [Gateway](https://github.com/GrafTrahula666/pivnik-bonus-app/blob/6f32f95f590356dd25422a20d48ea238e4d97794/universal-server.js) |
 | --- | ---: | ---: |
-| `POST /api/auth` | 1652 | 3376 |
-| `GET /api/me` | 1745 | 3420 |
-| `PUT /api/me/profile` | 1873 | 3453 |
-| `DELETE /api/me/account` | 1757 | 3465 |
-| `POST /api/me/consent` | 1792 | 3520 |
-| `POST /api/me/beta-tester/claim` | 1809 | 3529 |
-| `GET /api/leaderboard/monthly` | 1964 | 3476 |
-| `POST /api/staff/activate` | 2119 | 3597 |
-| `POST /api/staff/qr/resolve` | 2161 | 3578 |
-| `GET /api/admin/users` | 3450 | 3509 |
+| `GET /api/health` | 1666 | 3319 |
+| `POST /api/auth` | 1680 | 3393 |
+| `GET /api/me` | 1773 | 3437 |
+| `DELETE /api/me/account` | 1785 | 3482 |
+| `POST /api/me/consent` | 1821 | 3569 |
+| `POST /api/me/beta-tester/claim` | 1838 | 3578 |
+| `PUT /api/me/profile` | 1902 | 3470 |
+| `GET /api/leaderboard/seasons` | 1993 | 3493 |
+| `GET /api/leaderboard/monthly` | 2002 | 3501 |
+| `POST /api/staff/activate` | 2166 | 3646 |
+| `POST /api/staff/qr/resolve` | 2208 | 3627 |
+| `GET /api/admin/users` | 3529 | 3558 |
 
-These are **route overlaps, not proof that the two implementations return
-identical responses**. The gateway applies its own identity, consent, VK/TG
-and role checks, sometimes proxying only after a gateway guard. A code change
-to one copy must audit both implementations and the client contract.
-Deployment traffic follows the universal gateway; standalone/legacy test
-scenarios can still exercise Express directly. Avoid changing both files
-automatically if their legitimate security models differ; first prove
-which behaviour must be preserved and test the two contexts explicitly.
+**Dispatch matters.** For `POST /api/staff/activate` the gateway checks the
+user, consent and rate limit, then forwards the buffered body to Express
+(line 3653). For `POST /api/staff/qr/resolve` it checks staff access and
+resolves the QR directly. For `GET /api/health` it checks readiness, probes
+the child and adds metadata. Test the gateway and standalone Express paths
+separately when changing any of these contracts.
 
-**Special case, not an identical business handler:** `GET /api/health` also
-exists in both files (`server.js:1638`, `universal-server.js:3302`). The
-gateway first enforces startup readiness, probes the child endpoint and
-adds release/account metadata. Treat their distinct response roles as a
-health contract, **not** a requirement for byte-identical JSON.
+**Gateway-only examples** include `GET /api/bootstrap`, `GET /api/wheel/status`,
+`GET /api/wheel/history`, `POST /api/wheel/spin`, account linking and Run.
+The grouped branches at lines 3509 and 3522 also handle
+`GET /api/visits/leaderboard`, `GET /api/winter/winners`,
+`POST /api/winter/start` and `POST /api/winter/claim`.
+The fallback at line 3666 forwards remaining requests after applicable guards.
 
-**B) Gateway-only direct handlers: no corresponding route in `server.js`.**
-Examples: `GET /api/bootstrap`, `GET /api/wheel/status`,
-`GET /api/wheel/history`, `POST /api/wheel/spin`, `/api/account-link/*`
-and `/api/run/start|score|leaderboard`. `spinTelegramWheel` uses `wheel.js`
-plus gateway-side transaction/wallet logic. Searching only the Express
-entrypoint misses these handlers; do not invent an Express parity target.
-
-**C) Separate SpaceVerse Admin service:**
+**Separate SpaceVerse Admin service**
 `admin-platform/server/index.ts` serves the independent typed Admin router
 `admin-platform/server/router.ts`, whose guard starts with `/api/admin/`.
 It uses Admin session-cookie/CSRF/Origin and company/venue access checks
@@ -894,19 +884,19 @@ API contract even where the path prefix happens to match.
 Before touching these boundaries, examine open tenant/auth, onboarding,
 loyalty and kiosk PRs for actual file/path overlap and preserve the
 "Do not break" invariants. Do not extract route files during patch-chain
-retirement. See `ops/CHAT-01-ROUTE-CONTRACT-CHECKPOINT-20261101.md`
-(CHAT01-04 Draft, not deployed).
+retirement.
 
-## Route inventory (everything else — `server.js`, proxied as-is)
+## Express route inventory by domain
 
-By rough domain, all still living as inline Express handlers in `server.js`:
+Selected routes registered in `server.js`, including overlaps above.
 
 - **auth/me**: `/api/auth`, `/api/me`, `/api/me/account` (delete), `/api/me/profile`,
   `/api/me/consent`, `/api/me/qr`, `/api/me/transactions`, `/api/me/beta-tester/claim`,
   `/api/me/messaging-config`, `/api/me/marketing-consent`, `/api/me/achievements/:code/ack`
-- **wallet/bonus**: `/api/wallet/config`, `/api/wallet/apple`, `/api/wallet/google`
+- **wallet/bonus** (registered by `routes/wallet.js`): `/api/wallet/config`, `/api/wallet/apple`, `/api/wallet/google`
 - **shop**: `/api/shop/catalog`, `/api/shop/contact`, `/api/shop/inquiries`,
   `/api/staff/shop/purchase`, admin shop-items CRUD
+- **visits and games**: `/api/me/visits`, `/api/staff/visits`, `/api/lab/chess`
 - **staff**: `/api/staff/session`, `/api/staff/activate`, `/api/staff/qr/resolve`,
   `/api/staff/transactions` (+ `:id`, `:id/cancel`), `/api/staff/beer-gift`,
   `/api/staff/recent`, `/api/shift/current`
@@ -915,10 +905,8 @@ By rough domain, all still living as inline Express handlers in `server.js`:
   `:id/cancel-limit/reset`), `/api/admin/transactions` (+ `:id/cancel`),
   `/api/admin/inquiries` (+ `:id`), `/api/admin/content`, `/api/admin/promotions`
   (CRUD), `/api/admin/design/*`
-- **achievements/leaderboard**: `/api/achievements`, `/api/leaderboard/monthly`
-
-(`/api/account-link/*`, `/api/bootstrap` and the wheel are gateway-only — see
-"Gateway-only" above, they are not in this file.)
+- **achievements/leaderboard**: `/api/achievements`, `/api/leaderboard/monthly`,
+  `/api/leaderboard/seasons`
 
 ## The prestart/materialize patch chain
 
