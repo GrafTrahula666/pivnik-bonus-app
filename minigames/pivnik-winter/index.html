@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
     <title>Новогодний переполох · Пивник</title>
-    <link rel="stylesheet" href="winter.css?v=10" />
+    <link rel="stylesheet" href="winter.css?v=11" />
   </head>
   <body>
     <main id="stage" aria-label="Новогодний переполох">
@@ -72,9 +72,13 @@
               <li><button data-chapter="2" aria-pressed="false"><b>II</b>Дед Мороз</button></li>
               <li><button data-chapter="3" aria-pressed="false" aria-label="Глава III. Тайный босс"><b>III</b><span class="mystery">?</span></button></li>
             </ol>
-            <div class="final-prize">
+            <div class="final-prize" id="public-prize">
               <p>Победи главного босса III главы<br />и получи депозит <strong>5 000 ₽</strong></p>
               <p>Участие бесплатное. Попытки без ограничений.</p>
+            </div>
+            <div class="final-prize" id="practice-pass" hidden>
+              <button id="duel">Бой с Виталиком →</button>
+              <button id="all-levels" aria-haspopup="dialog"><span>Уровни и достижения</span></button>
             </div>
           </section>
           <section class="billing">
@@ -95,6 +99,17 @@
           <p id="hero-lock-note" role="status" hidden>Виталик недоступен в III главе</p>
           <div id="roster" role="group" aria-label="Выбор героя"></div>
         </div>
+        <dialog id="practice-map" aria-labelledby="map-title">
+          <button type="button" class="map-close" aria-label="Закрыть карту" autofocus>×</button>
+          <h2 id="map-title">Игра пройдена</h2>
+          <p class="map-score"></p>
+          <div class="map-tabs" role="group" aria-label="Главы для тренировки"></div>
+          <div class="map-columns">
+            <section><h3>Локации</h3><div class="map-stages"></div></section>
+            <section><h3>Фазы боссов</h3><div class="map-medals"></div></section>
+          </div>
+          <p class="map-note">Выбери место старта. Тренировки без бонусов и депозита.</p>
+        </dialog>
         <section class="winter-board" id="boss-winners" aria-labelledby="boss-winners-title" hidden>
           <h2 id="boss-winners-title">Кто победил Безумного снеговика</h2>
           <p>Подтверждённые прохождения главы I в Telegram.</p>
@@ -189,6 +204,6 @@
         </div>
       </section>
     </main>
-    <script type="module" src="main.mjs?v=9"></script>
+    <script type="module" src="main.mjs?v=10"></script>
   </body>
 </html>
