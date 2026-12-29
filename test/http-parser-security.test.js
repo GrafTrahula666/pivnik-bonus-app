@@ -48,7 +48,15 @@ test('updated Express preserves query filters, JSON parsing and invalid-JSON err
     });
     assert.equal(invalid.status, 400);
     assert.deepEqual(await invalid.json(), { error: 'entity.parse.failed' });
-    assert.equal((await fetch(`${base}/filters?search=Anna`)).status, 200);
+    const oversized = await fetch(`${base}/payload`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ data: 'x'.repeat(1024 * 1024) })
+    });
+    assert.equal(oversized.status, 413);
+    assert.deepEqual(await oversized.json(), { error: 'entity.too.large' });
+    const recovered = await fetch(`${base}/filters?search=Anna`);
+    assert.equal(recovered.status, 200);
+    assert.deepEqual(await recovered.json(), { search: 'Anna' });
   } finally {
     await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }
