@@ -84,6 +84,9 @@ test('REL-01: execute production step guards against negative GitHub event conte
   for (const name of productionSteps) {
     const expression = releaseStepCondition(name);
     for (const [eventName, ref, releaseSha, confirm] of [
+      // Hold ref, SHA and confirmation constant to isolate the event check.
+      ['pull_request_target', 'refs/heads/main', sha, 'DEPLOY_PIVNIK_PRODUCTION'],
+      ['workflow_run', 'refs/heads/main', sha, 'DEPLOY_PIVNIK_PRODUCTION'],
       ['pull_request', 'refs/pull/495/merge', sha, 'DEPLOY_PIVNIK_PRODUCTION'],
       ['push', 'refs/heads/audit/test-release', sha, 'DEPLOY_PIVNIK_PRODUCTION'],
       ['workflow_dispatch', 'refs/heads/main', sha, 'CANCEL'],
