@@ -432,7 +432,20 @@
           user: userForLaunch(signedLaunchParams)
         })
       });
-      const signedLaunchParams = await resolveLaunchParams();
+      let signedLaunchParams = await resolveLaunchParams();
+      // The first Bridge read can race VKWebAppInit. Retry just the read after
+      // its bounded handshake, never submit incomplete launch data to /api/auth.
+      const retryLaunch = !hasSignedLaunchParams(signedLaunchParams);
+      if (retryLaunch && bridge?.send) {
+        await bridgeReady;
+        if (init.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+        signedLaunchParams = await resolveLaunchParams(true);
+      }
+      if (init.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      if (!hasSignedLaunchParams(signedLaunchParams)) {
+        throw Object.assign(new Error('ВКонтакте не передал данные для входа. Откройте Пивник внутри ВК и нажмите «Повторить».'),
+          { code: 'BRIDGE_FAILURE' });
+      }
       diagnostics.emit('VK_AUTH_START');
       const profileIncludedInFirstAuth = Boolean(userForLaunch(signedLaunchParams));
       let acceptedLaunchParams = signedLaunchParams;
@@ -440,7 +453,7 @@
       diagnostics.emit('VK_AUTH_STATUS', { status: response.status });
       if (response.status === 401) {
         if (init.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-        const refreshedLaunchParams = await resolveLaunchParams(true);
+        const refreshedLaunchParams = retryLaunch ? '' : await resolveLaunchParams(true);
         if (refreshedLaunchParams && refreshedLaunchParams !== signedLaunchParams) {
           acceptedLaunchParams = refreshedLaunchParams;
           response = await sendAuth(refreshedLaunchParams);
