@@ -62,7 +62,9 @@ export async function claimReceipt(pool, device, body) {
       [device.store_id, body.receiptUuid, user.id, device.id]);
     }
     await db.query('COMMIT');
-    return { client: { id: String(user.id), firstName: user.first_name || '' } };
+    const client = { id: String(user.id), firstName: user.first_name || '' };
+    // Only the new protocol requires proof of which receipt was committed.
+    return body.expectedClientId === undefined ? { client } : { client, receiptUuid: body.receiptUuid };
   } catch (error) {
     try { await db.query('ROLLBACK'); } catch {}
     throw error;

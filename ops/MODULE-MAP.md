@@ -1854,7 +1854,7 @@ files and doing them interleaved would make each harder to review in
 isolation.
 
 
-### Evotor customer selection (2026-12-28, release candidate)
+### Evotor customer selection (2026-12-29, release candidate)
 
 - Both device HTTP mounts use `pos/http.js` and `pos/devices.js`. After device
   authentication and the existing rate check, `receipts/bind` with
@@ -1867,7 +1867,17 @@ isolation.
   `BindingPolicy` keeps the proposed guest on the live scan ticket until
   Bridge checks the acknowledged client and open receipt again. A new APK
   sends `expectedClientId` to guard the independent QR check in `claimReceipt`.
-  Lost replies leave the server result uncertain. Never repeat payment.
+  The server returns the committed receipt UUID only for that protocol.
+  Bridge checks both IDs. A lookup or an acknowledgement for a different
+  receipt cannot confirm selection. Lost replies leave the server result
+  uncertain. Never repeat payment.
+- `CheckoutTraffic` gives the active scan and detail reads priority between
+  items of a recovery batch. The current item gets up to 2 s to finish
+  before foreground work proceeds. The worker never pauses between deletion
+  proof and cancellation. The journal and financial rules are unchanged.
+  The settings screen retains the latest lookup duration and outcome
+  separately from background status. Check `CheckoutTrafficTest`,
+  `RedemptionRecoveryTest` and `BonusWindowTest` for these cases.
 - Preserve the installed route and credential format when packaging. The
   Selectel and Railway candidates differ. Require device version, signer,
   route, compatible versionCode and rollback verification before release.

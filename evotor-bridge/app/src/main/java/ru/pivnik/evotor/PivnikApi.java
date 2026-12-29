@@ -267,7 +267,8 @@ final class PivnikApi {
             }
             int status = connection.getResponseCode();
             // Don't wait on a slow error body after an explicit refusal or retry a 429.
-            if (status == 200) return ResolveResult.customerReply(status, read(connection.getInputStream()));
+            if (status == 200) return ResolveResult.customerReply(status, read(connection.getInputStream()),
+                    json.optString("receiptUuid", null));
             if (status == 405 || status == 502 || status == 504) return ResolveResult.proxyError();
             return ResolveResult.fromHttp(status, null);
         } finally {

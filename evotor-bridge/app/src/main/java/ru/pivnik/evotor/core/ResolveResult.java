@@ -44,8 +44,12 @@ public final class ResolveResult {
     }
 
     public static ResolveResult customerReply(int status, String body) {
+        return customerReply(status, body, null);
+    }
+
+    public static ResolveResult customerReply(int status, String body, String expectedReceipt) {
         if (status != 429 && !ProxyDiagnostic.hint(body).isEmpty()) return proxyError();
-        ResolveResult result = fromHttp(status, body);
+        ResolveResult result = parse(status, body, expectedReceipt);
         if (status == 200 && result.kind != Kind.FOUND) return new ResolveResult(Kind.INVALID_RESPONSE, null);
         return result;
     }
@@ -55,6 +59,10 @@ public final class ResolveResult {
      * {@code {"qrToken","shortCode","client":{"id","firstName",...}}} on 200, {@code {"error"}} otherwise.
      */
     public static ResolveResult fromHttp(int status, String body) {
+        return parse(status, body, null);
+    }
+
+    private static ResolveResult parse(int status, String body, String expectedReceipt) {
         if (status == 404) return new ResolveResult(Kind.NOT_FOUND, null);
         if (status == 401 || status == 403 || status == 428) return new ResolveResult(Kind.UNAUTHORIZED, null);
         if (status == 429) return new ResolveResult(Kind.RATE_LIMITED, null);
@@ -62,6 +70,8 @@ public final class ResolveResult {
         if (status != 200 || body == null) return unavailable();
         try {
             JSONObject answer = new JSONObject(body);
+            if (answer.has("error") || answer.has("errors")) return unavailable();
+            if (expectedReceipt != null && !expectedReceipt.equals(answer.opt("receiptUuid"))) return unavailable();
             JSONObject client = answer.optJSONObject("client");
             if (client == null) return unavailable();
             String id = client.optString("id", "");

@@ -12,6 +12,16 @@ public class CustomerRequestsTest {
     private static final ResolveResult GUEST = ResolveResult.customerReply(200,
             "{\"client\":{\"id\":\"1\"},\"wallet\":{\"balance\":1000,\"unlimited\":false}}");
 
+    @Test public void aLookupOrAnotherReceiptsReplyCannotConfirmTheSameCustomer() {
+        String customer = "\"client\":{\"id\":\"1\"}";
+        String matching = "{" + customer + ",\"receiptUuid\":\"" + RECEIPT + "\"}";
+        assertEquals(ResolveResult.Kind.FOUND, ResolveResult.customerReply(200, matching, RECEIPT).kind);
+        for (String invalid : new String[] { "{" + customer + "}", matching.replace(RECEIPT,"other"),
+                "{" + customer + ",\"receiptUuid\":null}", matching.replace(customer,customer+",\"error\":\"failed\"") }) {
+            assertEquals(ResolveResult.Kind.INVALID_RESPONSE, ResolveResult.customerReply(200, invalid, RECEIPT).kind);
+        }
+    }
+
     @Test(timeout = 5000) public void stalledLookupCannotHoldTheCheckoutWorkerOrPublishALateResult() throws Exception {
         CountDownLatch release = new CountDownLatch(1);
         AtomicInteger retries = new AtomicInteger();

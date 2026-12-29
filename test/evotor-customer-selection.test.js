@@ -83,8 +83,10 @@ test('same receipt, lost bind reply, independent cloud failures and replay settl
     // A recovery request uses the bind URL too. Its HTTP success cannot identify this guest.
     assert.deepEqual(await send({ operation: 'redemption', action: 'status', receiptUuid }), { redemption: null });
     assert.equal((await snapshot()).claims, 0);
-    await send(bind); // response lost after COMMIT
-    assert.deepEqual((await send(bind)).client, guest.client);
+    const acknowledgement = { client: guest.client, receiptUuid };
+    assert.deepEqual(await send(bind), acknowledgement); // response lost after COMMIT
+    assert.deepEqual(await send(bind), acknowledgement);
+    assert.deepEqual(await send({ receiptUuid, payload }), { client: guest.client }); // installed APK
     assert.deepEqual(await run(), []);
     const pending = { claims: 1, decisions: 0, transactions: 0, balance: 1000, spends: 0 };
     assert.deepEqual(await snapshot(), pending);
@@ -107,7 +109,7 @@ test('same receipt, lost bind reply, independent cloud failures and replay settl
     assert.equal(results[0].bonus, 28);
     await syncEvotor({ pool, config, fetchPage });
     await syncEvotorRecent({ pool, config, fetchPage });
-    await send(bind);
+    assert.deepEqual(await send(bind), acknowledgement);
     assert.deepEqual(await run(), []);
     assert.deepEqual(await snapshot(), { ...pending, decisions: 1, transactions: 1, balance: 1028 });
     assert.deepEqual(notices, [receiptUuid]);

@@ -6,6 +6,11 @@ import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
 import java.io.IOException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.json.JSONObject;
 import org.junit.Test;
@@ -15,6 +20,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowContentResolver;
 import ru.pivnik.evotor.core.RedemptionOperation;
+import ru.pivnik.evotor.core.CheckoutTraffic;
 import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class)
@@ -106,6 +112,38 @@ public final class RedemptionRecoveryTest {
         RedemptionRecovery.Exchange api=body -> { assertTrue(body.has("operationId"));seen.add(body.getString("receiptUuid"));return new JSONObject(); };
         RedemptionRecovery.run(journal(),api,uuid -> false); RedemptionRecovery.run(journal(),api,uuid -> false);
         assertEquals(20,seen.size());
+    }
+
+    @Test public void checkoutPausesAFullBatchWithoutLosingOldOperations() throws Exception {
+        RedemptionJournal journal=journal();
+        for(int i=0;i<16;i++) journal.save(new RedemptionOperation(
+            String.format(java.util.Locale.ROOT,"%08x-bbbb-4ccc-8ddd-eeeeeeeeeeee",i+1),
+            "receipt-"+i,"101",operation().basketHash,20,10000,"offered"));
+        CheckoutTraffic traffic=new CheckoutTraffic();
+        CountDownLatch first=new CountDownLatch(1), release=new CountDownLatch(1), second=new CountDownLatch(1);
+        ExecutorService worker=Executors.newSingleThreadExecutor();
+        AtomicInteger calls=new AtomicInteger();
+        try {
+            Future<Integer> batch=worker.submit(() -> RedemptionRecovery.run(journal,body -> {
+                assertEquals("status",body.getString("action"));
+                if(calls.incrementAndGet()==1) {
+                    first.countDown();
+                    release.await();
+                } else second.countDown();
+                return new JSONObject().put("redemption",row(journal.get(body.getString("receiptUuid")),"reserved"));
+            },uuid -> { fail("no deletion proof for open receipts"); return false; },traffic));
+            assertTrue(first.await(5,TimeUnit.SECONDS));
+            try(CheckoutTraffic.Turn scan=traffic.checkout(50)) {
+                release.countDown();
+                assertFalse(second.await(150,TimeUnit.MILLISECONDS));
+            }
+            assertEquals(0,batch.get(5,TimeUnit.SECONDS).intValue());
+            assertEquals(16,calls.get());
+            assertEquals(16,journal.operations().size());
+        } finally {
+            release.countDown();
+            worker.shutdownNow();
+        }
     }
 
     @Test public void finalizedServerOperationClearsOnlyItsOwnJournal() throws Exception {

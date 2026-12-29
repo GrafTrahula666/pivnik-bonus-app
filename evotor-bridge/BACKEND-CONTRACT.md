@@ -46,12 +46,21 @@ alternate read without creating a claim. A refused, invalid or rate-limited
 answer does not trigger a retry.
 
 The subsequent bind has an 8-second budget. Its optional `expectedClientId`
-must equal the independently resolved QR owner. The native bridge requires a
-matching response and the same open receipt before it persists the selection.
+must equal the independently resolved QR owner. After commit, requests with
+`expectedClientId` receive `{ client, receiptUuid }`. Older requests still
+receive `{ client }`. The updated bridge requires both matching identifiers
+and rechecks the open receipt before persisting the selection. Release the
+compatible server first. An older response cannot confirm a new APK's bind.
 An interrupted bind may have committed. Verify the same receipt and guest
 before proceeding. Never repeat payment or automatically resubmit a bind.
 Volume, operation status and quote reads in the window each have a 5-second wait budget.
 The times bound the bridge's network waits, excluding local SDK operations.
+
+On the checkout worker, a scan or detail read lets an in-flight recovery
+item finish for up to two seconds. The recovery worker waits for checkout
+before its next item. A stalled item may outlast the grace period. Recovery
+still checks the journal and deletion proof under the same rules. No scan
+cancels a reservation or discards a journal entry.
 
 `POST /api/device/pos/receipts/bind` accepts `{ receiptUuid, payload }` with a
 device key and records the verified guest against that exact receipt UUID.

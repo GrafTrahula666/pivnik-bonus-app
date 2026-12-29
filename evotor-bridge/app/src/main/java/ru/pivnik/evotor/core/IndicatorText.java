@@ -27,7 +27,7 @@ public final class IndicatorText {
     public static String forFailure(ResolveResult.Kind kind) {
         switch (kind) {
             case NOT_FOUND:
-                return "PIVNIK: QR не найден. Проверьте код клиента.";
+                return "PIVNIK: поиск вернул HTTP 404. Проверьте код клиента и подключение кассы.";
             case UNAUTHORIZED:
                 return "PIVNIK: касса не авторизована. Проверьте подключение.";
             case RATE_LIMITED:
