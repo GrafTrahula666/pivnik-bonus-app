@@ -110,7 +110,7 @@ the fixed HTTPS destination after a bounded availability check. PIVNIK
 credentials stay out of the external frame URL. Wheel rules, history and prize
 handling continue through the existing wheel UI and endpoints.
 
-Chapter I of Новогодний переполох launches from the Telegram winter home
+Chapter I of Новогодний переполох launches from the Telegram and VK winter home
 and the games menu on both platforms. The parent requires the client session,
 profile and accepted terms. The gateway proxies the public static files to
 the Express mount at `/winter-fight/`. VK Hosting copies the same game assets.
@@ -138,10 +138,15 @@ checks the historical query in PGlite and both HTTP bindings.
 
 ### Winter client and Pivnik visits
 
-The Telegram client selects the winter theme from December 14, 2026 through
+Telegram and VK select the same winter theme from December 14, 2026 through
 January 14, 2027, Moscow time. The `winter=0` query disables the theme and
 `winter=1` previews it outside the dates. «Путь Пивника» remains in the
-profile year-round. The five ornaments open the existing Lab sections.
+profile year-round after consent. The five ornaments open the existing Lab sections.
+The VK Hosting bundle uses the shared home entry point and the existing signed
+VK session for visits, standings and QR. Only Telegram can request or claim a
+winter game reward. The VK client does not enable staff visit controls.
+`scripts/pivnik-lab-browser-smoke.mjs` exercises the default in-season VK
+launch and the explicit `winter=0` fallback at four viewport widths.
 
 The authenticated `GET /api/me/visits` and staff-only `POST /api/staff/visits`
 are implemented by the canonical Express server behind the existing gateway.

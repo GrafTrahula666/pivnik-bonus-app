@@ -61,6 +61,14 @@ const gateway = createServer(async (req, res) => {
   }
   if (pathname === '/api/me/consent') scenario.accepted = true;
   if (['/api/auth', '/api/bootstrap', '/api/me', '/api/me/consent'].includes(pathname)) return json(res, payload());
+  if (req.method === 'GET' && pathname === '/api/me/visits') {
+    if (!scenario.accepted || req.headers.authorization !== 'Bearer fixture-session'
+      || req.headers['x-pivnik-platform'] !== 'vk') {
+      scenario.unexpected.push('Unauthenticated or pre-consent visit request');
+      return json(res, { error: 'Accepted VK session required' }, 403);
+    }
+    return json(res, { visits: 2, markedToday: true, delivered: [] });
+  }
   if (pathname === '/api/achievements') return json(res, { achievements: [], earned: [], unannounced: [] });
   if (pathname === '/api/leaderboard/monthly') return json(res, { leaders: [], currentUser: null });
   if (pathname === '/api/shop/catalog') return json(res, { items: [] });
@@ -269,6 +277,8 @@ try {
     assert.equal(await page.locator('#profileAdminNav').isVisible(), role === 'admin');
     assert.equal(await page.locator('#profileStaffNav').isVisible(), role !== 'client');
     assert.ok(scenario.calls.some(({ pathname }) => pathname === '/api/bootstrap'));
+    assert.ok(scenario.calls.some(({ pathname, method }) => pathname === '/api/me/visits' && method === 'GET'),
+      'the signed VK profile must load visit progress after consent');
     assert.ok(scenario.preflights.some(({ pathname }) => pathname === '/api/auth'));
     assert.ok(scenario.calls.some(({ pathname, body }) => pathname === '/api/diagnostics/vk-startup' && body.bootId));
     assert.deepEqual(scenario.unexpected, []);

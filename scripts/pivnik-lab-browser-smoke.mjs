@@ -167,7 +167,8 @@ try {
         if (url.origin === origin) return route.continue();
         return route.fulfill({ status: 204, body: '' });
       });
-      await page.goto(`${origin}/?bundle=${platform === 'vk' ? 'vk' : 'tg'}&winter=0&vk_app_id=54694987&vk_user_id=4242&vk_ts=123456&vk_platform=mobile_iphone&sign=fixture`, { waitUntil: 'domcontentloaded' });
+      const launch = `${origin}/?bundle=${platform === 'vk' ? 'vk' : 'tg'}&vk_app_id=54694987&vk_user_id=4242&vk_ts=123456&vk_platform=mobile_iphone&sign=fixture`;
+      await page.goto(`${launch}&winter=0`, { waitUntil: 'domcontentloaded' });
       await page.waitForFunction(() => !document.querySelector('#appShell').classList.contains('hidden') && document.querySelector('.mazut-home'));
       await page.waitForFunction(() => document.querySelector('#clientBalance')?.textContent === '321', null, { timeout: 5000 });
       if (androidTier) {
@@ -337,6 +338,8 @@ try {
           stage.addEventListener('pointercancel', () => { probe.cancelled = true; }, { once: true });
           return start;
         });
+        await page.waitForFunction(({ x, y }) => document.elementFromPoint(x, y)?.classList.contains('mazut-gesture'),
+          start, { timeout: 3000 });
         const cdp = await context.newCDPSession(page);
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
         for (const offset of [24, 62, 110]) {
@@ -344,6 +347,7 @@ try {
         }
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         await cdp.detach();
+        await page.waitForFunction(() => window.fixtureMazutTouch.moved, null, { timeout: 3000 });
         assert.deepEqual(await page.evaluate(() => window.fixtureMazutTouch),
           { startedOnGesture: true, moved: true, cancelled: false }, `${name}: vertical touch must reach Mazut from its top`);
       }
@@ -505,6 +509,47 @@ try {
       assert(calls.some(c => c.path === '/api/me/qr' && c.method === 'POST'), 'Real QR action must be retained');
       assert(!calls.some(c => /staff\/transactions|shop\/purchase/.test(c.path)), 'Navigation must not move money');
       results.push({ name, passed: true, checks: 'QR, five projectors, nested Back, wheel, League archive, achievements, Business/Partner, Shop, repeat entry; extended games and errors at 390 px' });
+      if (platform === 'vk') {
+        // A regular signed VK entry must select the seasonal home without a preview flag.
+        const start = calls.length;
+        if (width === 320) await page.setViewportSize({ width, height: 568 });
+        await page.clock.setFixedTime(new Date('2026-12-29T12:00:00+03:00'));
+        await page.goto(launch);
+        await page.evaluate(() => window.__PIVNIK_HOME_READY__);
+        assert.equal(await page.evaluate(() => window.__PIVNIK_PLATFORM__), 'vk');
+        assert.equal(await page.locator('#appShell.pivnik-winter .winter-home').count(), 1);
+        assert.equal(await page.locator('.mazut-home').count(), 0);
+        await waitFor('#appShell:not(.hidden) .winter-home');
+        await textIs('.winter-wallet #clientBalance', String(profile.balance));
+        await textIs('.winter-visit-entry', '2 из 3');
+        const bootAuth = authCalls();
+        await page.screenshot({ path: path.join(output, `${name}-winter.png`) });
+        await page.locator('.winter-dock #heroQrButton').click();
+        await textIs('#qrModal.open #qrToken', 'QA4242');
+        await page.locator('#qrModal [data-close="qrModal"]').click();
+        await page.locator('.winter-visit-entry').click();
+        await textIs('.winter-visit-board', 'Гость QA');
+        await page.goBack();
+        await page.locator('.winter-visit-dialog').waitFor({ state: 'hidden' });
+        await page.locator('.winter-lab-entry').click();
+        await screen('spaceverse-lab');
+        assert.equal(await page.locator('.winter-tree-art button:visible').count(), 5);
+        await page.goBack();
+        await screen('client');
+        await page.locator('.winter-game-entry').click();
+        const poster = page.frameLocator('#labGameDialog iframe').locator('#poster:visible');
+        await poster.locator('[data-exit]').click();
+        await page.locator('#labGameDialog iframe').waitFor({ state: 'detached' });
+        await screen('client');
+        const requests = calls.slice(start);
+        for (const path of ['/api/me/visits', '/api/visits/leaderboard', '/api/me/qr']) {
+          assert(requests.some(c => c.path === path && c.auth === 'Bearer fixture-session'), path);
+        }
+        assert(!requests.some(c => ['/api/winter/start', '/api/winter/claim', '/api/staff/visits'].includes(c.path)));
+        assert.equal(authCalls(), bootAuth, 'winter navigation must keep the VK session');
+        assert.deepEqual(errors, [], `${name}: winter browser exceptions`);
+        results.push({ name: `${name}-winter`, passed: true, checks: 'VK seasonal entry, QR, visits, Lab, game and Back' });
+      }
       if (platform === 'telegram' && width === 320) {
         await page.setViewportSize({ width, height: 568 });
         await page.goto(`${origin}/?winter=1`);
