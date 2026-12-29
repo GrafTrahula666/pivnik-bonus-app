@@ -5,7 +5,7 @@ import { finalBookmarks } from './final-save.mjs';
 import { FramePacer, Motion, tickMs } from './motion.mjs';
 import { winterReward } from './reward.mjs';
 import { sections, finishX } from './street.mjs';
-import { createFight, canChain } from './fight.mjs';
+import { createFight, canChain, finishTreeStrike } from './fight.mjs';
 import {
   createChapter,
   step,
@@ -445,7 +445,7 @@ function playTreeMovie() {
 function afterStrike() {
   // The cut already happened on film. Keep the last beat before combat.
   const s = app.fight;
-  s.intro = 32;
+  finishTreeStrike(s);
   const slot = seenSlot();
   if (app.seen[slot] < s.phase) {
     app.seen[slot] = s.phase;

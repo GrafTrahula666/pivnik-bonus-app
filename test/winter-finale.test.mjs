@@ -20,7 +20,7 @@ import {
 import { finalFrames, finalPages } from '../minigames/pivnik-winter/final-scene.mjs';
 import { guestIds, streets, places } from '../minigames/pivnik-winter/final-streets.mjs';
 import { finalBookmarks } from '../minigames/pivnik-winter/final-save.mjs';
-import { bossTarget } from '../minigames/pivnik-winter/fight.mjs';
+import { bossTarget, finishTreeStrike } from '../minigames/pivnik-winter/fight.mjs';
 import { ground as G, RULES } from '../minigames/pivnik-winter/rules.mjs';
 import { upper, span, streetKinds } from '../minigames/pivnik-winter/street.mjs';
 const make = (phase = 0, mode = 'normal', seed = 367, id = 1) =>
@@ -192,6 +192,27 @@ test('the bookmark is local, independent by difficulty, durable and granted at t
   assert.equal(offline.record(s), false);
   assert.equal(offline.read('normal'), 1);
   assert.equal(finalBookmarks(() => ({ getItem: () => '-20' })).read('normal'), -1);
+});
+
+test('film and skip put a jumping or distant hero on the same mark as the full intro', () => {
+  for (const [mode, x, y] of [['normal', 415, upper], ['hardcore', 903, 146]]) {
+    const s = make(2, mode);
+    s.coup = true;
+    s.intro = coupTicks;
+    Object.assign(s.player, {
+      x, y, upper: true, grounded: false, vy: -4, facing: -1,
+      hp: 2, energy: 83, inv: 58, dashCd: 40, fireCd: 34,
+    });
+    const slow = structuredClone(s);
+    finishTreeStrike(s);
+    assert.equal(s.intro, 32);
+    assert.equal(s.tick, slow.tick);
+    for (const run of [s, slow]) while (run.intro) step(run, {});
+    for (const key of ['x', 'y', 'vx', 'vy', 'facing', 'grounded', 'upper', 'inv', 'dashCd', 'fireCd', 'energy', 'hp'])
+      assert.equal(s.player[key], slow.player[key], key);
+    assert.equal(s.hp, finalHealth[2]);
+    assert.equal(s.phaseTick, 0);
+  }
 });
 
 test('the third tree form is interrupted exactly once without a free hit, win or early reveal', () => {

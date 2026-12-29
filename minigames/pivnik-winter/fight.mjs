@@ -940,6 +940,19 @@ function snowmanStage(s) {
   updateHazards(s);
 }
 
+const duelX = 206;
+export function finishTreeStrike(s) {
+  if (s.chapter !== 3 || !s.coup || s.phase !== 2 || s.intro <= 32) return;
+  // Film and skip bypass the long walk back in the fallback scene. Start
+  // the duel on the same mark, keeping earned energy and remaining hearts.
+  s.intro = 32;
+  Object.assign(s.player, {
+    x: duelX, y: G, vx: 0, vy: 0, facing: 1, grounded: true, upper: false,
+    inv: 0, dashCd: 0, fireCd: 0, hurt: 0, landing: 0, coyote: H.coyote,
+  });
+  for (const fx of s.fx) fx.active = false;
+}
+
 // Later chapters supply their own encounters. Reward replays need only the default stage.
 export function step(s, input = {}, stage = snowmanStage) {
   s.events.length = 0;
@@ -951,7 +964,7 @@ export function step(s, input = {}, stage = snowmanStage) {
   const scene = s.chapter === 3 && s.coup && s.intro > 0;
   if (scene) {
     const p = s.player;
-    movePlayer(s, { move: clamp((206 - p.x) / H.speed, -1, 1), drop: true });
+    movePlayer(s, { move: clamp((duelX - p.x) / H.speed, -1, 1), drop: true });
     if (!p.vx) p.facing = 1;
   } else movePlayer(s, input);
   stage(s, insert, damage, effect);
