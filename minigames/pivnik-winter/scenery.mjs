@@ -18,6 +18,7 @@ const planes = {
   'final-places-f': [1404, 480, 0.07],
   'final-square': [1152, 648, 0.07],
   'roof-yard2': [1260, 514, 0.06],
+  'roof-clinic': [1248, 354, 0.12],
   'roof-udelnaya': [1000, 563, 0.09],
   'roof-honey': [1000, 563, 0.09],
   'roof-pivnik': [1000, 563, 0.09],

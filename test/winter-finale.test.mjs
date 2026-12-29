@@ -322,7 +322,43 @@ test('every combo remains reachable on foot from either edge as the forms accele
     durations.push(flight);
     if (phase === 4) durations.push(s.flight);
   }
-  assert.deepEqual(durations, [40, 34, 28, 23]);
+  assert.deepEqual(durations, [36, 34, 28, 23]);
+});
+
+test('Vitalik attacks at 1.10x without shortening recovery or speeding up later forms', () => {
+  assert.deepEqual(finalHealth, [32, 32, 1000, 500, 500]);
+  for (const mode of ['normal', 'hardcore']) {
+    const s = make(2, mode);
+    s.intro = 0;
+    for (const [move, ticks] of [['crossfire', 188], ['chains', 213], ['rush', 75], ['uppercut', 75]]) {
+      finalBoss(s, null, () => assert.fail('hit during warning'));
+      assert.equal(s.move, move);
+      assert.equal(s.tell - 1, Math.round(60 / 1.1));
+      assert.ok(Math.abs(s.rest - 1 - ticks / 1.1) <= 1, move);
+      assert.equal(s.end - s.rest, 65);
+      while (s.clock < s.rest - 1) finalBoss(s, null, () => {});
+      assert.equal(s.bodyX, s.toX);
+      assert.equal(s.weak, false);
+      finalBoss(s, null, () => {});
+      assert.equal(s.weak, true);
+      s.clock = s.end;
+    }
+    for (const [phase, hp, expected] of [
+      [3, 500, [51, 34, 9, 43, 50]],
+      [4, 500, [47, 28, 8, 41, 41]],
+      [4, 250, [45, 23, 7, 39, 35]],
+    ]) {
+      const next = make(phase, mode);
+      next.intro = 0;
+      next.hp = hp;
+      finalBoss(next, null, () => assert.fail('hit during warning'));
+      const follow = next.crossfire[1];
+      assert.deepEqual(
+        [next.tell, next.flight, next.between, follow.launch - follow.start, next.end - next.rest],
+        expected
+      );
+    }
+  }
 });
 
 test('practice of Stas and Boris never changes the three health bars of previous chapters', () => {

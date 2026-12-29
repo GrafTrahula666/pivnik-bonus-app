@@ -4,7 +4,7 @@ import { roofIce } from './rooftops.mjs';
 
 const route = [
   'roof-yard2',
-  'street-2',
+  'roof-clinic',
   'roof-udelnaya',
   'roof-honey',
   'roof-pivnik',
@@ -19,8 +19,9 @@ export function rooftopPages(road) {
 // Normalized start of uninterrupted ground in each painting. The back wall ends
 // above the play line. Stretch only the empty floor to fill the camera below it.
 const floorCuts = {
-  'street-2': 0.916,
-  'roof-udelnaya': 0.819,
+  // Keep the DJ and rider's faces above the rail and the whole wheel above the floor seam.
+  'roof-clinic': 0.986,
+  'roof-udelnaya': 0.89,
   'roof-honey': 0.856,
   'roof-pivnik': 0.756,
 };
@@ -145,11 +146,11 @@ function panel(scene, i, distance, t, simple) {
     y = -44;
   if (i === 1) {
     w = 1330;
-    y = -5;
+    y = 0;
   }
   if (i === 2 || i === 3) {
-    w = 1040;
-    y = i === 2 ? -35 : -46;
+    w = i === 2 ? 1120 : 1040;
+    y = -46;
   }
   if (i === 4) {
     w = 1080;
@@ -161,7 +162,9 @@ function panel(scene, i, distance, t, simple) {
     h = 630;
     y = -82;
   }
-  const x = (960 - w) * progress + slide;
+  // Let the rider stay ahead of the player. Reveal the far chimney before the dialogue.
+  const pan = i === 2 ? progress ** 3 : i === 6 ? 1 - (1 - progress) ** 3 : progress;
+  const x = (960 - w) * pan + slide;
   const cut = floorCuts[page];
   if (cut) {
     if (i !== 4) h = (G - 52 - y) / cut;
