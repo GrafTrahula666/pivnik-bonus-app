@@ -1,5 +1,13 @@
 # CHAT 01 — SPACEVERSE release coordination checkpoint
 
+> **Archive update · 2026-12-29 UTC**
+> [PR #328](https://github.com/GrafTrahula666/pivnik-bonus-app/pull/328) closed without merge at 04:19:16 UTC.
+> Its [onboarding audit](SPACEVERSE-CHAT04-ONBOARDING-AUDIT-20261101.md) is preserved in #325
+> from commit `a904bdd107ee4175485a5d7fe962691279dbebf0`
+> with unchanged Git blob `cf8257b05719f76ea923ed499a199bf11caf22e1`.
+> The ten historical documents describe their original snapshots.
+> Closing the duplicate did not approve onboarding changes or a release.
+
 > Mode: isolated Draft PR, documentation only. No merge, deploy, production
 > data writes, secret reads/changes, device operations or runtime edits.
 >
