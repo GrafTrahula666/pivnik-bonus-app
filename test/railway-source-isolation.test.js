@@ -150,6 +150,18 @@ test('actual Railway connector-shaped readbacks map consistently to exact-SHA pi
   );
 });
 
+test('environment inventory must identify each service exactly once regardless of order', () => {
+  const { environment, serviceConfigs } = connectorFixture();
+  environment.services.reverse();
+  const snapshot = snapshotFromRailwayReadbacks(environment, serviceConfigs);
+  assert.equal(verifyRailwaySourceIsolation(snapshot, SHA).isolated, true);
+  for (const service of environment.services) {
+    const duplicate = { ...environment, services: [...environment.services, structuredClone(service)] };
+    assert.throws(() => snapshotFromRailwayReadbacks(duplicate, serviceConfigs),
+      /not uniquely present in environment inventory/);
+  }
+});
+
 test('Railway connector readbacks fail closed on cross-service and cross-environment mixing', () => {
   const mixed = connectorFixture();
   mixed.serviceConfigs[0].config.source.branch = 'feature';
