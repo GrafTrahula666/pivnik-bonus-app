@@ -78,7 +78,7 @@ function renderVkIndex(source) {
 
   html = html.replace(
     /<script defer src="\/account-link\.js([^\"]*)"><\/script>/i,
-    '<script defer src="/vendor/vk-bridge.js?v=2.15.11"></script>\n  <script defer src="/vk-platform.js?v=3.2.2-main-parity"></script>\n  <script defer src="/account-link.js$1"></script>'
+    '<script defer src="/vendor/vk-bridge.js?v=2.15.11"></script>\n  <script defer src="/vk-platform.js?v=3.2.3-launch-recovery"></script>\n  <script defer src="/account-link.js$1"></script>'
   );
 
   const runtimeConfig = `<script>window.__PIVNIK_VK_API_BASE__=${JSON.stringify(apiBase)};</script>`;

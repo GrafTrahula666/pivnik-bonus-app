@@ -110,7 +110,7 @@ the fixed HTTPS destination after a bounded availability check. PIVNIK
 credentials stay out of the external frame URL. Wheel rules, history and prize
 handling continue through the existing wheel UI and endpoints.
 
-Chapter I of Новогодний переполох launches from the Telegram winter home
+Chapter I of Новогодний переполох launches from the Telegram and VK winter home
 and the games menu on both platforms. The parent requires the client session,
 profile and accepted terms. The gateway proxies the public static files to
 the Express mount at `/winter-fight/`. VK Hosting copies the same game assets.
@@ -138,10 +138,15 @@ checks the historical query in PGlite and both HTTP bindings.
 
 ### Winter client and Pivnik visits
 
-The Telegram client selects the winter theme from December 14, 2026 through
+Telegram and VK select the same winter theme from December 14, 2026 through
 January 14, 2027, Moscow time. The `winter=0` query disables the theme and
 `winter=1` previews it outside the dates. «Путь Пивника» remains in the
-profile year-round. The five ornaments open the existing Lab sections.
+profile year-round after consent. The five ornaments open the existing Lab sections.
+The VK Hosting bundle uses the shared home entry point and the existing signed
+VK session for visits, standings and QR. Only Telegram can request or claim a
+winter game reward. The VK client does not enable staff visit controls.
+`scripts/pivnik-lab-browser-smoke.mjs` exercises the default in-season VK
+launch and the explicit `winter=0` fallback at four viewport widths.
 
 The authenticated `GET /api/me/visits` and staff-only `POST /api/staff/visits`
 are implemented by the canonical Express server behind the existing gateway.
@@ -1278,6 +1283,20 @@ route wiring**: two huge files that register and inline-handle HTTP routes.
 Total across these four: ~11,430 lines. This is the real size of the "cut by
 layers" job — bigger than the patch-chain, and the part with the most user-facing
 risk if split carelessly.
+
+### VK launch and session recovery
+
+Both the standalone and VK Hosting clients use `vk-platform.js`. Signed
+launch data in the URL or fragment take the immediate path. If Bridge has
+not supplied all launch parameters, wait for the bounded initialization
+attempt and retry the read once. Never submit incomplete launch data.
+An aborted login cannot authenticate late. A server rejection allows one
+refresh of stale launch data only if the retry has not already been used.
+The server still validates every signature. On VK session restore, only
+a timeout, a network failure or HTTP 502/503/504 warrants one automatic
+retry of GET /api/bootstrap (6 s, 450 ms pause, 2.5 s). Only a 401 clears
+the saved session. Keep the tests in
+`test/vk-startup-recovery.test.js` and the VK Hosting browser checks in sync.
 
 ## The two-server split is the sharpest edge
 

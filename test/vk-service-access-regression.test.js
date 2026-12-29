@@ -151,8 +151,10 @@ test('background VK profile hydration keeps the admin role returned by the authe
       statuses: []
     },
     applyDesign() {},
-    renderCoreProfile() {}
+    renderCoreProfile() {},
+    startVisitProgress() { progressStarts++; }
   };
+  let progressStarts = 0;
   vm.runInNewContext(
     `${applyPayload}
 ${applyHydration}
@@ -170,6 +172,7 @@ globalThis.applyVkProfileHydrationForTest = applyVkProfileHydration;`,
   });
 
   assert.equal(context.state.profile.role, 'admin');
+  assert.equal(progressStarts, 1);
   assert.equal(context.state.profile.photoUrl, 'https://example.test/vk-owner.jpg');
 
   const vkPlatform = await read('vk-platform.js');

@@ -118,7 +118,7 @@ function apiPayload(pathname) {
   return {};
 }
 
-async function runScenario(browser, { name, restoreSession }) {
+async function runScenario(browser, { name, restoreSession, delayedInit = false }) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
   const page = await context.newPage();
   const apiCalls = [];
@@ -155,7 +155,24 @@ async function runScenario(browser, { name, restoreSession }) {
         await route.fulfill({
           status: 200,
           contentType: 'text/javascript; charset=utf-8',
-          body: `window.vkBridge={send:async function(method){await window.__recordVkBridgeCall(method);if(method==='VKWebAppGetLaunchParams')return {vk_app_id:54694987,vk_user_id:${vkUserId},vk_ts:123456,vk_platform:'mobile_iphone',sign:'mock-sign'};if(method==='VKWebAppGetUserInfo')return {id:${vkUserId},first_name:'VK',last_name:'Smoke',photo_200:''};return {};}};`
+          body: `
+            let finishInit;
+            let pending = ${delayedInit};
+            window.vkBridge = { send: async function(method) {
+              await window.__recordVkBridgeCall(method);
+              if (method === 'VKWebAppInit' && pending) return new Promise(resolve => { finishInit = resolve; });
+              if (method === 'VKWebAppGetLaunchParams') {
+                if (pending) {
+                  pending = false;
+                  setTimeout(() => finishInit?.({}), 50);
+                  return {};
+                }
+                return {vk_app_id:54694987,vk_user_id:${vkUserId},vk_ts:123456,vk_platform:'mobile_iphone',sign:'mock-sign'};
+              }
+              if (method === 'VKWebAppGetUserInfo') return {id:${vkUserId},first_name:'VK',last_name:'Smoke',photo_200:''};
+              return {};
+            }};
+          `
         });
         return;
       }
@@ -187,7 +204,7 @@ async function runScenario(browser, { name, restoreSession }) {
     await route.fulfill({ status: 204, contentType: 'text/plain; charset=utf-8', body: '' });
   });
 
-  const url = `http://127.0.0.1:${port}/index.html?${signedLaunchQuery}`;
+  const url = `http://127.0.0.1:${port}/index.html${delayedInit ? '' : '?' + signedLaunchQuery}`;
   const response = await page.goto(url, { waitUntil: 'domcontentloaded' });
   assert(response?.status() === 200, `${name}: index returned ${response?.status()}`);
 
@@ -229,6 +246,12 @@ async function runScenario(browser, { name, restoreSession }) {
   } else {
     const auth = apiCalls.find((call) => call.pathname === '/api/auth' && call.method === 'POST');
     assert(auth, `${name}: fresh launch did not authenticate`);
+    if (delayedInit) {
+      const reads = bridgeCalls.filter(method => method === 'VKWebAppGetLaunchParams');
+      assert(reads.length === 2, `${name}: expected one fresh read after initialization`);
+      assert(apiCalls.filter(call => call.pathname === '/api/auth').every(call =>
+        new URLSearchParams(call.body?.launchParams).get('sign') === 'mock-sign'), `${name}: unsigned auth`);
+    }
     assert(auth.body?.platform === 'vk', `${name}: auth payload platform is not VK`);
     assert(String(auth.body?.launchParams || '').includes(`vk_user_id=${vkUserId}`), `${name}: signed VK user id missing from auth payload`);
     assert(String(auth.body?.launchParams || '').includes('sign=mock-sign'), `${name}: signature missing from auth payload`);
@@ -249,7 +272,8 @@ const browser = await chromium.launch({ headless: true });
 try {
   const fresh = await runScenario(browser, { name: 'fresh-auth', restoreSession: false });
   const restored = await runScenario(browser, { name: 'session-restore', restoreSession: true });
-  const summary = { ok: true, fresh, restored };
+  const delayed = await runScenario(browser, { name: 'delayed-bridge', restoreSession: false, delayedInit: true });
+  const summary = { ok: true, fresh, restored, delayed };
   await fs.writeFile(path.join(outDir, 'summary.json'), JSON.stringify(summary, null, 2));
   console.log(JSON.stringify({
     ok: true,

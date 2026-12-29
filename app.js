@@ -1174,13 +1174,13 @@ function enableLiteMode() {
 
 setTimeout(() => {
   const bootScreen = $('#bootScreen');
-  if (!bootScreen || bootScreen.classList.contains('hidden')) return;
+  if (!bootScreen || bootScreen.classList.contains('hidden') || (IS_VK && bootScreen.classList.contains('error'))) return;
   $('#bootText').textContent = 'Почти готово…';
 }, BOOT_FAILSAFE_MS / 2);
 
 setTimeout(() => {
   const bootScreen = $('#bootScreen');
-  if (!bootScreen || bootScreen.classList.contains('hidden')) return;
+  if (!bootScreen || bootScreen.classList.contains('hidden') || (IS_VK && bootScreen.classList.contains('error'))) return;
   if (state.profile) {
     finishBoot();
     toast('Часть данных продолжает загружаться');
@@ -2900,7 +2900,7 @@ function renderCoreProfile() {
 let visitProgressMount;
 let refreshVisitProgress;
 function startVisitProgress() {
-  if (IS_VK || visitProgressMount || !state.profile?.termsAccepted) return;
+  if (visitProgressMount || !state.profile?.termsAccepted) return;
   visitProgressMount = Promise.resolve(window.__PIVNIK_HOME_READY__)
     .catch(() => {})
     .then(() => import('/assets/pivnik-winter/winter.js?v=9'))
@@ -2934,7 +2934,7 @@ function applyProfilePayload(data) {
     catch (error) { console.warn('Design update skipped:', error); }
   }
   renderCoreProfile();
-  if (!IS_VK) startVisitProgress();
+  startVisitProgress();
 }
 
 async function loadSecondaryData() {
@@ -3002,7 +3002,15 @@ async function boot() {
       $('#bootText').textContent = 'Подключаем бонусный счёт…';
       if (state.token) {
         try {
-          const bootstrap = await api('/api/bootstrap', { retries: 0, timeoutMs: 6000 });
+          const bootstrap = await api('/api/bootstrap', { retries: 0, timeoutMs: 6000 }).catch(async error => {
+            // A WebView may regain connectivity just after it resumes. Limit the
+            // retry to this read and keep both attempts below BOOT_FAILSAFE_MS.
+            const transient = error?.code === 'TIMEOUT' || error?.name === 'TypeError'
+              || [502, 503, 504].includes(error?.status);
+            if (!IS_VK || !transient) throw error;
+            await delay(450);
+            return api('/api/bootstrap', { retries: 0, timeoutMs: 2500 });
+          });
           applyProfilePayload(bootstrap);
         } catch (error) {
           // A transport failure does not invalidate a signed session. In VK an
