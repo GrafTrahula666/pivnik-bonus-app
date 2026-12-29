@@ -80,6 +80,26 @@ test('Telegram confirmed-response guard preserves bounded 429 retry and no netwo
   assert.equal(result.error,'telegram_network_error');assert.equal(attempts,1);
 });
 
+test('Telegram delivery counts only confirmed replies and never resends an ambiguous retry',async()=>{
+  const attempts=[];
+  const c=runtime(async(_url,options)=>{
+    const id=JSON.parse(options.body).chat_id;
+    attempts.push(id);
+    if(id==='101')return json({ok:true,result:{message_id:42}});
+    if(id==='102')return json({ok:false,result:{message_id:43}});
+    if(id==='103' && attempts.filter(value=>value===id).length===1){
+      return new Response(JSON.stringify({ok:false,parameters:{retry_after:1}}),{status:429});
+    }
+    return json({ok:true,result:{}});
+  });
+  const result=await c.deliver(['101','102','103','104'],id=>c.sender(id,'fixture'),0);
+  assert.deepEqual(attempts,['101','102','103','103','104']);
+  assert.deepEqual(JSON.parse(JSON.stringify(result)),{
+    attempted:4,delivered:1,failed:3,
+    errors:[{error:'telegram_send_failed',count:1},{error:'telegram_invalid_response',count:2}]
+  });
+});
+
 test('actual broadcast handler persists confirmed counts and deduplicates ambiguous sends',async()=>{
   const db=new PGlite();
   let server;
