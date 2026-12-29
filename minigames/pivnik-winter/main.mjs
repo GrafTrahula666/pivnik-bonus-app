@@ -1,4 +1,4 @@
-import { finalSections, finalFinish, finalPhases, revealed, inCutscene } from './finale.mjs';
+import { finalSections, finalFinish, finalPhases, revealed, inCutscene, wonBarDeposit } from './finale.mjs';
 import { guestIds, albumRect } from './final-streets.mjs';
 import { shrimpHistory } from './shrimp-pub.mjs';
 import { finalBookmarks } from './final-save.mjs';
@@ -155,8 +155,9 @@ let gateTimer = 0,
   disposed = false,
   hudKey = '',
   rotate = false,
-  pendingPhase = null,
+  pendingStart = null,
   selectedPhase = 0,
+  phasePractice = false,
   checkpoint = null;
 function screen(view) {
   app.view = view;
@@ -362,7 +363,7 @@ function track(phase) {
   if (app.chapter === 2) return phase === -1 ? 'chase' : 'moroz';
   return phase === -1 ? 'street' : phase === 2 ? 'flying-hat' : 'courtyard';
 }
-async function start(phase = -1, retry = false) {
+async function start(phase = -1, retry = false, practice = retry && phasePractice) {
   if (!app.scene || $('#start').disabled) return;
   // All entry points share this check, including direct practice and retries.
   if (app.chapter === 3 && selectedHero === vitalik) selectHero(1);
@@ -373,7 +374,7 @@ async function start(phase = -1, retry = false) {
   )
     return;
   if (rotate) {
-    pendingPhase = phase;
+    pendingStart = [phase, retry, practice];
     $('#rotate').hidden = false;
     $('#back-poster').hidden = false;
     sound.unlock();
@@ -381,6 +382,7 @@ async function start(phase = -1, retry = false) {
   }
   if (!retry || phase !== 0) checkpoint = null;
   selectedPhase = phase;
+  phasePractice = practice;
   movies.clear();
   app.firAwake = false;
   if (phase === -1) watched.clear();
@@ -525,6 +527,7 @@ function finish() {
     heroFor(s.player.id).name + ' · ' + (s.mode === 'normal' ? 'Обычный' : 'Хардкор');
   const second = s.chapter === 2;
   const final = s.chapter === 3;
+  $('#bar-deposit').hidden = !wonBarDeposit(s, phasePractice);
   $('#sequel').hidden = !final || win;
   $('#sequel').textContent = s.road
     ? 'Дойди до Ёлки, чтобы открыть сохранение'
@@ -538,7 +541,7 @@ function finish() {
   $('#continue-story').textContent = second ? 'Глава III · К площади →' : 'Глава II · За кегой →';
   $('#outcome').textContent =
     win && final
-      ? selectedPhase > 0
+      ? phasePractice || selectedPhase > 0
         ? 'Тренировка пройдена!'
         : 'Борис повержен!'
       : win
@@ -554,7 +557,7 @@ function finish() {
     win && checkpoint ? 'Пройти заново →' : final && selectedPhase === 0 ? 'К Ёлке →' : 'Ещё раз →';
   $('#result-text').textContent =
     (win && final
-      ? selectedPhase > 0
+      ? phasePractice || selectedPhase > 0
         ? 'Тренировка · '
         : 'Праздник спасён! '
       : win
@@ -778,12 +781,12 @@ function advance(dt) {
 }
 function orient() {
   rotate = innerHeight > innerWidth;
-  $('#rotate').hidden = !rotate || !app.scene || (app.view === 'poster' && pendingPhase === null);
-  if (!rotate && pendingPhase !== null) {
-    const phase = pendingPhase;
-    pendingPhase = null;
+  $('#rotate').hidden = !rotate || !app.scene || (app.view === 'poster' && pendingStart === null);
+  if (!rotate && pendingStart !== null) {
+    const args = pendingStart;
+    pendingStart = null;
     $('#back-poster').hidden = true;
-    void start(phase);
+    void start(...args);
   }
   if (rotate) pause();
 }
@@ -819,7 +822,7 @@ for (const el of document.querySelectorAll('[data-exit]'))
   });
 listen($('#reload'), 'click', () => location.reload());
 listen($('#back-poster'), 'click', () => {
-  pendingPhase = null;
+  pendingStart = null;
   $('#back-poster').hidden = true;
   $('#rotate').hidden = true;
 });
@@ -865,7 +868,7 @@ listen($('#photo-forward'), 'click', () => showGuests(1));
 listen($('#close-photos'), 'click', () => {
   $('#guests').hidden = true;
 });
-listen($('#practice'), 'click', () => start(Number($('#training-phase').value)));
+listen($('#practice'), 'click', () => start(Number($('#training-phase').value), false, true));
 for (const button of document.querySelectorAll('#choose,#recast'))
   listen(button, 'click', () => {
     sound.pause();

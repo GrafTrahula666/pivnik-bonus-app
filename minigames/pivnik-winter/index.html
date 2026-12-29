@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
     <title>Новогодний переполох · Пивник</title>
-    <link rel="stylesheet" href="winter.css?v=8" />
+    <link rel="stylesheet" href="winter.css?v=9" />
   </head>
   <body>
     <main id="stage" aria-label="Новогодний переполох">
@@ -70,8 +70,12 @@
             <ol class="chapters" aria-label="Главы">
               <li><button data-chapter="1" aria-pressed="true"><b>I</b>Безумный снеговик</button></li>
               <li><button data-chapter="2" aria-pressed="false"><b>II</b>Дед Мороз</button></li>
-              <li><button data-chapter="3" aria-pressed="false"><b>III</b>Ёлка Апокалипсиса</button></li>
+              <li><button data-chapter="3" aria-pressed="false" aria-label="Глава III. Тайный босс"><b>III</b><span class="mystery">?</span></button></li>
             </ol>
+            <div class="final-prize">
+              <p>Победи главного босса III главы<br />и получи депозит <strong>5 000 ₽</strong></p>
+              <p>Участие бесплатное. Попытки без ограничений.</p>
+            </div>
           </section>
           <section class="billing">
             <div aria-live="polite">
@@ -146,6 +150,10 @@
           <p class="eyebrow">Кирилл · Заснеженный двор</p>
           <h2 id="outcome"></h2>
           <p id="result-text"></p>
+          <div id="bar-deposit" role="status" hidden>
+            <strong>Твой приз — депозит 5 000 ₽!</strong>
+            <p>Покажи этот экран сотруднику «Пивника», чтобы оформить депозит.</p>
+          </div>
           <p id="prize" role="status" hidden></p>
           <button class="practice" id="claim-again" hidden>Повторить проверку</button>
           <p id="continue-hero-note" hidden></p>
@@ -181,6 +189,6 @@
         </div>
       </section>
     </main>
-    <script type="module" src="main.mjs?v=7"></script>
+    <script type="module" src="main.mjs?v=8"></script>
   </body>
 </html>
