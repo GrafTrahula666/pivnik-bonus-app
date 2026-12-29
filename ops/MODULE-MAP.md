@@ -97,6 +97,14 @@ database, release keys, kiosk or runtime patch-chain are touched. The change
 is intended only after its parent Lab PR and separate Android bootstrap PR
 have passed review. Native device FPS, heat and memory tests remain mandatory.
 
+## Telegram session restore
+
+During startup in `app.js` only HTTP 401 from `GET /api/bootstrap` clears
+the saved Telegram session and requests a fresh login. Network errors and
+other statuses keep the session for the Retry button. The profile stays
+closed until the server confirms the session. The shared boot tests in
+`test/vk-startup-recovery.test.js` exercise both Telegram and VK.
+
 ## PIVNIK home and SpaceVerse Lab (2026-11-08)
 
 The Mazut home uses the existing profile, balance, beer progress and QR nodes.
