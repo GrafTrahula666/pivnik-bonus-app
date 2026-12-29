@@ -1281,49 +1281,67 @@ risk if split carelessly.
 
 ## The two-server split is the sharpest edge
 
-`universal-server.js` does not proxy everything. It **directly implements**
-(never forwarding to `server.js`) 12 paths, split into two genuinely different
-situations — conflating them was the one inaccuracy an earlier pass of this
-document had:
+Source snapshot on 2026-12-29 · [main `6f32f95f`](https://github.com/GrafTrahula666/pivnik-bonus-app/tree/6f32f95f590356dd25422a20d48ea238e4d97794).
+Line numbers refer to the tracked sources at that commit, before materialization.
+The table matches literal Express declarations against gateway branches with
+the same HTTP method and exact API path. It covers 11 application routes and
+one health endpoint. A match alone says nothing about response parity.
 
-**A) Truly duplicated — `server.js` defines the exact same path independently**,
-with its own copy of the handler logic (verified by path, not assumed):
-`/api/auth` (`server.js:1580`), `/api/me` GET (`server.js:1674`),
-`/api/me/consent` (`server.js:1721`), `/api/me/beta-tester/claim`
-(`server.js:1738`), `/api/leaderboard/monthly` (`server.js:1893`),
-`/api/staff/activate` (`server.js:2066`), `/api/staff/qr/resolve`
-(`server.js:2108`), `/api/admin/users` (`server.js:2911`).
+| Method and path | [Express](https://github.com/GrafTrahula666/pivnik-bonus-app/blob/6f32f95f590356dd25422a20d48ea238e4d97794/server.js) | [Gateway](https://github.com/GrafTrahula666/pivnik-bonus-app/blob/6f32f95f590356dd25422a20d48ea238e4d97794/universal-server.js) |
+| --- | ---: | ---: |
+| `GET /api/health` | 1666 | 3319 |
+| `POST /api/auth` | 1680 | 3393 |
+| `GET /api/me` | 1773 | 3437 |
+| `DELETE /api/me/account` | 1785 | 3482 |
+| `POST /api/me/consent` | 1821 | 3569 |
+| `POST /api/me/beta-tester/claim` | 1838 | 3578 |
+| `PUT /api/me/profile` | 1902 | 3470 |
+| `GET /api/leaderboard/seasons` | 1993 | 3493 |
+| `GET /api/leaderboard/monthly` | 2002 | 3501 |
+| `POST /api/staff/activate` | 2166 | 3646 |
+| `POST /api/staff/qr/resolve` | 2208 | 3627 |
+| `GET /api/admin/users` | 3529 | 3558 |
 
-These are **not dead code** — they're what runs when a test imports `server.js`
-directly, or if `server.js` is ever run standalone — but in the real deployed
-gateway path, the `universal-server.js` copy wins and `server.js`'s copy for
-these specific paths is never reached by real traffic.
+**Dispatch matters.** For `POST /api/staff/activate` the gateway checks the
+user, consent and rate limit, then forwards the buffered body to Express
+(line 3653). For `POST /api/staff/qr/resolve` it checks staff access and
+resolves the QR directly. For `GET /api/health` it checks readiness, probes
+the child and adds metadata. Test the gateway and standalone Express paths
+separately when changing any of these contracts.
 
-**Consequence for any refactor:** if you change auth, staff-activation or
-similar behavior, you must change it in `universal-server.js`, and you
-should check whether `server.js`'s same-named route needs the identical change
-for test/standalone parity — they are two independent implementations today,
-not one shared handler.
+**Gateway-only examples** include `GET /api/bootstrap`, `GET /api/wheel/status`,
+`GET /api/wheel/history`, `POST /api/wheel/spin`, account linking and Run.
+The grouped branches at lines 3509 and 3522 also handle
+`GET /api/visits/leaderboard`, `GET /api/winter/winners`,
+`POST /api/winter/start` and `POST /api/winter/claim`.
+The fallback at line 3666 forwards remaining requests after applicable guards.
 
-**B) Gateway-only — `server.js` has no route for this path at all**:
-`/api/bootstrap`, `/api/wheel/status`, `/api/wheel/spin`,
-`/api/account-link/*`. There is nothing to keep in parity here, but it means
-searching only `server.js` for these will find nothing, which is its own trap.
-The wheel is the sharpest case: it calls into `wheel.js` for the prize
-table/draw, then does its own transaction/wallet SQL inline
-(`spinTelegramWheel`, `universal-server.js:1858`) — there is no
-`server.js`-side wheel logic to fall back to or compare against.
+**Separate SpaceVerse Admin service**
+`admin-platform/server/index.ts` serves the independent typed Admin router
+`admin-platform/server/router.ts`, whose guard starts with `/api/admin/`.
+It uses Admin session-cookie/CSRF/Origin and company/venue access checks
+(see `admin-platform/server/auth.ts`, `tenant.ts`). Its `/api/admin/venues/*`
+paths are **not** automatically served by the guest gateway. Conversely
+the guest `/api/admin/users` and POS paths are not an Admin Platform CRM
+route. The **service origin** and authentication scheme are part of the
+API contract even where the path prefix happens to match.
 
-## Route inventory (everything else — `server.js`, proxied as-is)
+Before touching these boundaries, examine open tenant/auth, onboarding,
+loyalty and kiosk PRs for actual file/path overlap and preserve the
+"Do not break" invariants. Do not extract route files during patch-chain
+retirement.
 
-By rough domain, all still living as inline Express handlers in `server.js`:
+## Express route inventory by domain
+
+Selected routes registered in `server.js`, including overlaps above.
 
 - **auth/me**: `/api/auth`, `/api/me`, `/api/me/account` (delete), `/api/me/profile`,
   `/api/me/consent`, `/api/me/qr`, `/api/me/transactions`, `/api/me/beta-tester/claim`,
   `/api/me/messaging-config`, `/api/me/marketing-consent`, `/api/me/achievements/:code/ack`
-- **wallet/bonus**: `/api/wallet/config`, `/api/wallet/apple`, `/api/wallet/google`
+- **wallet/bonus** (registered by `routes/wallet.js`): `/api/wallet/config`, `/api/wallet/apple`, `/api/wallet/google`
 - **shop**: `/api/shop/catalog`, `/api/shop/contact`, `/api/shop/inquiries`,
   `/api/staff/shop/purchase`, admin shop-items CRUD
+- **visits and games**: `/api/me/visits`, `/api/staff/visits`, `/api/lab/chess`
 - **staff**: `/api/staff/session`, `/api/staff/activate`, `/api/staff/qr/resolve`,
   `/api/staff/transactions` (+ `:id`, `:id/cancel`), `/api/staff/beer-gift`,
   `/api/staff/recent`, `/api/shift/current`
@@ -1332,10 +1350,8 @@ By rough domain, all still living as inline Express handlers in `server.js`:
   `:id/cancel-limit/reset`), `/api/admin/transactions` (+ `:id/cancel`),
   `/api/admin/inquiries` (+ `:id`), `/api/admin/content`, `/api/admin/promotions`
   (CRUD), `/api/admin/design/*`
-- **achievements/leaderboard**: `/api/achievements`, `/api/leaderboard/monthly`
-
-(`/api/account-link/*`, `/api/bootstrap` and the wheel are gateway-only — see
-"Gateway-only" above, they are not in this file.)
+- **achievements/leaderboard**: `/api/achievements`, `/api/leaderboard/monthly`,
+  `/api/leaderboard/seasons`
 
 ## The prestart/materialize patch chain
 
@@ -1768,10 +1784,16 @@ Treat this as the regression contract for any refactor:
   never bundles the Telegram WebApp script
   (`test/vk-native-hosting-main-parity.test.js`, `scripts/build-vk-hosting.mjs`).
 
-Full current baseline: **433/433** `node --test` passing after `npm run
-materialize`, `npm run check` clean, `npm audit --omit=dev --audit-level=high`
-clean, VK parity 10/10, VK bundle builds clean. This is the regression bar for
-every step below.
+Historical source baseline recorded when this section was written: **433/433**
+`node --test` passing after `npm run materialize`, `npm run check` clean,
+`npm audit --omit=dev --audit-level=high` clean, VK parity 10/10 and VK
+bundle clean. **Do not treat these counts as a fresh main CI result.** At the
+2026-11-01 `main c92ed7cd` check, VK native-hosting parity completed with
+SUCCESS but the required `Pivnik release gate` completed with FAILURE due
+to Railway GraphQL `Not Authorized` during read-only production-secret
+verification. This is an independent deployment blocker; there is no proof
+that the other checks are currently all passing. Re-run the full regression
+bar for each future integration; do not disable the failed gate.
 
 ## My assessment of the proposed plan
 
