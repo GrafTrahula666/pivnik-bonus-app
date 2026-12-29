@@ -132,6 +132,11 @@ hidden profile stats appears anonymously.
 Chapter III saves boss progress per difficulty on this device,
 reserves Vitalik for the boss, and plays four optional films with a 2D fallback.
 The car music cue runs only at the bar in chapter III.
+The authenticated parent enables private practice through the creator-violet
+entitlement in availableFrames (independent of the equipped frame). The map
+shows completed stages and phases for that account in either difficulty.
+Its shortcuts are practice only. They never write campaign progress, wallet
+grants, public standings or program achievements, or show the deposit screen.
 
 PANTHEON opens the current League and achievement catalog. The earlier
 `feat/league-season-champions-20261003` archive is exposed by the same

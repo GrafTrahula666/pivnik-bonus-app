@@ -1926,7 +1926,7 @@ async function openLabGame(game) {
   if (!chess) {
     if (winter) openWinterViewport(dialog);
     // VK Hosting serves the file but can return 403 for the directory URL.
-    mountLabGame(dialog, winter ? '/winter-fight/index.html?lab=1&v=4' : '/run/?lab=1', title);
+    mountLabGame(dialog, winter ? '/winter-fight/index.html?lab=1&v=5' : '/run/?lab=1', title);
     return;
   }
 
@@ -1991,8 +1991,13 @@ window.addEventListener('message', (event) => {
     if (!m || typeof m !== 'object' || m.channel !== 'pivnik-winter' || m.v !== 1) return;
     if (m.type === 'close' && Object.keys(m).length === 3) { dialog.close(); return; }
     if (!winterFightAvailable()) { dialog.close(); return; }
-    if (m.type === 'ready' && Object.keys(m).length === 3)
-      frame.contentWindow.postMessage({ channel: 'pivnik-winter', v: 1, type: 'init', rewards: !IS_VK, winners: true }, location.origin);
+    if (m.type === 'ready' && Object.keys(m).length === 3) {
+      // Only the configured creator receives this non-giftable choice, even when wearing another frame.
+      const creatorPractice = state.profile.availableFrames?.some(f => f.code === 'creator-violet') === true;
+      frame.contentWindow.postMessage({
+        channel: 'pivnik-winter', v: 1, type: 'init', rewards: !IS_VK, winners: true, creatorPractice
+      }, location.origin);
+    }
     if (m.type === 'winners' && Number.isSafeInteger(m.offset) && m.offset >= 0 && event.ports.length === 1) {
       const [port] = event.ports;
       const viewerId = state.profile.id;

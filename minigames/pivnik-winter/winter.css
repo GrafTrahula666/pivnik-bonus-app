@@ -1188,3 +1188,118 @@ h2 {
 #guests figcaption{color:#ffd68f;font-size:14px;padding-top:10px}
 #guests button{min-width:50px;min-height:48px;color:#ffe2ae;font-size:32px}
 #guests #close-photos{position:absolute;top:3%;right:5%;font-size:15px;}
+
+/* Personal practice pass, in the same footprint as the prize on the poster. */
+#practice-pass {
+  display: grid;
+  padding: 0;
+  background: linear-gradient(90deg, transparent, #0b1c34db 9% 91%, transparent);
+}
+#practice-pass button {
+  min-height: clamp(30px, 8vh, 48px);
+  border: none;
+  background: none;
+  color: var(--pearl);
+  padding: 0 .25em;
+}
+#practice-pass #duel {
+  background: linear-gradient(#a1383d, #681c35);
+  font: bold clamp(14px, min(2.15vw, 4.3vh), 26px)/1 Georgia, serif;
+  color: var(--amber);
+  border-radius: 6px;
+  border: 1px solid #e8ba7a;
+  box-shadow: inset 0 0 0 2px #561728;
+}
+#practice-pass #all-levels { font-size: .96em; }
+#practice-pass button:active, #practice-map button:active { filter: brightness(1.35); }
+#practice-map {
+  margin: auto;
+  padding: clamp(12px, 2.8vw, 24px);
+  width: min(748px, calc(100vw - var(--safe-left) - var(--safe-right) - 24px));
+  max-height: calc(100% - var(--safe-top) - var(--safe-bottom) - 16px);
+  color: #fff3d4;
+  border: 1px solid #eabe7a;
+  border-radius: 16px;
+  background: radial-gradient(ellipse at 50% 0, #234262, transparent 68%), #0b182c;
+  box-shadow: inset 0 0 0 4px #0e16267d, 0 12px 40px #0008;
+  font: 600 clamp(12px, 1.65vw, 15px)/1.2 system-ui;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+#practice-map::backdrop { background: #020910c9; }
+#practice-map h2 {
+  margin: 0 34px 3px;
+  font: bold clamp(21px, 4vw, 32px)/1.05 Georgia, serif;
+}
+#practice-map h3 {
+  color: #f3cb88;
+  font-size: .85em;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  margin: 1em 0 .6em;
+}
+#practice-map button {
+  min-height: 40px;
+  border: 1px solid #97c5eb40;
+  color: inherit;
+  background: #1d3654;
+  border-radius: 8px;
+  padding: .45em .65em;
+  line-height: 1.16;
+}
+#practice-map .map-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 40px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 24px;
+}
+.map-score { margin: 0 0 12px; color: #ffda92; }
+.map-tabs, .map-columns, .map-stages, .map-medals { display: grid; gap: 6px; }
+.map-tabs { grid-template-columns: repeat(3, 1fr); }
+#practice-map .map-tabs [aria-pressed=true] {
+  background: linear-gradient(#ffdf96, #dfaa5b);
+  color: #281c29;
+  border-color: #ffeac0;
+}
+.map-columns { grid-template-columns: 2fr 1fr; gap: 14px; }
+.map-stages { grid-template-columns: repeat(2, 1fr); }
+.map-columns > section { display: flex; flex-direction: column; }
+.map-stages, .map-medals { flex: 1; }
+#practice-map .map-columns button {
+  text-align: left;
+  display: flex;
+  gap: .55em;
+  align-items: center;
+}
+#practice-map .map-columns button::before {
+  content: '✓';
+  color: #ffdb86;
+}
+#practice-map .map-medals button { background: #682339; border-color: #eeaf744a; }
+.map-note { margin: 1em 0 0; color: #cad9e9; font-size: .9em; }
+@media (orientation: portrait) {
+  #practice-pass {
+    grid-template-columns: 1fr 1fr;
+    align-items: stretch;
+    padding: .2em 3%;
+  }
+  #practice-pass button { min-height: 6.8vh; }
+  #practice-pass #duel { font-size: clamp(13px, 3.45vw, 19px); }
+  #practice-pass #all-levels { font-size: 1.05em; }
+}
+@media (max-width: 555px) {
+  .map-columns { grid-template-columns: 1fr; gap: 0; }
+  .map-medals { grid-template-columns: repeat(2, 1fr); }
+  .map-medals button:last-child { grid-column: 1/-1; }
+}
+@media (orientation: landscape) and (max-height: 420px) {
+  #practice-map { padding: 10px 16px; }
+  #practice-map h2 { font-size: 20px; }
+  #practice-map h3 { margin: .55em 0; }
+  #practice-map button { min-height: 32px; }
+  .map-stages, .map-medals { gap: 4px; }
+  .map-note, .map-score { margin: 5px 0; }
+}

@@ -2,6 +2,7 @@ import { finalSections, finalFinish, finalPhases, revealed, inCutscene, wonBarDe
 import { guestIds, albumRect } from './final-streets.mjs';
 import { shrimpHistory } from './shrimp-pub.mjs';
 import { finalBookmarks } from './final-save.mjs';
+import { chapters, mountPracticeMap, placeOnRoute } from './practice-map.mjs';
 import { FramePacer, Motion, tickMs } from './motion.mjs';
 import { winterReward } from './reward.mjs?v=2';
 import { sections, finishX } from './street.mjs';
@@ -156,6 +157,8 @@ let gateTimer = 0,
   hudKey = '',
   rotate = false,
   pendingStart = null,
+  creatorPractice = false,
+  practiceZone = 0,
   selectedPhase = 0,
   phasePractice = false,
   checkpoint = null;
@@ -293,6 +296,13 @@ listen(window, 'message', (e) => {
   // Existing chapter I winners already passed the pub on an earlier run.
   if (m.type === 'enroll-reply' && !m.error && m.claimed === true && m.chapter === 1) pub.remember();
   if (m.type === 'init') {
+    if (m.creatorPractice === true && !creatorPractice) {
+      creatorPractice = true;
+      mountPracticeMap($('#poster'), listen, () => app.chapter, (chapter, phase, zone) => {
+        selectChapter(chapter);
+        void start(phase, false, true, zone);
+      });
+    }
     winners.hidden = m.winners !== true;
     if (!winners.hidden) void refreshWinners();
     boot();
@@ -334,11 +344,11 @@ function selectChapter(chapter) {
 function updateArena() {
   const final = app.chapter === 3;
   const locked = final && bookmarks.read(app.mode) < 0;
-  $('#arena').disabled = locked;
+  $('#arena').disabled = locked && !creatorPractice;
   $('#arena').textContent = !final
     ? 'Тренировка с боссом'
     : locked
-      ? 'Дойди до Ёлки для сохранения'
+      ? (creatorPractice ? 'Тренировка с Ёлкой' : 'Дойди до Ёлки для сохранения')
       : 'К Ёлке · с сохранения →';
   $('#mode-help').textContent = final
     ? 'Финал · Стик ↑↓ меняет ярус'
@@ -354,18 +364,22 @@ function track(phase) {
   if (app.chapter === 2) return phase === -1 ? 'chase' : 'moroz';
   return phase === -1 ? 'street' : phase === 2 ? 'flying-hat' : 'courtyard';
 }
-async function start(phase = -1, retry = false, practice = retry && phasePractice) {
+async function start(phase = -1, retry = false, practice = retry && phasePractice,
+  zone = retry && practice ? practiceZone : 0) {
   if (!app.scene || $('#start').disabled) return;
   // All entry points share this check, including direct practice and retries.
   if (app.chapter === 3 && selectedHero === vitalik) selectHero(1);
+  const privateStart = creatorPractice && practice;
+  if (zone && !privateStart) return;
   if (
     app.chapter === 3 &&
     phase >= 0 &&
+    !privateStart &&
     (bookmarks.read(app.mode) < 0 || phase > app.seen[seenSlot()])
   )
     return;
   if (rotate) {
-    pendingStart = [phase, retry, practice];
+    pendingStart = [phase, retry, practice, zone];
     $('#rotate').hidden = false;
     $('#back-poster').hidden = false;
     sound.unlock();
@@ -374,6 +388,7 @@ async function start(phase = -1, retry = false, practice = retry && phasePractic
   if (!retry || phase !== 0) checkpoint = null;
   selectedPhase = phase;
   phasePractice = practice;
+  practiceZone = zone;
   movies.clear();
   app.firAwake = false;
   if (phase === -1) watched.clear();
@@ -382,7 +397,7 @@ async function start(phase = -1, retry = false, practice = retry && phasePractic
   // Start playback on the actual gesture while the selected artwork loads.
   sound.music(track(phase), true);
   const fromSave = app.chapter === 3 && phase === 0 && !practice;
-  if (phase === -1 || fromSave) {
+  if ((phase === -1 && !practice) || fromSave) {
     $('#start').disabled = true;
     screen('gate');
     $('#gate-info').textContent = 'Готовим забег…';
@@ -417,8 +432,9 @@ async function start(phase = -1, retry = false, practice = retry && phasePractic
     selectedHero,
     app.chapter
   );
+  if (privateStart && phase === -1) placeOnRoute(app.fight, zone);
   // A snapshot keeps the first ignition visible after saving it.
-  app.pubWasBurned = app.chapter === 1 && phase === -1 && pub.read();
+  app.pubWasBurned = app.chapter === 1 && phase === -1 && (privateStart || pub.read());
   app.motion = new Motion(app.fight);
   $('.vital span').textContent = heroFor(selectedHero).name;
   app.acc = 0;
@@ -439,7 +455,7 @@ function afterStrike() {
   const s = app.fight;
   finishTreeStrike(s);
   const slot = seenSlot();
-  if (app.seen[slot] < s.phase) {
+  if (!(creatorPractice && phasePractice) && app.seen[slot] < s.phase) {
     app.seen[slot] = s.phase;
     durable = bookmarks.record(s);
   }
@@ -518,7 +534,7 @@ function finish() {
   const second = s.chapter === 2;
   const final = s.chapter === 3;
   $('#bar-deposit').hidden = !wonBarDeposit(s, phasePractice);
-  $('#sequel').hidden = !final || win;
+  $('#sequel').hidden = !final || win || (creatorPractice && phasePractice);
   $('#sequel').textContent = s.road
     ? 'Дойди до Ёлки, чтобы открыть сохранение'
     : durable
@@ -580,7 +596,7 @@ function finish() {
       ':' +
       String(Math.floor(total / 60) % 60).padStart(2, '0');
   }
-  const seen = app.seen[seenSlot()];
+  const seen = creatorPractice ? chapters[app.chapter - 1].phases.length - 1 : app.seen[seenSlot()];
   $('#training').hidden = !seen;
   const phases = $('#training-phase');
   phases.replaceChildren();
@@ -614,7 +630,7 @@ function hud() {
   } else if (s.intro && final) {
     if (!s.phase)
       hint =
-        s.intro > 60
+        creatorPractice && phasePractice ? 'Тренировка · Ёлка' : s.intro > 60
           ? durable
             ? 'Сохранено · К Ёлке можно вернуться'
             : 'Сохранено до закрытия игры'
@@ -732,7 +748,7 @@ function advance(dt) {
       slot = seenSlot();
     const ignition = app.chapter === 1 && s.road?.fire === 1;
     if (s.coup && (s.intro === s.coupTicks || s.intro === 1)) app.controls.reset();
-    if (ignition) pub.remember();
+    if (ignition && !phasePractice) pub.remember();
     if (s.chapter === 3) {
       if (s.road?.zone === finalSections.length - 1) movies.prepare(0);
       else if (!s.road && s.phase < 2 && s.intro === 1 && !watched.has(s.phase + 1))
@@ -740,14 +756,17 @@ function advance(dt) {
     }
     if (!s.road && s.stats.roadTicks && selectedPhase === -1) {
       selectedPhase = 0;
-      checkpoint = { ticks: s.stats.roadTicks, kills: s.stats.kills };
-      reward.reachedBoss();
-      if (s.chapter === 3) {
-        durable = bookmarks.record(s);
-        updateArena();
+      if (!phasePractice) {
+        checkpoint = { ticks: s.stats.roadTicks, kills: s.stats.kills };
+        reward.reachedBoss();
+        if (s.chapter === 3) {
+          durable = bookmarks.record(s);
+          updateArena();
+        }
       }
     }
-    if (s.phase > app.seen[slot] && (s.chapter !== 3 || s.phase < 2 || revealed(s))) {
+    if (!(creatorPractice && phasePractice) && s.phase > app.seen[slot] &&
+        (s.chapter !== 3 || s.phase < 2 || revealed(s))) {
       app.seen[slot] = s.phase;
       if (s.chapter === 3) durable = bookmarks.record(s);
     }
@@ -827,7 +846,10 @@ listen($('#continue-story'), 'click', () => {
   start();
 });
 listen($('#start'), 'click', () => start());
-listen($('#arena'), 'click', () => start(0));
+listen($('#arena'), 'click', () => {
+  const personal = creatorPractice && app.chapter === 3 && bookmarks.read(app.mode) < 0;
+  start(0, false, personal);
+});
 listen($('#pause'), 'click', pause);
 listen($('#pause-movie'), 'click', pause);
 listen($('#skip-movie'), 'click', () => movies.end(true));
