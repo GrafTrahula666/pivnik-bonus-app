@@ -149,3 +149,44 @@ test('cancellation SQL: unlimited wallet remains unchanged and invalid reason/ke
   assert.equal((await h.invoke()).replies[0].status, 200);
   assert.deepEqual((await h.snapshot()).wallet, before.wallet);
 });
+
+test('cancellation SQL: beer UPDATE rejection after wallet UPDATE rolls back and retry is safe', async t => {
+  const h = await fixture(t);
+  await h.seed();
+  const before = await h.snapshot();
+  await h.db.exec('ALTER TABLE beer_loyalty ADD CONSTRAINT fixture_beer_update_failure CHECK (paid_ml_total >= 1000)');
+  const result = await h.invoke();
+  assert.equal(result.errors[0].code, '23514');
+  assert.deepEqual(result.replies, []);
+  assert.deepEqual(await h.snapshot(), before);
+  assert.equal(h.notifications, 0);
+  assert.equal(h.releases, 1);
+  await h.db.exec('ALTER TABLE beer_loyalty DROP CONSTRAINT fixture_beer_update_failure');
+  assert.equal((await h.invoke()).replies[0].status, 200);
+  const committed = await h.snapshot();
+  assert.equal(Number(committed.wallet[0].balance), 75);
+  assert.equal(Number(committed.beer[0].paid_ml_total), 500);
+  assert.equal(committed.journal[0].status, 'cancelled');
+  assert.equal(h.notifications, 1);
+  assert.equal((await h.invoke()).replies[0].body.transaction.__idempotentReplay, true);
+  assert.deepEqual(await h.snapshot(), committed);
+  assert.equal(h.notifications, 1);
+});
+
+test('cancellation SQL: merged or missing wallet client fails closed without mutation', async t => {
+  for (const sql of [
+    'UPDATE users SET merged_into_user_id = 11 WHERE id = 20',
+    'DELETE FROM wallets WHERE user_id = 20'
+  ]) {
+    const h = await fixture(t);
+    await h.seed();
+    await h.db.exec(sql);
+    const before = await h.snapshot();
+    const result = await h.invoke();
+    assert.equal(result.errors.length, 1);
+    assert.deepEqual(result.replies, []);
+    assert.deepEqual(await h.snapshot(), before);
+    assert.equal(h.releases, 1);
+    assert.equal(h.notifications, 0);
+  }
+});
