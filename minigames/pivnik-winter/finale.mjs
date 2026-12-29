@@ -33,6 +33,22 @@ export const finalIce = stops.flatMap((_, i) => {
   return obstacles;
 });
 export const finalHealth = [32, 32, 1000, 500, 500];
+
+// The venue handles the deposit in person. This only controls the result message.
+export function wonBarDeposit(s, practice) {
+  return (
+    !practice &&
+    s.chapter === 3 &&
+    s.status === 'win' &&
+    s.phase === 4 &&
+    s.hp === 0 &&
+    s.phaseHealth[2] === 1000 &&
+    s.phaseHealth[3] === 500 &&
+    s.phaseHealth[4] === 500 &&
+    s.stats.phases.join(',') === '1,2,3,4,5'
+  );
+}
+
 export const finalPhases = [
   'Ёлка Апокалипсиса',
   'Стальные ветви',

@@ -10,6 +10,7 @@ import {
   finalIce,
   finalFinish,
   finalHealth,
+  wonBarDeposit,
   coupTicks,
   impactTick,
   revealed,
@@ -253,6 +254,26 @@ test('the third tree form is interrupted exactly once without a free hit, win or
     assert.equal(s.status, phase === 4 ? 'win' : 'fight');
   }
   assert.equal(s.stats.phases.at(-1), 5);
+});
+
+test('the in-person deposit notice requires a full final victory at the advertised health', () => {
+  const s = make(0);
+  for (let phase = 0; phase <= 4; phase++) {
+    assert.equal(s.phase, phase);
+    assert.equal(s.hp, finalHealth[phase]);
+    assert.equal(wonBarDeposit(s, false), false);
+    // Accelerate the simulation while keeping the real last hit and phase transitions.
+    s.hp = 0.05;
+    s.player.inv = 900;
+    for (let i = 0; i < 900 && s.phase === phase && s.status === 'fight'; i++) step(s, {});
+  }
+  assert.equal(s.status, 'win');
+  assert.equal(wonBarDeposit(s, false), true);
+  assert.equal(wonBarDeposit(s, true), false);
+  assert.equal(wonBarDeposit({ ...s, chapter: 2 }, false), false);
+  assert.equal(wonBarDeposit({ ...s, status: 'loss' }, false), false);
+  assert.equal(wonBarDeposit({ ...s, phaseHealth: [32, 32, 14, 24, 34] }, false), false);
+  assert.equal(wonBarDeposit({ ...s, stats: { phases: [3, 4, 5] } }, false), false);
 });
 
 test('waiting with auto fire always loses, including each individual boss practice', () => {
